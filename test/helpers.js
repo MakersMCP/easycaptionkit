@@ -214,4 +214,9 @@ function run(args, options = {}) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
 }
 
-module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run };
+// A path as sh reads it, in single quotes, for the stand-ins' scripts:
+// within double quotes sh reads a $ in a path, which a temporary folder's
+// name may hold, as the start of a variable.
+const sq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+
+module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, sq };

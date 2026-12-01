@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { parse, dryRun } = require("../skills/easycaptionkit/scripts/easycaptionkit");
-const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI } = require("./helpers");
+const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI, sq } = require("./helpers");
 const { wordsSha256 } = require("../skills/easycaptionkit/scripts/lib/words");
 const { arg } = require("../skills/easycaptionkit/scripts/lib/report");
 
@@ -21,10 +21,11 @@ const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // this node first on PATH.
 const shell = (command, cwd, env = process.env) => require("node:child_process").spawnSync(command, { shell: true, cwd, encoding: "utf8", timeout: 600_000, env: { ...env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${env.PATH}` } });
 
-test("the skill folder carries its own version, the same as the package's and every plugin manifest's", () => {
+test("the skill folder carries its own version, the same as the package's, both of the lockfile's and every plugin manifest's", () => {
   const version = require("../skills/easycaptionkit/scripts/lib/version");
   assert.equal(version, require("../package.json").version);
   assert.equal(version, require("../package-lock.json").version);
+  assert.equal(version, require("../package-lock.json").packages[""].version);
   assert.equal(version, require("../.claude-plugin/marketplace.json").plugins[0].version);
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
@@ -829,7 +830,7 @@ test("a video that states no length, as a browser's recording, is as long as its
       fs.writeFileSync(path.join(at, "probe.json"), JSON.stringify({ streams, format }));
       fs.writeFileSync(path.join(at, "packets.csv"), packets.map((p) => p.join(",")).join("\n") + "\n");
       const fake = path.join(at, "ffprobe");
-      fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffprobe version 8.0, a stand-in"; exit 0 ;;\n    -show_format) cat "${at}/probe.json"; exit 0 ;;\n    -show_entries) cat "${at}/packets.csv"; exit 0 ;;\n  esac\ndone\nexit 0\n`, { mode: 0o755 });
+      fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffprobe version 8.0, a stand-in"; exit 0 ;;\n    -show_format) cat ${sq(path.join(at, "probe.json"))}; exit 0 ;;\n    -show_entries) cat ${sq(path.join(at, "packets.csv"))}; exit 0 ;;\n  esac\ndone\nexit 0\n`, { mode: 0o755 });
       return fake;
     };
     // As ffprobe writes packet=stream_index,pts_time,dts_time,duration_time,flags.
@@ -865,7 +866,7 @@ test("a video that states no length, as a browser's recording, is as long as its
     const packets = 'BEGIN { n = 0; for (i = 0; i < 1080000; i++) { t = sprintf("%.6f", i / 30); print "0," t "," t ",0.033333," (i % 300 ? "___" : "K__"); for (; n * 1024 / 48000 < (i + 1) / 30; n++) { a = sprintf("%.6f", n * 1024 / 48000); print "1," a "," a ",0.021333,K__"; print "2," a "," a ",0.021333,K__" } } }';
     fs.writeFileSync(path.join(ten, "packets.awk"), packets);
     const tenProbe = path.join(ten, "ffprobe");
-    fs.writeFileSync(tenProbe, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffprobe version 8.0, a stand-in"; exit 0 ;;\n    -show_format) cat "${ten}/probe.json"; exit 0 ;;\n    -show_entries) exec awk -f "${ten}/packets.awk" ;;\n  esac\ndone\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(tenProbe, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffprobe version 8.0, a stand-in"; exit 0 ;;\n    -show_format) cat ${sq(path.join(ten, "probe.json"))}; exit 0 ;;\n    -show_entries) exec awk -f ${sq(path.join(ten, "packets.awk"))} ;;\n  esac\ndone\nexit 0\n`, { mode: 0o755 });
     const long = run(["subtitles", longWords, "--video", live, "--style", "line", "--out", path.join(dir, "ten-hours"), "--json"], { env: { ...process.env, FFPROBE_PATH: tenProbe, NODE_OPTIONS: "--max-old-space-size=128" } });
     assert.equal(long.status, 0, long.stderr.slice(-400));
     const tenJson = JSON.parse(long.stdout);

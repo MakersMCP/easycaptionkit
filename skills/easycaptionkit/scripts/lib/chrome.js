@@ -3,7 +3,11 @@
 // The user's Chrome, headless, over the DevTools protocol on a pipe (file
 // descriptors 3 and 4), so no port is opened. Each run gets a throwaway
 // profile, and the browser stays offline: the captions page carries its
-// own fonts as local files.
+// own fonts as local files, and a resolver rule fails every name and
+// address the browser would reach. Behind the rule, where no Chrome
+// policy sets a proxy or a DNS over HTTPS of its own, every request goes
+// to a proxy at 127.0.0.1:9 that refuses it, and the browser's DNS over
+// HTTPS, whose requests Chrome sends past any proxy, is off (see launch()).
 //
 // On a Mac, Chrome asks for the login keychain under a fresh profile
 // unless it gets a mock keychain and a basic password store.
@@ -295,16 +299,66 @@ async function launch({ width = 1920, height = 1080 } = {}) {
       // Left for the system's temp cleanup.
     }
   };
+  // The browser asks no DNS over HTTPS server by itself. Measured on Chrome
+  // 155.0.8059.84 (2026-12-01): where the machine's resolver was one Chrome
+  // knows a DNS over HTTPS server for, as Google's, Cloudflare's, Quad9's,
+  // OpenDNS's or an ISP's like Comcast's, over IPv4 or IPv6, a browser that
+  // lived past about 5 s turned to that server by itself. It asked the
+  // resolver for the server's address over UDP port 53 and made requests to
+  // the server that Chrome makes to go past any proxy, so they went past
+  // the one below: where the resolver answered, it connected to the server
+  // on port 443 itself, over QUIC as well where the answer offered HTTP/3.
+  // Where no Chrome policy was set, each of three holds stopped that alone,
+  // and the run's files stayed the same byte for byte. All three are here,
+  // so that on such a machine no one of them is the only thing that does:
+  // the Local State written here before Chrome starts, which sets its DNS
+  // over HTTPS mode off; DnsOverHttpsUpgrade in --disable-features; and the
+  // resolver rule (both below). A Chrome policy outranks the Local State
+  // and the proxy switches, and the feature name does not stop a DNS over
+  // HTTPS policy that names its own server. Under such a policy, and under
+  // one that sets a proxy, only the rule kept Chrome 155's requests in the
+  // browser, as it fails addresses as well as names. A profile that cannot
+  // be given the file starts no Chrome.
+  try {
+    fs.writeFileSync(path.join(profile, "Local State"), JSON.stringify({ dns_over_https: { mode: "off" } }));
+  } catch (err) {
+    drop();
+    throw failed(`Chrome's profile could not be made in ${os.tmpdir()}: its Local State, which turns Chrome's own DNS over HTTPS off, could not be written (${err.message})`, { start: true });
+  }
   const args = [
     "--headless=new", "--hide-scrollbars", "--mute-audio", "--no-first-run", "--no-default-browser-check",
     "--disable-extensions", "--disable-sync", "--disable-default-apps", "--disable-background-networking",
     "--disable-component-update", "--disable-domain-reliability", "--disable-breakpad", "--metrics-recording-only",
-    "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication",
+    // Chrome reads one value of this switch, the last, so every name the
+    // kit turns off is in this one. DnsOverHttpsUpgrade keeps Chrome from
+    // upgrading the machine's resolver to its DNS over HTTPS server, and
+    // leaves its mode at automatic with no server to turn to; the Local
+    // State above sets the mode off. Chrome passes over a feature name it
+    // does not know without a word, so the file holds where a later Chrome
+    // has no feature by this name, unless a Chrome policy sets DNS over
+    // HTTPS, which outranks the file; the rule below holds either way.
+    "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,DnsOverHttpsUpgrade",
     "--use-mock-keychain", "--password-store=basic", "--force-color-profile=srgb", "--font-render-hinting=none",
     "--allow-file-access-from-files",
     // Chrome's sandbox does not start as root; anyone else keeps it.
     ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []),
     ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
+    // The rule fails every name and address the browser would reach, as
+    // the kit needs none: its pages and their fonts are files, and DevTools
+    // runs over the pipe. With the rule alone, Chrome 155 still started its
+    // DNS over HTTPS requests, and they ended in the browser with
+    // ERR_NAME_NOT_RESOLVED, nothing asked and nothing sent. It fails
+    // 127.0.0.1 too, where a local proxy agent may listen: a Chrome policy
+    // that names a proxy there outranks the proxy switches, and with
+    // 127.0.0.1 left out of the rule, Chrome 155 handed such an agent its
+    // own requests, which the agent sends on. The proxy switches send every
+    // request, loopback's too, to a proxy at 127.0.0.1:9 that refuses it,
+    // but not those Chrome makes to go past any proxy, as its DNS over
+    // HTTPS requests are. With the rule, Chrome 155 did not reach that
+    // proxy either, as the rule fails its address too, and its requests
+    // ended in the browser. The proxy is there for a Chrome that loses the
+    // rule to a later --host-resolver-rules, as Chrome reads the last.
+    "--host-resolver-rules=MAP * ^NOTFOUND",
     "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
     "--remote-debugging-pipe", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "about:blank",
   ];

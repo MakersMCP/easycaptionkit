@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI } = require("./helpers");
+const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI, sq } = require("./helpers");
 const programs = require("../skills/easycaptionkit/scripts/lib/programs");
 
 const INSTALL = "brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg";
@@ -219,7 +219,7 @@ test("an ffmpeg, ffprobe or Chrome that cannot be started or does not answer as 
   fs.mkdirSync(at("env-path", "folder-by-this-name"), { recursive: true });
   // A script that fails as Node.js does, with a stack under the line that says why, and one that runs a program the
   // loader cannot start, whose words name that program and not the script.
-  put("throws", `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} -e 'throw new Error("the wrapper could not find its config")'\n`);
+  put("throws", `#!/bin/sh\nexec ${sq(process.execPath)} -e 'throw new Error("the wrapper could not find its config")'\n`);
   put("runs-libless", '#!/bin/sh\necho "/opt/real/ffmpeg: error while loading shared libraries: libavdevice.so.61: cannot open shared object file: No such file or directory" >&2\nexit 127\n');
   put("unmarked", (role) => bytes[role], 0o644);
   put("others", (role) => bytes[role], 0o055);
@@ -417,7 +417,7 @@ test("an ffmpeg, ffprobe or Chrome that gives no answer in time when asked its v
   // One that never answers, and, where there is one, an ffmpeg that answers a moment too late, as on a machine short
   // of memory.
   const hangs = standIn("hangs", "#!/bin/sh\nexec sleep 30\n");
-  const slow = hasFfmpeg ? standIn("slow-ffmpeg", `#!/bin/sh\nsleep 2\nexec ${JSON.stringify(real("ffmpeg"))} "$@"\n`) : "";
+  const slow = hasFfmpeg ? standIn("slow-ffmpeg", `#!/bin/sh\nsleep 2\nexec ${sq(real("ffmpeg"))} "$@"\n`) : "";
   const saved = { FFMPEG_PATH: process.env.FFMPEG_PATH, FFPROBE_PATH: process.env.FFPROBE_PATH, CHROME_PATH: process.env.CHROME_PATH };
   try {
     const started = Date.now();
@@ -513,7 +513,7 @@ test("a wrapper in a program's place that answers as the program goes ahead: wit
   const wrap = (shape, role, target) => {
     const file = path.join(root, shape, role);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `${shape === "unmarked" ? "" : "#!/bin/sh\n"}${shape === "warns" ? "no-such-command-of-a-wrapper\n" : ""}exec ${JSON.stringify(target)} "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(file, `${shape === "unmarked" ? "" : "#!/bin/sh\n"}${shape === "warns" ? "no-such-command-of-a-wrapper\n" : ""}exec ${sq(target)} "$@"\n`, { mode: 0o755 });
     return file;
   };
   const libass = / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
@@ -573,7 +573,7 @@ test("an ffmpeg that answers its version and then fails or is stopped when asked
   const standIn = (name, on, then) => {
     const file = path.join(root, name, "ffmpeg");
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `#!/bin/sh\ncase " $* " in *" ${on} "*) ${then};; esac\nexec ${JSON.stringify(ffmpeg)} "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(file, `#!/bin/sh\ncase " $* " in *" ${on} "*) ${then};; esac\nexec ${sq(ffmpeg)} "$@"\n`, { mode: 0o755 });
     return file;
   };
   const failed = (file, what, how) => `easycaptionkit needs ffmpeg, and FFMPEG_PATH points to ${file}, which failed when asked ${what}: ${how}. ${ADVICE.FFMPEG_PATH}`;
@@ -597,7 +597,7 @@ test("an ffmpeg that answers its version and then fails or is stopped when asked
   // An ffmpeg that lists no H.264 encoder.
   const noH264 = path.join(root, "no-h264", "ffmpeg");
   fs.mkdirSync(path.dirname(noH264), { recursive: true });
-  fs.writeFileSync(noH264, `#!/bin/sh\ncase " $* " in *" -encoders "*) ${JSON.stringify(ffmpeg)} "$@" | grep -v -E 'h264|x264'; exit 0;; esac\nexec ${JSON.stringify(ffmpeg)} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(noH264, `#!/bin/sh\ncase " $* " in *" -encoders "*) ${sq(ffmpeg)} "$@" | grep -v -E 'h264|x264'; exit 0;; esac\nexec ${sq(ffmpeg)} "$@"\n`, { mode: 0o755 });
   refused(env(noH264), [clip, "--words", words, "--libass"], "This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
 });
 
@@ -610,7 +610,7 @@ test("an ffmpeg with no libass stops a --libass run before any work, saying firs
   const ffmpeg = real("ffmpeg");
   const noLibass = path.join(root, "no-ass", "ffmpeg");
   fs.mkdirSync(path.dirname(noLibass), { recursive: true });
-  fs.writeFileSync(noLibass, `#!/bin/sh\ncase " $* " in *" -filters "*) ${JSON.stringify(ffmpeg)} "$@" | grep -v -E '^ *[^ ]+ +(ass|subtitles) '; exit 0;; esac\nexec ${JSON.stringify(ffmpeg)} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(noLibass, `#!/bin/sh\ncase " $* " in *" -filters "*) ${sq(ffmpeg)} "$@" | grep -v -E '^ *[^ ]+ +(ass|subtitles) '; exit 0;; esac\nexec ${sq(ffmpeg)} "$@"\n`, { mode: 0o755 });
   assert.doesNotMatch(spawnSync(noLibass, ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout, /^\s*\S+\s+ass\s/m);
   refused({ FFMPEG_PATH: noLibass, FFPROBE_PATH: real("ffprobe"), CHROME_PATH: "/nonexistent/chrome" }, [clip, "--words", words, "--libass"], "This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. Where Chrome starts here, leave out --libass to have Chrome draw the captions");
 });
@@ -647,6 +647,6 @@ test("a program a run checked that the system cannot start during the work says 
   // An ffmpeg that answers when the run begins and may not be run once libass has been asked how it draws colors, so
   // the encode cannot start it.
   if (!/ ass /.test(spawnSync(file, ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return;
-  const lost = standIn("lost/ffmpeg", `#!/bin/sh\ncase " $* " in *" ass=filename=matrix.ass "*) ${JSON.stringify(file)} "$@"; s=$?; chmod 644 "$0"; exit $s;; esac\nexec ${JSON.stringify(file)} "$@"\n`);
+  const lost = standIn("lost/ffmpeg", `#!/bin/sh\ncase " $* " in *" ass=filename=matrix.ass "*) ${sq(file)} "$@"; s=$?; chmod 644 "$0"; exit $s;; esac\nexec ${sq(file)} "$@"\n`);
   refused({ FFMPEG_PATH: lost, FFPROBE_PATH: real("ffprobe") }, [clip, "--words", words, "--libass"], `easycaptionkit could not start ffmpeg, ${lost}, again: permission denied. Check that it is still there and may be run, and run easycaptionkit again.`);
 });

@@ -526,7 +526,7 @@ test("a run that fails part way leaves the folder as it was", { skip }, () => {
   const fake = path.join(h.dir, "fake-bin", "ffmpeg");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   const real = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do [ "$a" = "-filter_complex" ] && { echo "disk full, as a test" >&2; exit 1; }; done\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do [ "$a" = "-filter_complex" ] && { echo "disk full, as a test" >&2; exit 1; }; done\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const r = h.run([video, "--words", words, "--style", "word", "--out", folder], { env: { ...process.env, FFMPEG_PATH: fake } });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /disk full, as a test/);
@@ -683,7 +683,7 @@ test("libass is given a fonts folder of the look's own font files alone, not the
   const lister = path.join(h.dir, "fontsdir-bin", "list.js");
   const listed = path.join(h.dir, "fontsdir-bin", "listed");
   const asked = path.join(h.dir, "fontsdir-bin", "asked");
-  const sq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
+  const { sq } = h;
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   fs.writeFileSync(lister, `"use strict";\nconst fs = require("node:fs");\nconst token = (s, stops) => {\n  let out = "";\n  let i = 0;\n  for (; i < s.length && !stops.includes(s[i]); i++) out += s[i] === "\\\\" && i + 1 < s.length ? s[++i] : s[i];\n  return [out, s.slice(i)];\n};\nfor (const a of process.argv.slice(2)) {\n  const at = a.indexOf("ass=filename=");\n  if (at < 0) continue;\n  let [rest] = token(a.slice(at + 4), "[],;");\n  while (rest) {\n    const [pair, after] = token(rest, ":");\n    if (pair.startsWith("fontsdir=")) for (const name of fs.readdirSync(pair.slice(9)).sort()) console.log(name);\n    rest = after.slice(1);\n  }\n}\n`);
   fs.writeFileSync(fake, `#!/bin/sh\n${sq(process.execPath)} ${sq(lister)} "$@" >> ${sq(listed)}\nfor a in "$@"; do\n  if [ "$a" = warning ]; then echo asked >> ${sq(asked)}; fi\ndone\nexec ${sq(real)} "$@"\n`, { mode: 0o755 });
@@ -856,7 +856,7 @@ test("an ffmpeg that fails or is stopped when libass is asked whether it can use
   const stand = (name, then) => {
     const file = path.join(h.dir, "asked-bin", name, "ffmpeg");
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = warning ]; then ${then}; fi\ndone\nexec "${real}" "$@"\n`, { mode: 0o755 });
+    fs.writeFileSync(file, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = warning ]; then ${then}; fi\ndone\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
     return file;
   };
   for (const [ffmpeg, why] of [
@@ -1058,7 +1058,7 @@ function ffmpeg44(name) {
   const fake = path.join(h.dir, name, "ffmpeg");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   const vsync = h.VSYNC ? "" : 'for a in "$@"; do\n  shift\n  if [ "$a" = "-vsync" ]; then set -- "$@" -fps_mode; else set -- "$@" "$a"; fi\ndone\n';
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers"; exit 0 ;;\n    -fps_mode*) echo "Unrecognized option '\${a#-}'." >&2; exit 1 ;;\n    concat) echo "concat is not on the format whitelist" >&2; exit 1 ;;\n  esac\ndone\n${vsync}exec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in\n    -version) echo "ffmpeg version 4.4.2-0ubuntu0.22.04.1 Copyright (c) 2000-2021 the FFmpeg developers"; exit 0 ;;\n    -fps_mode*) echo "Unrecognized option '\${a#-}'." >&2; exit 1 ;;\n    concat) echo "concat is not on the format whitelist" >&2; exit 1 ;;\n  esac\ndone\n${vsync}exec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   return fake;
 }
 
@@ -1182,7 +1182,7 @@ test("a stopped run ends its ffmpeg and Chrome and leaves no Chrome profile; Chr
   // Ctrl-C in a shell loop over videos stops the loop, not just this video:
   // bash goes on to the next one unless its program died by SIGINT.
   const loop = await new Promise((resolve) => {
-    const script = `for i in 1 2 3; do echo "start $i"; "${process.execPath}" "${h.CLI}" "${long}" --words "${many}" --out "${out("loop")}-$i"; done`;
+    const script = `for i in 1 2 3; do echo "start $i"; ${h.sq(process.execPath)} ${h.sq(h.CLI)} ${h.sq(long)} --words ${h.sq(many)} --out ${h.sq(`${out("loop")}-`)}"$i"; done`;
     const sh = require("node:child_process").spawn("bash", ["-c", script], { env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let said = "";
     let err = "";
@@ -1376,7 +1376,7 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
   const told = path.join(h.dir, "chrome-environment.txt");
   const wrapper = path.join(h.dir, "environment-chrome", "chrome");
   fs.mkdirSync(path.dirname(wrapper), { recursive: true });
-  fs.writeFileSync(wrapper, `#!/bin/sh\nenv > "${told}"\nexec "${findChrome()}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(wrapper, `#!/bin/sh\nenv > ${h.sq(told)}\nexec ${h.sq(findChrome())} "$@"\n`, { mode: 0o755 });
   process.env.CHROME_PATH = wrapper;
   try {
     const browser = await launch({ width: 320, height: 240 });
@@ -1422,7 +1422,7 @@ test("a run stopped while the same Ctrl-C ends its ffmpeg first says it was stop
   const fake = path.join(h.dir, "group-int-bin", "ffmpeg");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   // The encode stops the whole process group, as Ctrl-C in a terminal does, and goes at once.
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "-filter_complex" ]; then kill -INT 0; exit 1; fi\ndone\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "-filter_complex" ]; then kill -INT 0; exit 1; fi\ndone\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   for (const json of [false, true]) {
     const folder = out(`stopped-group${json ? "-json" : ""}`);
     const r = await new Promise((resolve) => {
@@ -1449,7 +1449,7 @@ test("a run that fails while ffmpeg takes the sheet's frames ends the others bef
   const pids = path.join(h.dir, "pool-bin", "pids");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   // The second frame fails at once; the others wait 4 s first.
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do last="$a"; done\ncase "$last" in\n  *sheet-002.png) echo "no frame, as a test" >&2; exit 1 ;;\n  *sheet-0*.png) echo $$ >> "${pids}"; sleep 4 ;;\nesac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do last="$a"; done\ncase "$last" in\n  *sheet-002.png) echo "no frame, as a test" >&2; exit 1 ;;\n  *sheet-0*.png) echo $$ >> ${h.sq(pids)}; sleep 4 ;;\nesac\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const r = h.run([video, "--words", words, "--lines", "1", "--max-chars", "8", "--out", out("pool")], { env: { ...process.env, FFMPEG_PATH: fake } });
   assert.equal(r.status, 1);
   assert.match(r.stderr, /no frame, as a test/);
@@ -1850,7 +1850,7 @@ test("why ffmpeg failed: the line that names the filter or option, not the closi
   const real = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
   const fake = path.join(h.dir, "killed-bin", "ffmpeg");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
-  fs.writeFileSync(fake, `#!/bin/sh\ncase " $* " in\n  *" -progress "*) kill -KILL $$ ;;\nesac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\ncase " $* " in\n  *" -progress "*) kill -KILL $$ ;;\nesac\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const words = h.write("killed-words.json", { words: h.evenWords("the encode is stopped", { start: 0.2 }) });
   const r = h.run([h.video({ width: 360, height: 640, seconds: 2 }), "--words", words, "--libass", "--out", out("killed-encode")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome", FFMPEG_PATH: fake } });
   assert.equal(r.status, 1);
@@ -1859,7 +1859,7 @@ test("why ffmpeg failed: the line that names the filter or option, not the closi
   // The real ffmpeg sent SIGTERM alone a second into an encode it reads at the video's own pace, as a task manager or pkill sends it.
   const termed = path.join(h.dir, "termed-bin", "ffmpeg");
   fs.mkdirSync(path.dirname(termed), { recursive: true });
-  fs.writeFileSync(termed, `#!/bin/sh\ncase " $* " in\n  *" -progress "*) "${real}" -re "$@" & p=$!; sleep 1; kill -TERM $p; wait $p; exit $? ;;\nesac\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(termed, `#!/bin/sh\ncase " $* " in\n  *" -progress "*) ${h.sq(real)} -re "$@" & p=$!; sleep 1; kill -TERM $p; wait $p; exit $? ;;\nesac\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const t = h.run([h.video({ width: 360, height: 640, seconds: 2 }), "--words", words, "--libass", "--out", out("termed-encode")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome", FFMPEG_PATH: termed } });
   assert.equal(t.status, 1);
   assert.match(t.stderr, /\neasycaptionkit: ffmpeg could not write captioned\.mp4: it ended with code 255, as ffmpeg does when a signal such as SIGTERM or SIGINT stops it\n$/);
@@ -1894,7 +1894,7 @@ test("a file written in the folder by one of the kit's names while the encode ru
   const fake = path.join(h.dir, "race-bin", "ffmpeg");
   fs.mkdirSync(path.dirname(fake), { recursive: true });
   // The encode writes someone's own sheet.png and notes into the folder before it starts.
-  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "-filter_complex" ]; then printf 'my own sheet' > "$RACE_DIR/sheet.png"; printf 'my notes' > "$RACE_DIR/CAPTIONS.md"; fi\ndone\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "-filter_complex" ]; then printf 'my own sheet' > "$RACE_DIR/sheet.png"; printf 'my notes' > "$RACE_DIR/CAPTIONS.md"; fi\ndone\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const r = h.run([video, "--words", words, "--style", "line", "--out", folder], { env: { ...process.env, FFMPEG_PATH: fake, RACE_DIR: folder } });
   assert.equal(r.status, 1, r.stdout);
   assert.match(r.stderr, /sheet\.png and CAPTIONS\.md changed in .*race-run while this run was going, so the run left the folder as it was\. Its files are in .*race-run.easycaptionkit-new: move them where you want them, or run again/);
@@ -2024,7 +2024,7 @@ chrome.on("exit", () => process.kill(process.pid, "SIGKILL"));
   );
   const wrapper = path.join(path.dirname(proxy), "chrome");
   // The version a run asks before any work comes from the real Chrome, and counts as no launch.
-  fs.writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = --version ] && exec "$REAL_CHROME" --version\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(proxy)} "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(wrapper, `#!/bin/sh\n[ "$1" = --version ] && exec "$REAL_CHROME" --version\nexec ${h.sq(process.execPath)} ${h.sq(proxy)} "$@"\n`, { mode: 0o755 });
   const video = h.video({ width: 360, height: 640, seconds: 2 });
   const words = h.write("dying-chrome.json", { words: h.evenWords("drawn while Chrome goes", { start: 0.2 }) });
   const count = path.join(path.dirname(proxy), "count");
