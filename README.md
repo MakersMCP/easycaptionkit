@@ -14,6 +14,10 @@ Many people watch a feed with the sound off, so the words have to be on the pict
 
 The words and their times can come from a speech-to-text model, and [Wiro](https://wiro.ai/explore/speech-to-text) has several.
 
+## Use it with nothing to install
+
+easycaptionkit is one of the kits of [MakersMCP](https://github.com/MakersMCP/makersmcp), one MCP server that brings them all to your agent. MakersMCP is also hosted at `https://mcp.makersmcp.com/v1`, where easycaptionkit's tools, `caption_video`, `make_subtitles` and `list_caption_styles`, run on makersmcp.com with nothing to install. Add that address to your AI app as a remote MCP server, which some apps call a custom connector. The first time, the app opens the MakersMCP sign-in in your browser: sign in with Google, GitHub or a code by email and allow the app, and if you are new, the same steps make your free account. There the tools take no paths on your computer: give them a file at a public https address or one an earlier job made, and they hand back links to the files they make, which anyone with the link can download for a limited time after the job ends, so save what you need right away. The hosted MakersMCP has a Free plan and Pro, a paid plan with higher limits, and [makersmcp.com/setup](https://makersmcp.com/setup/) says which apps can sign in and what a free account gives. On your own machine easycaptionkit stays free and open source, with no account and no key, as below.
+
 ## What you get
 
 ```
