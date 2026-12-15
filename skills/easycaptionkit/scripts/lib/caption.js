@@ -22,7 +22,7 @@ const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
-const { captionsMarkdown, captionsJson, subtitlesMarkdown, arg, subtitlesCommand, shown, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
+const { captionsMarkdown, captionsJson, subtitlesMarkdown, arg, subtitlesCommand, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll } = require("./running");
 const version = require("./version");
@@ -577,8 +577,8 @@ function stopBySignal(signal, { json = false } = {}) {
   stopAll();
   for (const run of [...going]) abandon(run);
   const message = last.folder === null ? "stopped" : last.done ? "" : `stopped, so ${named(last.folder)} is as it was`;
-  if (message && json) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
-  if (message) say(2, `easycaptionkit: ${message}\n`);
+  if (message && json) say(1, toJson({ ok: false, error: message }) + "\n");
+  if (message) say(2, `easycaptionkit: ${terminal(message)}\n`);
   for (const [name, listener] of watching) process.removeListener(name, listener);
   watching.clear();
   if (process.platform !== "win32" && process.listenerCount(signal) === 0) {
@@ -628,8 +628,8 @@ function watchExit() {
     for (const run of runs) abandon(run);
     if (!runs.length || code || process.exitCode) return;
     const message = `the run ended before it was done, so ${named(runs[runs.length - 1].given || runs[runs.length - 1].dir)} is as it was`;
-    if (asJson) say(1, JSON.stringify({ ok: false, error: message }) + "\n");
-    say(2, `easycaptionkit: ${message}\n`);
+    if (asJson) say(1, toJson({ ok: false, error: message }) + "\n");
+    say(2, `easycaptionkit: ${terminal(message)}\n`);
     process.exitCode = 1;
   });
 }

@@ -1,0 +1,41 @@
+"use strict";
+
+// The options' refusals and bounds, as the command line gives them: the
+// flags' tests (cli.test.js) hold each refusal's words and each bound, and
+// the parameters' tests (params.test.js) give the same calls as one JSON
+// object and hold the same exit code and the same words.
+
+// [args, words]: each refused before any work.
+const REFUSALS = [
+  [["a.mp4", "--words", "w.srt", "--style", "fancy"], /--style takes karaoke, line or word/],
+  [["a.mp4", "--words", "w.srt", "--for", "myspace"], /--for takes tiktok.*not myspace/],
+  [["a.mp4", "--words", "w.srt", "--for", ","], /--for takes tiktok, reels, shorts, youtube, x, linkedin, square, several with commas(?:\n|$)/],
+  [["a.mp4", "--words", "w.srt", "--lines", "4"], /--lines takes 1, 2 or 3/],
+  [["a.mp4", "--words", "w.srt", "--lines", "1.5"], /--lines takes/],
+  [["a.mp4", "--words", "w.srt", "--lines", "x"], /--lines takes 1, 2 or 3/],
+  [["a.mp4", "--words", "w.srt", "--max-chars", "7"], /--max-chars takes a whole number from 8 to 80/],
+  [["a.mp4", "--words", "w.srt", "--max-chars", "81"], /--max-chars/],
+  [["a.mp4", "--words", "w.srt", "--size", "1.9"], /--size takes 2 to 20/],
+  [["a.mp4", "--words", "w.srt", "--size", "20.1"], /--size/],
+  [["a.mp4", "--words", "w.srt", "--size", "40"], /--size takes 2 to 20, a percent of the phone's width or the frame's short side/],
+  [["a.mp4", "--words", "w.srt", "--highlight", "yellowish"], /--highlight takes a color like #ffd23f, not yellowish/],
+  [["a.mp4", "--words", "w.srt", "--position", "left"], /--position takes bottom, middle or top/],
+  [["a.mp4", "--words", "w.srt", "--font", "x;y"], /--font takes a font family/],
+  [["a.mp4", "--words", "w.srt", "--font", "a".repeat(101)], /--font takes a font family/],
+  [["a.mp4", "--words"], /--words needs a value/],
+  [["a.mp4", "--wat"], /Unknown option: --wat/],
+  [["a.mp4"], /Give --words/],
+  [["--words", "w.srt"], /Give one video/],
+  [["a.mp4", "b.mp4", "--words", "w.srt"], /Give one video/],
+  [["a.mp4", "--words", "w.srt", "--video", "b.mp4"], /--video is for subtitles/],
+  [["subtitles"], /Give one words file/],
+  [["subtitles", "w.json", "--words", "x"], /without --words/],
+  [["subtitles", "w.json", "--libass"], /--libass is for burning/],
+  [["styles", "x"], /styles takes no file/],
+  [["styles", "--lines", "9"], /--lines takes 1, 2 or 3/],
+];
+
+// [flag, value]: each bound itself, taken.
+const BOUNDS = [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--size", "2"], ["--size", "20"]];
+
+module.exports = { REFUSALS, BOUNDS };

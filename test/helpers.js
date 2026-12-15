@@ -214,9 +214,56 @@ function run(args, options = {}) {
   return spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options });
 }
 
+// The options that take the word after them, and the switches, as the
+// kit's table has them.
+const VALUED = new Set(["--words", "--style", "--for", "--brand", "--fonts", "--font", "--highlight", "--position", "--lines", "--max-chars", "--size", "--out", "--video"]);
+const SWITCHES = new Set(["--json", "--dry-run", "--box", "--libass"]);
+
+// The parameters a command line gives, as the one JSON object --params
+// takes: subtitles or styles as the command where it is the first word
+// that is no option, the file the run is of as video (a caption) or words
+// (subtitles), each option by its flag's name without the dashes, a switch
+// as true, and an option with no value as "", which the kit refuses in the
+// same words. null for a command line no object gives: more than one
+// file, --video for a caption or --words for subtitles, which are the
+// file the run is of there.
+function paramsOf(args) {
+  const p = {};
+  const files = [];
+  let command = "caption";
+  let named = false;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const eq = a.indexOf("=");
+    if (a === "--") {
+      files.push(...args.slice(i + 1));
+      break;
+    } else if (a === "-h" || a === "--help") p.help = true;
+    else if (a === "-v" || a === "--version") p.version = true;
+    else if (SWITCHES.has(a)) p[a.slice(2)] = true;
+    else if (a.startsWith("--") && eq > 0) p[a.slice(2, eq)] = a.slice(eq + 1);
+    else if (VALUED.has(a)) p[a.slice(2)] = args[++i] === undefined ? "" : args[i];
+    else if (a.startsWith("--")) p[a.slice(2)] = true;
+    else if (!named && !files.length && (a === "subtitles" || a === "styles")) {
+      command = a;
+      named = true;
+    } else files.push(a);
+  }
+  if (files.length > 1 || (command === "caption" && "video" in p) || (command === "subtitles" && "words" in p)) return null;
+  if (files.length && command === "styles") return null;
+  if (command !== "caption") p.command = command;
+  if (files.length) p[command === "subtitles" ? "words" : "video"] = files[0];
+  return p;
+}
+
+// A run with its parameters as one JSON object on stdin.
+function runParams(params, options = {}) {
+  return spawnSync(process.execPath, [CLI, "--params", "-"], { encoding: "utf8", timeout: 600_000, ...options, input: typeof params === "string" ? params : JSON.stringify(params) });
+}
+
 // A path as sh reads it, in single quotes, for the stand-ins' scripts:
 // within double quotes sh reads a $ in a path, which a temporary folder's
 // name may hold, as the start of a variable.
 const sq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
-module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, sq };
+module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, runParams, paramsOf, sq };

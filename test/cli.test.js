@@ -12,6 +12,7 @@ const { parse, dryRun } = require("../skills/easycaptionkit/scripts/easycaptionk
 const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI, sq } = require("./helpers");
 const { wordsSha256 } = require("../skills/easycaptionkit/scripts/lib/words");
 const { arg } = require("../skills/easycaptionkit/scripts/lib/report");
+const { REFUSALS, BOUNDS } = require("./cases");
 
 // A path as the commands a run prints give it (see report's fromStart),
 // for a file and a folder `cwd` with no link on their way: from `cwd`,
@@ -67,31 +68,9 @@ test("the options, with their defaults and bounds", () => {
   assert.equal(s.words, "w.json");
   assert.equal(s.maxChars, 42);
   assert.equal(parse(["styles"]).command, "styles");
-  for (const [args, why] of [
-    [["a.mp4", "--words", "w.srt", "--style", "fancy"], /--style takes karaoke, line or word/],
-    [["a.mp4", "--words", "w.srt", "--for", "myspace"], /--for takes tiktok.*not myspace/],
-    [["a.mp4", "--words", "w.srt", "--lines", "4"], /--lines takes 1, 2 or 3/],
-    [["a.mp4", "--words", "w.srt", "--lines", "1.5"], /--lines takes/],
-    [["a.mp4", "--words", "w.srt", "--max-chars", "7"], /--max-chars takes a whole number from 8 to 80/],
-    [["a.mp4", "--words", "w.srt", "--max-chars", "81"], /--max-chars/],
-    [["a.mp4", "--words", "w.srt", "--size", "1.9"], /--size takes 2 to 20/],
-    [["a.mp4", "--words", "w.srt", "--size", "20.1"], /--size/],
-    [["a.mp4", "--words", "w.srt", "--highlight", "yellowish"], /--highlight takes a color/],
-    [["a.mp4", "--words", "w.srt", "--position", "left"], /--position takes bottom, middle or top/],
-    [["a.mp4", "--words", "w.srt", "--font", "x;y"], /--font takes a font family/],
-    [["a.mp4", "--words"], /--words needs a value/],
-    [["a.mp4", "--wat"], /Unknown option: --wat/],
-    [["a.mp4"], /Give --words/],
-    [["--words", "w.srt"], /Give one video/],
-    [["a.mp4", "b.mp4", "--words", "w.srt"], /Give one video/],
-    [["a.mp4", "--words", "w.srt", "--video", "b.mp4"], /--video is for subtitles/],
-    [["subtitles"], /Give one words file/],
-    [["subtitles", "w.json", "--words", "x"], /without --words/],
-    [["subtitles", "w.json", "--libass"], /--libass is for burning/],
-    [["styles", "x"], /styles takes no file/],
-  ]) assert.throws(() => parse(args), why, args.join(" "));
+  for (const [args, why] of REFUSALS) assert.throws(() => parse(args), why, args.join(" "));
   // The bounds themselves are taken.
-  for (const [flag, value] of [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--size", "2"], ["--size", "20"]]) parse(["a.mp4", "--words", "w.srt", flag, value]);
+  for (const [flag, value] of BOUNDS) parse(["a.mp4", "--words", "w.srt", flag, value]);
 });
 
 test("--help, --version, styles, and a refused option exits with 2 and says why", () => {

@@ -62,6 +62,31 @@ function installText(items) {
 // would be a sequence the terminal acts on, as one that sets its title.
 const shown = (name) => String(name).replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
 
+// JSON as stdout gets it: every character that acts on a terminal or hides
+// in text, which JSON.stringify writes as it is past C0 (DEL, the C1
+// controls, the line and paragraph separators, the direction marks,
+// embeddings, overrides and isolates, the zero width characters and the
+// byte order mark), written as a \u escape, as JSON's own rules allow, so
+// the value reads back the same and a name in it sets no title and turns
+// no text around (kit lessons 3.18), as voiceoverfit's lib/json.js writes
+// it. A refusal of a value from the parameters is written so, a value of
+// any character, as are a dry run's and a run's JSON.
+const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
+
+// Text for a terminal: every character that acts on it or hides in text,
+// as kit lessons 3.18 lists them (the controls but the line feeds between
+// the kit's own lines, the line and paragraph separators, the direction
+// marks, embeddings, overrides and isolates, the zero width characters,
+// the byte order mark and Unicode's tags), stands as ? in what the kit
+// prints, so a name a value of the parameters or the command line gave
+// turns no text around in a message, a dry run or a summary, where a
+// name's controls became spaces and a U+202E reached the terminal as it
+// was. The names in a line are shown first (shown), so their controls
+// are spaces.
+const TERMINAL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u{061c}\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/gu;
+const terminal = (text) => String(text).replace(TERMINAL, "?");
+
 // A value as a shell takes it: as it is when it holds only plain letters,
 // else in single quotes, inside which sh, bash and zsh expand nothing, not
 // even the ! of an interactive shell's history, with a quote in it written
@@ -782,4 +807,4 @@ function captionsJson(f) {
   };
 }
 
-module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, FROM_START, subtitlesCommand, programOf, NPX, shown, soundText };
+module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, FROM_START, subtitlesCommand, programOf, NPX, shown, toJson, terminal, soundText };

@@ -4,12 +4,14 @@
 const path = require("node:path");
 const version = require("./lib/version");
 const { PLACES, PLACE_NAMES } = require("./lib/places");
-const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, soundText, fromStart, namedFromStart } = require("./lib/report");
+const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, terminal, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
+const { spellingAt, paramsForm, readParams, cut, cutJson } = require("./lib/params");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
        easycaptionkit styles [--json]
+       easycaptionkit --params - | --params-once <file> | --params <file>
 
 Burns captions into a video in the product's own fonts and colors, word by
 word or line by line, clear of each app's buttons, and writes captions.srt,
@@ -64,6 +66,23 @@ with -2 and on in the same way. Its options:
   --for, --style, --lines, --max-chars (default 42), --size, --position,
   --brand, --fonts, --font, --highlight, --box, --out, --dry-run, --json
 
+Styles lists the styles, the options and every place's margins; it
+checks the values of the other options and leaves them out.
+
+The options can come as one JSON object instead, alone on the command
+line: --params - reads it from stdin, --params-once <file> reads it from
+a file and removes the file before any other work, and --params <file>
+reads it and keeps the file. Such a file is read only as a regular file,
+not a link, owned by the user who runs easycaptionkit, which is not
+checked on Windows. Its members are command (caption, subtitles or
+styles; a caption when left out), video, words and each option by its
+flag's name without the two dashes, as {"video": "demo.mp4", "words":
+"transcript.json", "for": "tiktok,reels", "lines": 1, "box": true}: for
+takes its places as text or as a list, lines, max-chars and size a
+number or its text, and a switch true or false. On the command line --
+ends the options: every word after it is a file, also one whose name
+starts with a dash.
+
 The captions are drawn by Chrome (or ffmpeg's libass with --libass) and
 laid over the video by ffmpeg in one encode; the sound is copied, or made
 AAC when MP4 players do not take it. A run replaces the files an earlier
@@ -80,37 +99,135 @@ and Chrome, Chromium, Edge or Brave. Set FFMPEG_PATH and CHROME_PATH to
 pick them, and FFPROBE_PATH for an ffprobe that is not next to ffmpeg or
 on PATH. Nothing leaves your machine.`;
 
-const VALUED = new Set(["--words", "--style", "--for", "--brand", "--fonts", "--font", "--highlight", "--position", "--lines", "--max-chars", "--size", "--out", "--video"]);
+// Each option by its flag's name without the two dashes, as the parameters
+// of --params name it too (see lib/params.js). video and words are a
+// file's name in one command and a flag's value in the other.
+const VALUED_NAMES = ["words", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out", "video"];
+const SWITCH_NAMES = ["box", "libass", "dry-run", "json"];
+const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
+const SWITCHES = new Set(SWITCH_NAMES.map((n) => `--${n}`));
+const COMMANDS = ["caption", "subtitles", "styles"];
 const STYLES = ["karaoke", "line", "word"];
 const POSITIONS = ["bottom", "middle", "top"];
+// The options that name a file or a folder. No file's path is longer than
+// PATH_MOST bytes: a value past it names no file, and only the parameters
+// carry values this long.
+const PATHS = ["words", "brand", "fonts", "out", "video"];
+const PATH_MOST = 4096;
+// The places --for takes, as text with commas or as a list, bounded before
+// the text is split or a list is read through: the seven names fit in it
+// many times over. A list counts the bytes of its texts and a comma
+// between each two.
+const FOR_BYTES = 1024;
 
-function parse(argv) {
-  const raw = {};
-  const flags = { help: false, version: false, json: false, dryRun: false, box: false, libass: false };
-  const rest = [];
-  let command = "caption";
+// The two readers of options, the command line's words (readArgv) and the
+// parameters' JSON object (readObject), fill one record: the command, the
+// raw values by option name, the switches, the files the run is of and the
+// flags given, in order. build() checks that record and makes the options
+// from it, so each value meets the same checks and the same words, and none
+// goes back through a reader of words.
+const record = (from) => ({ from, command: "caption", raw: new Map(), switches: new Set(), inputs: [], given: [], help: false, version: false });
+
+function readArgv(argv) {
+  const r = record("argv");
+  // The command is the first word that is no option, and only subtitles or
+  // styles: caption is no word here, so a video named caption is a video.
+  let named = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
+    // Everything after -- is a file, also a name that starts with a dash or
+    // one named subtitles or styles, as a glob of such names gives.
+    if (arg === "--") {
+      r.inputs.push(...argv.slice(i + 1));
+      break;
+    }
     const eq = arg.indexOf("=");
     const name = arg.startsWith("--") && eq > 0 ? arg.slice(0, eq) : arg;
-    if (arg === "-h" || arg === "--help") flags.help = true;
-    else if (arg === "-v" || arg === "--version") flags.version = true;
-    else if (arg === "--json") flags.json = true;
-    else if (arg === "--dry-run") flags.dryRun = true;
-    else if (arg === "--box") flags.box = true;
-    else if (arg === "--libass") flags.libass = true;
-    else if (VALUED.has(name)) {
+    if (arg === "-h" || arg === "--help") r.help = true;
+    else if (arg === "-v" || arg === "--version") r.version = true;
+    else if (SWITCHES.has(arg)) {
+      r.switches.add(arg.slice(2));
+      r.given.push(arg);
+    } else if (VALUED.has(name)) {
       const value = name !== arg ? arg.slice(eq + 1) : argv[++i];
       if (value === undefined || value === "" || (name === arg && /^--[a-z]/.test(value))) throw new Error(`${name} needs a value`);
-      raw[name.slice(2)] = value;
-    } else if (arg.startsWith("-") && arg.length > 1) throw new Error(`Unknown option: ${arg}`);
-    else if (!rest.length && (arg === "subtitles" || arg === "styles")) {
-      command = arg;
-      rest.push(null);
-    } else rest.push(arg);
+      r.raw.set(name.slice(2), value);
+      r.given.push(name);
+    } else if (arg.startsWith("-") && arg.length > 1) throw new Error(`Unknown option: ${cut(arg)}`);
+    else if (!named && !r.inputs.length && (arg === "subtitles" || arg === "styles")) {
+      r.command = arg;
+      named = true;
+    } else r.inputs.push(arg);
   }
-  const given = rest.filter((r) => r !== null);
-  const options = { ...flags, command, style: "karaoke", position: "bottom", lines: 2 };
+  return r;
+}
+
+// What each member of the parameters takes: the command, a file the run is
+// of or a flag's value (video and words), a text, a number or a text of
+// one, the places as text or a list, or a switch. A Map, so __proto__,
+// constructor and toString are no members (kit lessons 3.5).
+const NUMBERS = new Set(["lines", "max-chars", "size"]);
+const MEMBERS = new Map([["command", "command"], ...VALUED_NAMES.map((n) => [n, n === "video" || n === "words" ? "file" : n === "for" ? "list" : NUMBERS.has(n) ? "number" : "text"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
+
+// A value of the parameters as a message shows it: as JSON writes it, a
+// number as JavaScript writes it, cut.
+const asGiven = (value) => (typeof value === "number" ? cut(String(value), 60) : cutJson(value, 60));
+
+function readObject(object) {
+  const r = record("params");
+  // The command first, whatever the order of the members: it says whether
+  // video and words are the file the run is of or a flag's value.
+  if (Object.hasOwn(object, "command")) {
+    if (typeof object.command !== "string" || !COMMANDS.includes(object.command)) throw new Error(`command takes caption, subtitles or styles, not ${asGiven(object.command)}`);
+    r.command = object.command;
+  }
+  for (const [name, value] of Object.entries(object)) {
+    if (name === "command") continue;
+    if (name === "help" || name === "version") throw new Error(`--${name} is not an option of the parameters; see easycaptionkit --${name}`);
+    const kind = MEMBERS.get(name);
+    if (!kind) throw new Error(/^-/.test(name) ? `Unknown option: ${cut(name)}; the parameters name each option by its flag without the two dashes` : `Unknown option: --${cut(name)}`);
+    // The video a caption is of, and the words subtitles are made of, as
+    // the command line gives them first; else a flag's value.
+    const own = (name === "video" && r.command === "caption") || (name === "words" && r.command === "subtitles");
+    const label = own ? name : `--${name}`;
+    // A NUL ends a name for the system and is in no option's value.
+    const strings = typeof value === "string" ? [value] : Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+    if (strings.some((s) => s.includes("\0"))) throw new Error(`${label} holds a NUL character, which no file's name and no option's value holds`);
+    if (kind === "switch") {
+      if (typeof value !== "boolean") throw new Error(`${label} takes true or false, not ${asGiven(value)}`);
+      if (value) {
+        r.switches.add(name);
+        r.given.push(label);
+      }
+    } else if (own) {
+      if (typeof value !== "string") throw new Error(`${name} takes a file's path, not ${asGiven(value)}`);
+      r.inputs = [value];
+    } else {
+      if (value === "") throw new Error(`${label} needs a value`);
+      // --for takes its places as text or as a list; lines, max-chars and
+      // size a finite number as well; every other option text alone, as a
+      // highlight of 123456 would read as a color.
+      const list = kind === "list" && Array.isArray(value) && value.every((v) => typeof v === "string");
+      if (!(typeof value === "string" || list || (kind === "number" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "list" ? "a text or a list of texts" : kind === "number" ? "a text or a finite number" : "a text"}, not ${asGiven(value)}`);
+      // A number as JavaScript writes it, as a flag's value is read.
+      r.raw.set(name, typeof value === "number" ? String(value) : list ? [...value] : value);
+      r.given.push(label);
+    }
+  }
+  return r;
+}
+
+function build(r) {
+  const { command } = r;
+  const raw = Object.assign(Object.create(null), Object.fromEntries(r.raw));
+  const options = { help: r.help, version: r.version, json: r.switches.has("json"), dryRun: r.switches.has("dry-run"), box: r.switches.has("box"), libass: r.switches.has("libass"), command, style: "karaoke", position: "bottom", lines: 2 };
+  // An example run as the run itself came: a command line after flags, the
+  // parameters' object after the parameters, which a reader writes to a file.
+  const example = (argv, object) => (r.from === "params" ? object : argv);
+  // Bounded before any work.
+  const bytes = (value) => Buffer.byteLength(String(value));
+  for (const key of PATHS) if (raw[key] !== undefined && bytes(raw[key]) > PATH_MOST) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
+  if (command !== "styles") for (const input of r.inputs) if (bytes(input) > PATH_MOST) throw new Error(`A ${command === "subtitles" ? "words file's" : "video's"} name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
   if (raw.style !== undefined) {
     options.style = raw.style.toLowerCase();
     if (!STYLES.includes(options.style)) throw new Error("--style takes karaoke, line or word");
@@ -120,9 +237,20 @@ function parse(argv) {
     if (!POSITIONS.includes(options.position)) throw new Error("--position takes bottom, middle or top");
   }
   if (raw.for !== undefined) {
-    const places = raw.for.split(",").map((p) => p.trim().toLowerCase()).filter(Boolean);
-    const unknown = places.filter((p) => !PLACE_NAMES.includes(p));
-    if (!places.length || unknown.length) throw new Error(`--for takes ${PLACE_NAMES.join(", ")}, several with commas${unknown.length ? `, not ${unknown.join(", ")}` : ""}`);
+    const takes = `--for takes ${PLACE_NAMES.join(", ")}, several with commas`;
+    const list = Array.isArray(raw.for);
+    let size = -1;
+    for (const item of list ? raw.for : [raw.for]) if ((size += bytes(item) + 1) > FOR_BYTES) break;
+    if (size > FOR_BYTES) throw new Error(`${takes}, and was given more than the ${FOR_BYTES} bytes a list of them takes`);
+    const places = [];
+    const unknown = [];
+    for (const item of list ? raw.for : raw.for.split(",")) {
+      const place = item.trim().toLowerCase();
+      if (!place) continue;
+      if (PLACE_NAMES.includes(place)) places.push(place);
+      else unknown.push(place);
+    }
+    if (!places.length || unknown.length) throw new Error(`${takes}${unknown.length ? `, not ${cut(unknown.join(", "))}` : ""}`);
     options.places = [...new Set(places)];
   }
   if (raw.lines !== undefined) {
@@ -139,33 +267,39 @@ function parse(argv) {
     if (!(options.size >= 2 && options.size <= 20)) throw new Error("--size takes 2 to 20, a percent of the phone's width or the frame's short side");
   }
   if (raw.highlight !== undefined) {
-    if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.highlight.trim())) throw new Error(`--highlight takes a color like #ffd23f, not ${raw.highlight}`);
+    if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.highlight.trim())) throw new Error(`--highlight takes a color like #ffd23f, not ${cut(raw.highlight)}`);
     options.highlight = raw.highlight.trim();
   }
   if (raw.font !== undefined) {
     options.font = raw.font.trim().replace(/^["']|["']$/g, "");
     if (!options.font || options.font.length > 100 || /[\u0000-\u001f\u007f;{}<>]/.test(options.font)) throw new Error("--font takes a font family name, like Inter");
   }
-  for (const key of ["words", "brand", "fonts", "out", "video"]) if (raw[key] !== undefined) options[key] = raw[key];
+  for (const key of PATHS) if (raw[key] !== undefined) options[key] = raw[key];
   if (options.help || options.version) return options;
+  // styles reads no file and writes none: of the other options it checks
+  // the values, as above, and leaves them out, so a run's options can be
+  // given to it as they are.
   if (command === "styles") {
-    if (given.length) throw new Error("styles takes no file");
+    if (r.inputs.length) throw new Error("styles takes no file");
     return options;
   }
   if (command === "subtitles") {
-    if (given.length !== 1) throw new Error("Give one words file, for example: easycaptionkit subtitles transcript.json");
+    if (r.inputs.length !== 1) throw new Error(`Give one words file, for example: ${example("easycaptionkit subtitles transcript.json", '{"command": "subtitles", "words": "transcript.json"}')}`);
     if (options.words !== undefined) throw new Error("subtitles takes the words file as its argument, without --words");
     if (options.libass) throw new Error("--libass is for burning captions into a video; subtitles changes no video");
-    options.words = given[0];
+    options.words = r.inputs[0];
     if (options.maxChars === undefined) options.maxChars = 42;
     return options;
   }
   if (options.video !== undefined) throw new Error("--video is for subtitles; give the video as the first argument");
-  if (given.length !== 1) throw new Error("Give one video, for example: easycaptionkit demo.mp4 --words transcript.json");
+  if (r.inputs.length !== 1) throw new Error(`Give one video, for example: ${example("easycaptionkit demo.mp4 --words transcript.json", '{"video": "demo.mp4", "words": "transcript.json"}')}`);
   if (options.words === undefined) throw new Error("Give --words, the words and their times: a speech-to-text JSON, an SRT or VTT file, or steps.json");
-  options.video = given[0];
+  options.video = r.inputs[0];
   return options;
 }
+
+// The options a command line gives.
+const parse = (argv) => build(readArgv(argv));
 
 const sec = (t) => `${t.toFixed(2)} s`;
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
@@ -215,7 +349,7 @@ function dryRun(options) {
     drawWith: options.command === "subtitles" ? null : options.libass ? "libass" : "chrome",
     out,
   };
-  if (options.json) return JSON.stringify(plan, null, 2);
+  if (options.json) return toJson(plan, 2);
   const lines = [];
   // The names given, each on the line it is said on.
   const where = shown(out);
@@ -256,7 +390,7 @@ function stylesText(json) {
     const entries = p.screen ? [["screen", p]] : Object.entries(p.shapes).filter(([, v]) => typeof v !== "string");
     return { place: key, name: p.name, zones: entries.map(([shape, z]) => ({ shape, size: z.screen ? `${z.screen.width}x${z.screen.height}` : `${z.frame.width}x${z.frame.height}`, margins: z.margins, column: z.column || null, source: z.source, ...(z.note ? { note: z.note } : {}), url: z.url, read: z.read })) };
   });
-  if (json) return JSON.stringify({ styles, fields, places }, null, 2);
+  if (json) return toJson({ styles, fields, places }, 2);
   const lines = ["Styles", ""];
   for (const [name, about] of Object.entries(styles)) lines.push(`  ${name.padEnd(8)} ${about}`);
   lines.push("", "Fields", "");
@@ -344,32 +478,50 @@ async function main() {
   // does once it has its lines: what is written after that is lost, and
   // the run still ends as it would, its files in place.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
+  const argv = process.argv.slice(2);
   let options;
+  // Asked for JSON by --json before any --, or by json in the parameters.
+  let json = (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("--json");
+  // A run made with one of the parameters' spellings, which a program or an
+  // assistant writes: its refusals come without the usage of the flags.
+  const params = spellingAt(argv, VALUED) >= 0;
   try {
-    options = parse(process.argv.slice(2));
+    // The parameters as one JSON object, read before any other work: a
+    // --params-once file is gone before any program starts.
+    const form = paramsForm(argv, VALUED);
+    if (form) {
+      const object = await readParams(form);
+      json = object.json === true;
+      options = build(readObject(object));
+    } else options = parse(argv);
   } catch (err) {
-    process.stderr.write(`easycaptionkit: ${shown(err.message)}\n\n${USAGE}\n`);
+    // Asked for JSON, a caller reading stdout gets it for a wrong argument
+    // too, as for any other failure. The usage of the flags follows on
+    // stderr after a run made with flags, for the person who typed them,
+    // and not after one made with the parameters.
+    if (json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
+    process.stderr.write(params ? `easycaptionkit: ${terminal(shown(err.message))}\n` : `easycaptionkit: ${terminal(shown(err.message))}\n\n${USAGE}\n`);
     process.exit(2);
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
   if (options.command === "styles") return void process.stdout.write(`${stylesText(options.json)}\n`);
   // A call the kit refuses, or a run that fails, says why with code 1, as
-  // JSON on stdout too with --json, which writes a control character out;
-  // the terminal gets the message on one line.
+  // JSON on stdout too with --json, which writes every character that acts
+  // on a terminal as an escape; the terminal gets the message on one line.
   const refuse = (err) => {
-    if (options.json) process.stdout.write(JSON.stringify({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`easycaptionkit: ${shown(err.message)}\n`);
+    if (options.json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
+    process.stderr.write(`easycaptionkit: ${terminal(shown(err.message))}\n`);
     process.exit(1);
   };
   if (options.dryRun) {
     try {
-      return void process.stdout.write(`${dryRun(options)}\n`);
+      return void process.stdout.write(`${options.json ? dryRun(options) : terminal(dryRun(options))}\n`);
     } catch (err) {
       return refuse(err);
     }
   }
-  const log = options.json ? () => {} : (line) => process.stderr.write(`${line}\n`);
+  const log = options.json ? () => {} : (line) => process.stderr.write(`${terminal(line)}\n`);
   const { captionVideo, makeSubtitles, stopOnSignals, stopped, began } = require("./lib/caption");
   stopOnSignals({ json: options.json });
   try {
@@ -377,7 +529,7 @@ async function main() {
     // The commands the run prints start with the program as it was started.
     const common = { ...options, log, program: programOf() };
     const result = options.command === "subtitles" ? await makeSubtitles(options.words, common) : await captionVideo(options.video, common);
-    process.stdout.write(options.json ? JSON.stringify(result.captions, null, 2) + "\n" : summary(result) + "\n");
+    process.stdout.write(options.json ? toJson(result.captions, 2) + "\n" : terminal(summary(result)) + "\n");
   } catch (err) {
     // Ctrl-C stops the whole process group, and ffmpeg or Chrome can end
     // before this process hears its own signal: a run that failed after it
@@ -393,4 +545,4 @@ async function main() {
 
 if (require.main === module) main();
 
-module.exports = { parse, summary, dryRun, stylesText, USAGE };
+module.exports = { parse, readArgv, readObject, build, summary, dryRun, stylesText, USAGE };
