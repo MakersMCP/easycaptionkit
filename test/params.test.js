@@ -761,6 +761,16 @@ test("SKILL.md has every run made from parameters an assistant writes with its o
   const blocks = (text, kind) => [...text.matchAll(new RegExp("```" + kind + "\\n([\\s\\S]*?)```", "g"))].map((m) => m[1].trim());
   // Every command SKILL.md has an assistant run.
   assert.deepEqual([...new Set(blocks(skill, "bash"))], ["node <skill>/scripts/easycaptionkit.js --params-once <that file>"]);
+  // Every code span, a fenced block's and an inline one, that holds a command or an option is one of these: the kit's
+  // run from a file of parameters, launch-film's check pinned, the flags the sentence that maps them to members and
+  // the refusals of a file of parameters name, the command a message gives the user to run on their own file, and
+  // the kill that ends a run outright. A flag with a value, a run of the kit with a file's name, or a command to run
+  // again with other flags, as 0.1.7's SKILL.md gave them inline, is none of them.
+  const fenced = [...skill.matchAll(/```\w*\n([\s\S]*?)```/g)].map((m) => m[1].trim());
+  const inline = [...skill.replace(/```\w*\n[\s\S]*?```/g, "").matchAll(/(`+)([^`]+?)\1/g)].map((m) => m[2]);
+  assert.ok(fenced.length >= 3 && inline.length >= 60, `${fenced.length} blocks, ${inline.length} spans`);
+  const commandLike = (span) => /(?:^|\s)--?[\w-]/.test(span) || /^(?:node|npx|npm|ffmpeg|ffprobe|easycaptionkit|launch-film|kill|rm|mv|cp|curl|wget|bash|sh|cmd|powershell|pwsh|set|export|cd|env)(?:\s|$)/.test(span);
+  assert.deepEqual([...new Set([...fenced, ...inline].filter(commandLike))].sort(), ["--box", "--max-chars 30", "--params", "--params-once", "--words", "ffmpeg -i <file> -c copy <new file>", "kill -9", "node <skill>/scripts/easycaptionkit.js --params-once <that file>", "npx -y launch-film@0.4.0 --params-once <that file>"]);
   const flat = skill.replace(/\s+/g, " ");
   assert.ok(flat.includes("Never type a name, an address or words from the user, a page or a file into a shell command."));
   assert.ok(flat.includes("Each option below is the member named by its flag without the two dashes, its value as text or a number, a switch as true"));
