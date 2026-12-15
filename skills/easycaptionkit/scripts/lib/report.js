@@ -69,16 +69,32 @@ const shown = (name) => String(name).replace(/[\u0000-\u001f\u007f-\u009f]+/g, "
 // which bash and zsh read, so the command stays on one line and shows as
 // it is in a message: each as the bytes of its UTF-8, \x0a, \xc2\x9b,
 // which give the name's own bytes in any locale, and a quote or a ! as
-// \x27 and \x21 there. On Windows, whose cmd takes no single quotes, in
-// double ones, with every letter as it is, a backslash, a $ and a ` too,
-// as Windows splits a command line: only the backslashes before a quote,
-// which a Windows name never holds, or before the closing one, as a path
-// to a drive's top folder ends, are doubled. PowerShell still reads a
-// $name inside double quotes as its variable.
+// \x27 and \x21 there.
+// On Windows the command is run by cmd, by PowerShell (Codex and Cursor)
+// or by Git Bash (Claude Code), as reframekit's quote() has it, and a
+// value goes as it is only when it holds none of the signs any of them
+// reads: a # starts a comment in PowerShell, a comma makes a list there,
+// a backslash escapes the next letter in Git Bash. Otherwise it goes in
+// double quotes, which all three take, unless one of them would still
+// read something inside them: a $ or a backtick, which PowerShell and Git
+// Bash expand there, as Git Bash ran the $(...) of a name 0.1.6 and the
+// first 0.1.7 put in double quotes; a double quote, straight or curly,
+// which ends such a string; a double or a last backslash, which Git Bash
+// takes for an escape; and a %, which cmd expands around a variable's
+// name there. Such a value goes in single quotes, which PowerShell and
+// Git Bash take as they are, each single quote in it, straight or curly,
+// doubled as PowerShell reads it. Git Bash reads a doubled quote
+// otherwise, so a name that also holds one does not reach it whole, but
+// nothing in it runs. cmd takes no single quotes: there such a name is
+// typed in double quotes, as the README says.
 const quote = (value, platform = process.platform) => {
   const text = String(value);
-  if (/^[\w./:@%+=-]+$/.test(text)) return text;
-  if (platform === "win32") return `"${text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, "$1$1")}"`;
+  if (platform === "win32") {
+    if (/^[\w.:/-]+$/.test(text)) return text;
+    if (/[$`"%\u201c\u201d\u201e]|\\\\|\\$/.test(text)) return `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&")}'`;
+    return `"${text}"`;
+  }
+  if (/^[\w./:@%+=,-]+$/.test(text)) return text;
   const bytes = (c) => [...Buffer.from(c, "utf8")].map((b) => `\\x${b.toString(16).padStart(2, "0")}`).join("");
   if (/[\u0000-\u001f\u007f-\u009f]/.test(text)) return `$'${text.replace(/\\/g, "\\\\").replace(/['!\u0000-\u001f\u007f-\u009f]/g, bytes)}'`;
   return `'${text.replace(/'/g, "'\\''")}'`;
@@ -225,7 +241,7 @@ function subtitlesCommand(options, words, out) {
   const o = options || {};
   const parts = [o.program || NPX, "subtitles", arg(fromStart(words))];
   if (o.video) parts.push("--video", arg(fromStart(o.video)));
-  if (o.places && o.places.length) parts.push("--for", o.places.join(","));
+  if (o.places && o.places.length) parts.push("--for", quote(o.places.join(",")));
   if (o.style && o.style !== "karaoke") parts.push("--style", o.style);
   if (o.lines !== undefined && o.lines !== 2) parts.push("--lines", String(o.lines));
   if (o.maxChars !== undefined && o.maxChars !== 42) parts.push("--max-chars", String(o.maxChars));

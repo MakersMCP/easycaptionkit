@@ -1058,7 +1058,7 @@ test("the flags CAPTIONS.md gives a captioning run to fix a word, and the free f
   assert.equal(JSON.parse(dry.stdout).font, "Inter");
 });
 
-test("a path in a printed command reaches the program as it is, in sh, bash and zsh, a ! that an interactive shell takes for its history too, on Windows as Windows splits a command line, and one that starts with a dash as no option", { skip: process.platform === "win32" && "needs a POSIX shell" }, () => {
+test("a path in a printed command reaches the program as it is, in sh, bash and zsh, a ! that an interactive shell takes for its history too, and one that starts with a dash as no option", { skip: process.platform === "win32" && "needs a POSIX shell" }, () => {
   const { spawnSync } = require("node:child_process");
   assert.equal(arg("clips/wow!great/out"), "'clips/wow!great/out'");
   assert.equal(arg("it's here"), "'it'\\''s here'");
@@ -1069,52 +1069,10 @@ test("a path in a printed command reaches the program as it is, in sh, bash and 
   assert.equal(arg("-take2/words.json"), "./-take2/words.json");
   assert.equal(arg("-my take"), "'./-my take'");
   assert.equal(arg("/abs/-x"), "/abs/-x");
-  // cmd on Windows takes no single quotes: a path goes in double ones as it is, read back as Windows splits a command line.
-  assert.equal(arg("my reel.mp4", "win32"), '"my reel.mp4"');
-  // The words of a command line as Windows programs split it, node among them: 2n backslashes
-  // before a quote are n and the quote opens or closes, 2n+1 are n and a quote, any others are as they are.
-  const windowsArgs = (line) => {
-    const out = [];
-    let i = 0;
-    while (i < line.length) {
-      while (line[i] === " " || line[i] === "\t") i++;
-      if (i >= line.length) break;
-      let word = "";
-      let quoted = false;
-      while (i < line.length) {
-        if (line[i] === "\\") {
-          let slashes = 0;
-          for (; line[i] === "\\"; i++) slashes++;
-          if (line[i] !== '"') word += "\\".repeat(slashes);
-          else {
-            word += "\\".repeat(Math.floor(slashes / 2));
-            if (slashes % 2) {
-              word += '"';
-              i++;
-            }
-          }
-        } else if (line[i] === '"') {
-          quoted = !quoted;
-          i++;
-        } else if (!quoted && (line[i] === " " || line[i] === "\t")) break;
-        else word += line[i++];
-      }
-      out.push(word);
-    }
-    return out;
-  };
-  const windows = ["C:\\Users\\me\\clips\\demo.mp4", "\\\\nas\\team\\clips\\demo.mp4", "C:\\Users\\me\\Pay$\\demo.mp4", "D:\\a`b\\demo.mp4", "C:\\", "E:\\my folder\\", "c1\u009b31m.mp4", "-take2\\words.json"];
-  for (const p of windows) {
-    const said = arg(p, "win32");
-    assert.equal(windowsArgs(`--out ${said}`)[1], p.startsWith("-") ? `.\\${p}` : p, `${p} as ${said}`);
-  }
-  assert.equal(arg("\\\\nas\\team\\clips\\demo.mp4", "win32"), '"\\\\nas\\team\\clips\\demo.mp4"');
-  assert.equal(arg("C:\\Users\\me\\Pay$\\demo.mp4", "win32"), '"C:\\Users\\me\\Pay$\\demo.mp4"');
-  assert.equal(arg("-take2\\words.json", "win32"), '".\\-take2\\words.json"');
-  // A font name is a value, not a path: no ./ before a dash, and a quote in it stays.
+  // A font name is a value, not a path: no ./ before a dash. The places of --for, joined by commas, go as they are.
   const { quote } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.equal(quote("-Odd Sans"), "'-Odd Sans'");
-  assert.equal(windowsArgs(`--font ${quote('My "Q" Sans', "win32")}`)[1], 'My "Q" Sans');
+  assert.equal(quote("tiktok,reels,shorts"), "tiktok,reels,shorts");
   // A command in CAPTIONS.md is a code span that a ` in a path does not end.
   const { code } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.equal(code("npx x --out out"), "`npx x --out out`");
@@ -1133,6 +1091,159 @@ test("a path in a printed command reaches the program as it is, in sh, bash and 
       assert.equal(said, paths.map((p) => `[${p}]`).join(""), `${shell.join(" ")} in ${LANG}: ${r.stdout} ${r.stderr}`);
     }
   }
+});
+
+// The words of a command line as Windows programs split it, node among them, as cmd hands it to them: 2n backslashes
+// before a quote are n and the quote opens or closes, 2n+1 are n and a quote, any others are as they are.
+function windowsArgs(line) {
+  const out = [];
+  let i = 0;
+  while (i < line.length) {
+    while (line[i] === " " || line[i] === "\t") i++;
+    if (i >= line.length) break;
+    let word = "";
+    let quoted = false;
+    while (i < line.length) {
+      if (line[i] === "\\") {
+        let slashes = 0;
+        for (; line[i] === "\\"; i++) slashes++;
+        if (line[i] !== '"') word += "\\".repeat(slashes);
+        else {
+          word += "\\".repeat(Math.floor(slashes / 2));
+          if (slashes % 2) {
+            word += '"';
+            i++;
+          }
+        }
+      } else if (line[i] === '"') {
+        quoted = !quoted;
+        i++;
+      } else if (!quoted && (line[i] === " " || line[i] === "\t")) break;
+      else word += line[i++];
+    }
+    out.push(word);
+  }
+  return out;
+}
+
+// A word as PowerShell reads it before it hands it to a program: in single quotes, straight or curly, as it is but
+// for a doubled quote, which is one; in double quotes, straight or curly, as it is where it holds no $, backtick or
+// double quote, which PowerShell reads there; or a plain word, which holds none of the signs it reads.
+function powershellWord(said) {
+  const single = /['\u2018\u2019\u201a\u201b]/;
+  const double = /["\u201c\u201d\u201e]/;
+  if (single.test(said[0])) {
+    assert.ok(said.length >= 2 && single.test(said[said.length - 1]), said);
+    const inner = said.slice(1, -1);
+    let word = "";
+    for (let i = 0; i < inner.length; i++) {
+      if (single.test(inner[i])) {
+        assert.ok(single.test(inner[i + 1] || ""), `a lone quote in ${said}`);
+        i++;
+      }
+      word += inner[i];
+    }
+    return word;
+  }
+  if (double.test(said[0])) {
+    const inner = said.slice(1, -1);
+    assert.ok(said.length >= 2 && double.test(said[said.length - 1]) && !/[$`"\u201c\u201d\u201e]/.test(inner), said);
+    return inner;
+  }
+  assert.match(said, /^[\w.:/-]+$/);
+  return said;
+}
+
+test("on Windows a word of a printed run goes as it is, in double quotes, which cmd, PowerShell and Git Bash all take, or in single quotes where one of them would still read something inside double quotes, a $, a backtick, a double quote, a double or last backslash or a %, so through Git Bash, as Claude Code runs it there, and as PowerShell reads it, nothing in a name runs and the name reaches the program whole, in the subtitles run, the flags and launch-film's check CAPTIONS.md gives and the runs of the refusals that keep words fixed by hand too", { skip: (process.platform === "win32" && "needs bash for Git Bash's rules") || (require("node:child_process").spawnSync("bash", ["-c", "true"]).status !== 0 && "needs bash") }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { quote, subtitlesCommand, captionsMarkdown } = require("../skills/easycaptionkit/scripts/lib/report");
+  const { guard } = require("../skills/easycaptionkit/scripts/lib/caption");
+  const here = path.join(dir, "win-quote");
+  fs.mkdirSync(here, { recursive: true });
+  // A program that prints the words it is given, and a command run through bash -c, as Claude Code runs one in Git Bash.
+  const printer = path.join(here, "args.js");
+  fs.writeFileSync(printer, "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n");
+  const program = `'${process.execPath}' '${printer}'`;
+  const bash = (command) => {
+    const r = spawnSync("bash", ["-c", command], { cwd: here, encoding: "utf8" });
+    assert.equal(r.status, 0, `${command}\n${r.stderr}`);
+    return JSON.parse(r.stdout);
+  };
+  // Each reaches the program as it is through Git Bash and PowerShell, and cmd, which takes no single quotes, reads
+  // every word that is not in them whole; no $ or % stays inside double quotes.
+  for (const word of [".\\clip$(touch PWNED).mp4", ".\\clip`touch TICK`.mp4", "Q4 $5 offer.mp4", "50% off %PATH%.mp4", "a\"b.mp4", "C:\\Users\\Emin\\clip.mp4", "\\\\server\\share\\clip.mp4", "out dir\\", "C:\\", "My \u201cbest\u201d film.mp4", "My \u2018own\u2019 film.mp4", "Emin's film (final) #2, & more!.mp4", ".\\-it's a film.mp4", "..\\--out=x", ".\\film.mp4", ".", "tiktok,reels", "#e4572e", "Noto Sans"]) {
+    const said = quote(word, "win32");
+    assert.deepEqual(bash(`${program} ${said}`), [word], said);
+    assert.equal(powershellWord(said), word, said);
+    if (!said.startsWith("'")) assert.deepEqual(windowsArgs(said), [word], said);
+    assert.doesNotMatch(said, /^"[^"]*[$`%][^"]*"$/, said);
+  }
+  // A name with an apostrophe and a sign that puts it in single quotes is quoted as PowerShell reads it, where Git
+  // Bash reads the doubled quote otherwise; nothing in it runs either way.
+  for (const [word, inBash] of [["it's `touch PWNED`.mp4", "its `touch PWNED`.mp4"], ["say \u201chi\u201d it\u2019s.mp4", "say \u201chi\u201d it\u2019\u2019s.mp4"]]) {
+    const said = quote(word, "win32");
+    assert.equal(powershellWord(said), word, said);
+    assert.deepEqual(bash(`${program} ${said}`), [inBash], said);
+  }
+  assert.equal(quote("it's `touch PWNED`.mp4", "win32"), "'it''s `touch PWNED`.mp4'");
+  // The runs the kit prints, made as on Windows: every word of each reaches the program through Git Bash as it is.
+  const odd = (name) => path.join(here, name);
+  const words = odd("in $(touch PWNED-1) 50%/words.json");
+  const video = odd("clip`touch PWNED-2`.mp4");
+  const brand = odd('brand "q" $HOME');
+  const fonts = odd("fonts \u201ccurly\u201d");
+  const out = odd("out $(touch PWNED-3)");
+  const font = "Noto $(touch PWNED-4) Sans";
+  for (const folder of [path.dirname(words), brand, fonts]) fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(words, JSON.stringify({ words: evenWords("we made it") }));
+  // Two folders whose words.json was fixed by hand, one of them a captioning run's.
+  const fixed = (name, files, more) => {
+    const folder = earlierRun(path.relative(dir, odd(name)), files, more);
+    const file = path.join(folder, "words.json");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"fixed"', '"mended"'));
+    return folder;
+  };
+  const kept = fixed("kept $(touch PWNED-5)", ["captions.srt", "words.json"]);
+  const captioned = fixed("captioned `touch PWNED-6`", ["captioned.mp4", "sheet.png", "words.json", "captions.srt"], { output: { file: "captioned.mp4" } });
+  const place = require("../skills/easycaptionkit/scripts/lib/places").captionLayout(1080, 1920, ["reels"], { style: "line", size: 6.5, lines: 2 });
+  const look = { family: "", weight: 700, from: "default", faces: [], textColor: "#ffffff", highlight: "#ffd23f", highlightMode: "text", box: false, license: null };
+  const facts = { tool: "easycaptionkit test", out, video: { file: "v.mp4" }, output: { width: 1080, height: 1920, fps: 30, duration: 2, encoder: "libx264", audio: [] }, source: { file: "words.json", about: "a JSON list of words with times", count: 3, byWord: true }, style: "line", drawnWith: "chrome", look, places: place.zones, layout: { ...place, zones: undefined, maxChars: 14, lines: 2 }, band: null, reach: null, cues: [{ n: 1 }], sheet: 1, moment: 1, reading: { median: 10, fastest: 10, comfort: 17, limit: 20, fast: [] }, notes: [] };
+  const refusal = (dirOf, inputs, options) => {
+    try {
+      guard(dirOf, inputs, options);
+    } catch (err) {
+      return err.message;
+    }
+    assert.fail(`no refusal for ${dirOf}`);
+  };
+  const before = process.cwd();
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  let made;
+  process.chdir(here);
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const md = captionsMarkdown(facts);
+    made = {
+      subtitles: subtitlesCommand({ program: "PRINT", video, places: ["tiktok", "reels"], brand, fonts, font, highlight: "#e4572e" }, words, out),
+      flags: /run the same command again with (`+) ?(.*?) ?\1\. /.exec(md)[2],
+      check: /- (`+) ?npx launch-film@latest check (.*?) ?\1 measures/.exec(md)[2],
+      keep: refusal(kept, { words }, { subtitles: true, options: { program: "PRINT", style: "line" } }),
+      keepCaption: refusal(kept, { words }, {}),
+      elsewhere: refusal(captioned, { words }, { subtitles: true, options: { program: "PRINT", video } }),
+    };
+  } finally {
+    Object.defineProperty(process, "platform", platform);
+    process.chdir(before);
+  }
+  const from = (file) => `./${path.relative(here, file)}`;
+  assert.deepEqual(bash(made.subtitles.replace(/^PRINT /, `${program} `)), ["subtitles", from(words), "--video", from(video), "--for", "tiktok,reels", "--brand", from(brand), "--fonts", from(fonts), "--font", font, "--highlight", "#e4572e", "--out", from(out)]);
+  assert.deepEqual(bash(`${program} ${made.flags}`), ["--words", from(path.join(out, "words.json")), "--out", from(out)]);
+  assert.deepEqual(bash(`${program} ${made.check}`), [from(path.join(out, "captioned.mp4"))]);
+  assert.deepEqual(bash(made.keep.split(": PRINT ").pop().replace(/^/, `${program} `)), ["subtitles", from(path.join(kept, "words.json")), "--style", "line", "--out", from(kept)]);
+  assert.deepEqual(bash(`${program} ${/run the same command with (.*)$/.exec(made.keepCaption)[1]}`), ["--words", from(path.join(kept, "words.json")), "--out", from(kept)]);
+  assert.deepEqual(bash(made.elsewhere.split(": PRINT ").pop().replace(/^/, `${program} `)), ["subtitles", from(path.join(captioned, "words.json")), "--video", from(video), "--out", "./easycaptionkit-subtitles-clip-touch-pwned-2"]);
+  // Nothing in a name ran.
+  assert.deepEqual(fs.readdirSync(here).filter((name) => /^(?:PWNED|TICK)/.test(name)), []);
 });
 
 test("the commands a run prints start with the program as a person can start it on their own machine: npx with this version for a copy under a node_modules folder, npx's own, makersmcp's and the hosted API's among them, the command npm puts on PATH by its name, a project's copy npx or an npm script runs now with npx, else node and the script", async (t) => {
@@ -2056,6 +2167,8 @@ test("the README and SKILL.md say that the runs CAPTIONS.md and a refusal give s
   assert.ok(skill.includes("CAPTIONS.md gives that command whole, starting as the run was started (`node <skill>/scripts/easycaptionkit.js` here), with every path, the script's too, given from the folder the run was started in, after `./`, or `../` where it leads out of that folder: run it from that same folder."), "SKILL.md's step 5");
   assert.ok(skill.includes("The message gives the command that keeps them, the one refused with `<out>/words.json` as its words, its paths from the folder the run was started in;"), "SKILL.md on the words fixed by hand");
   for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) assert.doesNotMatch(text, /for its own folder|each path as it was given/, name);
+  // How a name is quoted on Windows, and what cmd, which takes no single quotes, does with one quoted so.
+  assert.ok(readme.includes("A name that needs quotes goes in single quotes, and on Windows in double quotes, which cmd, PowerShell and Git Bash all take, or in single quotes where one of them would still read something inside double quotes: a `$` or a backtick, which PowerShell and Git Bash expand there, a double quote, a double or last backslash, or a `%`, which cmd expands around a variable's name there. cmd takes no single quotes, so type such a name there in double quotes, where a `%` around a variable's name still stands for that variable."), "the README on quotes on Windows");
 });
 
 test("the README's Requirements and Limits say that a font file of fonts.css stops a --libass run where captions.ass sets letters in that font and fonts.css gives the file for their weight and style, so Japanese words over a Latin font kit, which it sets in another font, are not said to stop", () => {
