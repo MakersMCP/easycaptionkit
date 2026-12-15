@@ -1255,6 +1255,10 @@ test("the commands a run prints start with the program as a person can start it 
   assert.equal(programOf("/home/me/.npm/_npx/0a1b/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), NPX);
   assert.equal(programOf("/home/me/.npm/_npx/0a1b/node_modules/.bin/easycaptionkit", { pathTo: () => "", env: npx }), NPX);
   assert.equal(programOf("C:\\Users\\me\\AppData\\Local\\npm-cache\\_npx\\0a1b\\node_modules\\easycaptionkit\\skills\\easycaptionkit\\scripts\\easycaptionkit.js", nowhere), NPX);
+  // On Windows npm starts a global copy and a project's, which npx runs, through a shim that gives node the script's
+  // path: npx and this version for both, as the README says.
+  assert.equal(programOf("C:\\Users\\me\\AppData\\Roaming\\npm\\node_modules\\easycaptionkit\\skills\\easycaptionkit\\scripts\\easycaptionkit.js", { pathTo: () => "C:\\Users\\me\\AppData\\Roaming\\npm\\easycaptionkit", env: {} }), NPX);
+  assert.equal(programOf("C:\\proj\\node_modules\\easycaptionkit\\skills\\easycaptionkit\\scripts\\easycaptionkit.js", { pathTo: () => "", env: npx }), NPX);
   // The hosted MakersMCP's API, and makersmcp installed with npm install -g, start their own copy by its whole path,
   // a place on their own machine, with or without npm's variables, which makersmcp started by npx passes on.
   for (const env of [{}, npx]) {
@@ -2194,7 +2198,7 @@ test("the README and SKILL.md say that the runs CAPTIONS.md and a refusal give s
   const skill = fs.readFileSync(path.resolve(__dirname, "../skills/easycaptionkit/SKILL.md"), "utf8").replace(/\s+/g, " ");
   assert.equal(FROM_START, "The paths in the commands this file gives are from the folder this run was started in, so run them from there.");
   assert.ok(readme.includes("The paths of the commands it gives, `npx launch-film@latest check` of the captioned video among them, are from the folder the run was started in, each after `./`, or `../` where it leads out of that folder, so run them from there."), "where the README says the paths are from");
-  assert.ok(readme.includes("The subtitles command starts as you can start easycaptionkit on your own machine: `easycaptionkit` for a global install, `npx easycaptionkit` for a project's copy that npx or an npm script ran, `node` and the script's path from that folder for the skill or a checkout, and `npx easycaptionkit@<version>`, with the version that wrote it, for any other copy under a node_modules folder, npx's own and the ones makersmcp and the hosted MakersMCP run among them."), "the program the README names");
+  assert.ok(readme.includes("The subtitles command starts as you can start easycaptionkit on your own machine: on Linux and macOS, `easycaptionkit` for a global install and `npx easycaptionkit` for a project's copy that npx or an npm script ran, which on Windows, where npm's shims give node the script's path, give `npx easycaptionkit@<version>`; `node` and the script's path from that folder for the skill or a checkout; and `npx easycaptionkit@<version>`, with the version that wrote it, for any other copy under a node_modules folder, npx's own and the ones makersmcp and the hosted MakersMCP run among them."), "the program the README names");
   assert.ok(skill.includes("CAPTIONS.md gives that command whole, starting as the run was started (`node <skill>/scripts/easycaptionkit.js` here), with every path, the script's too, given from the folder the run was started in, after `./`, or `../` where it leads out of that folder: run it from that same folder."), "SKILL.md's step 5");
   assert.ok(skill.includes("The message gives the command that keeps them, the one refused with `<out>/words.json` as its words, its paths from the folder the run was started in;"), "SKILL.md on the words fixed by hand");
   for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) assert.doesNotMatch(text, /for its own folder|each path as it was given/, name);

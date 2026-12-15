@@ -211,9 +211,10 @@ const NPX = `npx easycaptionkit@${version}`;
 // they put first on the PATH of what they run, for that run alone, so a
 // name found there is not on the shell's PATH; makersmcp starts its copy
 // by the script's path, and passes npm's variables on to it where npx
-// started makersmcp. On Windows npm starts a copy through a .cmd file that
-// gives node the script's path, so that copy too is given with npx and
-// this version. `script` is the file node runs.
+// started makersmcp. On Windows npm starts a copy, a global one too,
+// through a shim, a .cmd file or a shell script, that gives node the
+// script's path, so such a copy is given with npx and this version as
+// well. `script` is the file node runs.
 function programOf(script = process.argv[1] || "", { pathTo = onPath, env = process.env } = {}) {
   if (!script) return NPX;
   const real = (file) => {
