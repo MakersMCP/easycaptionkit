@@ -1375,6 +1375,37 @@ test("a path is given from the folder the run was started in: one under it by it
   }
 });
 
+test("a path given in other letters than the disk keeps, which a disk that ignores case finds, as macOS's and Windows' do, and a start folder the system names in other letters, as Windows keeps them as they were entered, are given from the folder the run was started in by the names the system's own realpath gives, never up and back down", { skip: process.platform === "win32" && "stands in for such a disk where the disk tells case apart" }, () => {
+  const top = path.join(fs.realpathSync(dir), "case-disk");
+  fs.mkdirSync(path.join(top, "start", "in"), { recursive: true });
+  fs.writeFileSync(path.join(top, "start", "in", "words.json"), "{}");
+  // A stand-in for such a disk: below `top` the system's realpath finds a path whatever the case of its letters and
+  // gives the names the disk keeps, here in lower case; and, where it is given one, the start folder as the system
+  // names it.
+  const script = `
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [top, cwd] = process.argv.slice(1);
+    const native = fs.realpathSync.native;
+    fs.realpathSync.native = (p, ...rest) => {
+      const rel = path.relative(top, path.resolve(String(p)));
+      return native(rel && !rel.startsWith("..") ? path.join(top, rel.toLowerCase()) : p, ...rest);
+    };
+    if (cwd) process.cwd = () => cwd;
+    const { fromStart } = require(${JSON.stringify(path.resolve(__dirname, "../skills/easycaptionkit/scripts/lib/report"))});
+    process.stdout.write(JSON.stringify(process.argv.slice(3).map(fromStart)));`;
+  const given = (cwd, ...paths) => {
+    const r = require("node:child_process").spawnSync(process.execPath, ["-e", script, top, cwd, ...paths], { cwd: path.join(top, "start"), encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  // Paths in other letters than the disk's, from the start folder the system gives: from the highest folder on the
+  // way whose real place is the start folder, by the names below it as they were given, which such a disk finds.
+  assert.deepEqual(given("", path.join(top, "START", "IN", "words.json"), path.join(top, "Start", "In"), path.join(top, "START"), path.join(top, "START", "new", "words.json")), ["./IN/words.json", "./In", ".", "./new/words.json"]);
+  // A start folder the system names in other letters, as Windows does, and paths by the disk's.
+  assert.deepEqual(given(path.join(top, "START"), path.join(top, "start", "in", "words.json"), path.join(top, "start")), ["./in/words.json", "."]);
+});
+
 // A copy of this kit under `at`/node_modules, as npm installs it for the hosted MakersMCP's API or for makersmcp, and
 // the path of its script, which they start by its whole path.
 function kitUnder(at) {

@@ -110,13 +110,16 @@ const arg = (p, platform = process.platform) => {
 
 // A path as the disk has it, links followed, also for one that is not
 // there yet: the real path of the nearest folder above it that is, and the
-// rest as given.
+// rest as given. The system's own realpath gives each name in the letters
+// the disk keeps it in, where a disk that ignores case, as macOS's and
+// Windows' do, finds it in others too, and a Windows short name, as
+// PROGRA~1, by its long one, so two names of one folder come out the same.
 function realOf(p) {
   let at = path.resolve(String(p));
   const rest = [];
   for (;;) {
     try {
-      return path.join(fs.realpathSync(at), ...rest);
+      return path.join(fs.realpathSync.native(at), ...rest);
     } catch {
       const up = path.dirname(at);
       if (up === at) return path.resolve(String(p));
@@ -134,10 +137,11 @@ function realOf(p) {
 // it. It starts with ./, or ../ where it leads out of that folder, so no
 // name reads as an option, and the folder itself is .; a path on another
 // drive, which no relative path leads to, stays whole.
-// The system gives the run its start folder as the real one
-// (process.cwd()), and a caller can give whole paths through a link to it,
-// as makersmcp gives a kit its files through its base folder as it names
-// it, a link where its out folder is one. A route from the real folder by
+// The system gives the run its start folder (process.cwd()) as the real
+// one, but for the letters and short names Windows keeps as they were
+// entered, and a caller can give whole paths through a link to it, as
+// makersmcp gives a kit its files through its base folder as it names it,
+// a link where its out folder is one. A route from the real folder by
 // the path's own names would go up and back down through that link, which
 // such a caller reads from its own name of the folder and misses. So a
 // path that lies under the start folder by its own names is given by
@@ -150,19 +154,22 @@ function realOf(p) {
 function fromStart(file) {
   const full = path.resolve(String(file));
   const start = process.cwd();
+  // The real place of each folder is held against the start folder's own,
+  // in the letters and names realOf gives.
+  const home = realOf(start);
   const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
   const dotted = (rel) => (!rel ? "." : up(rel) ? rel : `.${path.sep}${rel}`);
   const named = path.relative(start, full);
   if (!up(named)) return dotted(named);
-  if (realOf(full) === start) return ".";
+  if (realOf(full) === home) return ".";
   let under = null;
   for (let at = path.dirname(full); ; at = path.dirname(at)) {
-    const rel = path.relative(start, realOf(at));
+    const rel = path.relative(home, realOf(at));
     if (!up(rel)) under = path.join(rel, path.relative(at, full));
     if (path.dirname(at) === at) break;
   }
   if (under !== null) return dotted(under);
-  const rel = path.relative(start, path.join(realOf(path.dirname(full)), path.basename(full)));
+  const rel = path.relative(home, path.join(realOf(path.dirname(full)), path.basename(full)));
   return path.isAbsolute(rel) ? full : dotted(rel);
 }
 
