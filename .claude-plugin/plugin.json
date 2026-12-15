@@ -1,0 +1,13 @@
+{
+  "name": "easycaptionkit",
+  "version": "0.1.7",
+  "description": "Burn captions into a video in the product's own fonts and colors, word by word or line by line, kept clear of each app's buttons, with SRT, VTT and ASS files.",
+  "author": {
+    "name": "Emin Budak",
+    "url": "https://eminbudak.com"
+  },
+  "homepage": "https://github.com/MakersMCP/easycaptionkit",
+  "repository": "https://github.com/MakersMCP/easycaptionkit",
+  "license": "MIT",
+  "keywords": ["captions", "subtitles", "video", "srt", "safe-zone"]
+}

@@ -53,6 +53,28 @@ test("the skill folder carries its own version, the same as the package's, both 
   assert.equal(version, require("../.claude-plugin/marketplace.json").plugins[0].version);
   assert.equal(version, require("../.codex-plugin/plugin.json").version);
   assert.equal(version, require("../plugin.json").version);
+  assert.equal(version, require("../.claude-plugin/plugin.json").version);
+  assert.equal(version, require("../gemini-extension.json").version);
+  // publish.yml holds each of them to the release's tag before it publishes.
+  const loop = /for file in ([^;]+); do/.exec(fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", "publish.yml"), "utf8"));
+  assert.ok(loop, "publish.yml's loop over the manifests");
+  assert.deepEqual(loop[1].trim().split(/\s+/).sort(), [".claude-plugin/marketplace.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "gemini-extension.json", "plugin.json"]);
+});
+
+test("Claude Code's plugin manifest and Gemini CLI's extension manifest name the kit as package.json does, in easybrandkit's shape and with the name, the version and the description alone", () => {
+  const pkg = require("../package.json");
+  const claude = require("../.claude-plugin/plugin.json");
+  assert.deepEqual(Object.keys(claude), ["name", "version", "description", "author", "homepage", "repository", "license", "keywords"]);
+  assert.equal(claude.name, pkg.name);
+  assert.equal(claude.license, pkg.license);
+  assert.equal(claude.repository, "https://github.com/MakersMCP/easycaptionkit");
+  assert.equal(claude.description, require("../plugin.json").description);
+  assert.deepEqual(claude.author, { name: "Emin Budak", url: "https://eminbudak.com" });
+  assert.ok(claude.keywords.every((k) => pkg.keywords.includes(k)), claude.keywords.join(", "));
+  const gemini = require("../gemini-extension.json");
+  assert.deepEqual(Object.keys(gemini), ["name", "version", "description"]);
+  assert.equal(gemini.name, pkg.name);
+  assert.equal(gemini.description, claude.description);
 });
 
 test("the Agent Plugins manifest keeps to its closed schema", () => {
