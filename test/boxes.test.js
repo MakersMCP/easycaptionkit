@@ -22,28 +22,35 @@ test("fontconfig's charsets read as the code points they list, their ranges join
   assert.equal(letterSet([])(0x41), false);
 });
 
-test("a font Chrome names is asked about through fontconfig by its PostScript name, else by its family, on Linux alone", () => {
-  const asked = [];
-  const list = (pattern, format) => {
-    asked.push([pattern, format]);
-    if (pattern === ":postscriptname=LiberationSans\\-Bold") return "20-7e a0-17f\n";
-    if (pattern === ":family=Only Family") return "20-7e\n3040-309f\n";
-    return "";
+test("a font Chrome names is found in fontconfig's list of every font by its PostScript name, else by its family, the same but for case and spaces as fontconfig compares them, on Linux alone", () => {
+  let asked = 0;
+  // fc-list's list as its format writes it: a family's bar and backslash after a backslash, each family followed by a
+  // bar, and a line of another shape passed over.
+  const list = () => {
+    asked++;
+    return ["LiberationSans-Bold\tLiberation Sans|\t20-7e a0-17f", "OnlyFamily-Regular\tOnly Family|Only Family Alias|\t20-7e", "OnlyFamily-Italic\tOnly Family|\t3040-309f", "Odd\tA \\| B \\\\ C|\t4e00", "NoLetters\tEmpty Face|\t", "a line of another shape", ""].join("\n");
   };
-  const ls = fontLetters({ family: "Liberation Sans", postScriptName: "LiberationSans-Bold" }, { platform: "linux", list });
+  const linux = { platform: "linux", list };
+  const ls = fontLetters({ family: "Liberation Sans", postScriptName: "LiberationSans-Bold" }, linux);
   assert.ok(ls(0x41) && !ls(0x3042));
-  assert.deepEqual(asked, [[":postscriptname=LiberationSans\\-Bold", "%{charset}\\n"]]);
-  // A family alone, or a PostScript name fontconfig does not know: every
-  // file of the family.
-  const family = fontLetters({ family: "Only Family", postScriptName: "OnlyFamily-Bold" }, { platform: "linux", list });
+  // A family alone, or a PostScript name fontconfig does not know: every file of the family, by any of its families.
+  const family = fontLetters({ family: "Only Family", postScriptName: "OnlyFamily-Bold" }, linux);
   assert.ok(family(0x41) && family(0x3042) && !family(0x65e5));
-  assert.equal(fontLetters({ family: "Nowhere", postScriptName: "Nowhere-Bold" }, { platform: "linux", list }), null);
+  assert.ok(fontLetters({ family: "only family alias" }, linux)(0x41));
+  assert.ok(fontLetters({ postScriptName: "liberationsans-bold" }, linux)(0x41));
+  assert.ok(fontLetters({ family: "OnlyFamily" }, linux)(0x3042));
+  assert.ok(fontLetters({ family: "A | B \\ C" }, linux)(0x4e00));
+  // A font with no letters listed, or none by the name: nothing can say.
+  assert.equal(fontLetters({ family: "Empty Face" }, linux), null);
+  assert.equal(fontLetters({ family: "Nowhere", postScriptName: "Nowhere-Bold" }, linux), null);
+  assert.equal(fontLetters({ family: "a line of another shape" }, linux), null);
   for (const platform of ["darwin", "win32"]) assert.equal(fontLetters({ family: "Liberation Sans", postScriptName: "LiberationSans-Bold" }, { platform, list }), null, platform);
   // Every font of the machine, for libass.
-  const every = machineLetters({ platform: "linux", list: (pattern) => (pattern ? "" : "20-7e\n\n4e00-9fff 3000\n") });
+  const every = machineLetters({ platform: "linux", list: () => "A\tA|\t20-7e\nB\tB|\t\nC\tC|\t4e00-9fff 3000\n" });
   assert.ok(every(0x41) && every(0x4e00) && every(0x3000) && !every(0x3042));
   assert.equal(machineLetters({ platform: "linux", list: () => "" }), null);
-  assert.equal(machineLetters({ platform: "darwin", list: () => "20-7e\n" }), null);
+  assert.equal(machineLetters({ platform: "darwin", list: () => "A\tA|\t20-7e\n" }), null);
+  assert.ok(asked > 0);
 });
 
 test("a letter is a box when no font Chrome names for the captions has it, as it is, composed or decomposed, the marks that draw nothing left out; where a font named cannot be asked about, or none is named, no letter is said to be one", () => {

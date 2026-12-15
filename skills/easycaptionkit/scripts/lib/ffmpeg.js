@@ -901,7 +901,9 @@ async function libassUnopened(bins, dir, fontsDir, names) {
   // and ffmpeg 4.4 then ends with code 1.
   fs.writeFileSync(file, "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n");
   try {
-    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "warning", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1:d=1", "-vf", libassFilter("fonts.ass", fontsDir), "-frames:v", "1", "-f", "null", "-"], { cwd: dir });
+    // The fonts folder by its name from `dir`, where ffmpeg runs, as the
+    // burn gives it.
+    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "warning", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1:d=1", "-vf", libassFilter("fonts.ass", path.relative(dir, fontsDir)), "-frames:v", "1", "-f", "null", "-"], { cwd: dir });
     const unopened = unopenedOf(result.stderr, names);
     if (!unopened.length && (result.code !== 0 || result.signal)) throw new Error(`ffmpeg failed when asked whether libass can use the font files of fonts.css: ${whyFailed(result, "it", { video: false })}`);
     return unopened;
@@ -1000,8 +1002,12 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   let graph;
   // The animated PNG goes by its name, with ffmpeg in its folder, so
   // nothing in the folder's path (a % that names a numbered sequence, say)
-  // is taken for more than a name. No frame is held back to a rate.
-  const cwd = overlay ? path.dirname(overlay.file) : undefined;
+  // is taken for more than a name. No frame is held back to a rate. So do
+  // captions.ass and its fonts folder for libass, from the work folder
+  // they are in, so the out folder's name, which the work folder's path
+  // holds, stands in no filter graph on ffmpeg's command line (the owner's
+  // rule I3: an outside name reaches ffmpeg only as a whole path).
+  const cwd = overlay ? path.dirname(overlay.file) : ass ? path.dirname(ass) : undefined;
   if (overlay) {
     inputs.push("-f", "apng", "-max_fps", "0", "-i", path.basename(overlay.file));
     // A time base the states' milliseconds and the picture's frames both
@@ -1014,7 +1020,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   } else {
     const tag = caps.setparams ? `,setparams=colorspace=${assMatrix || color.stand}:range=${color.range}` : "";
     const full = assFull && !deep;
-    graph = `${first}${tag}${full ? ",scale=in_range=pc:out_range=pc,format=yuvj420p" : ""},${libassFilter(ass, fontsDir)}${full ? ",scale=in_range=pc:out_range=pc,format=yuv420p" : ""}${caps.setparams ? `,setparams=${color.params}` : ""}[v]`;
+    graph = `${first}${tag}${full ? ",scale=in_range=pc:out_range=pc,format=yuvj420p" : ""},${libassFilter(path.basename(ass), fontsDir ? path.relative(cwd, fontsDir) : "")}${full ? ",scale=in_range=pc:out_range=pc,format=yuv420p" : ""}${caps.setparams ? `,setparams=${color.params}` : ""}[v]`;
   }
   const encoder = deep ? caps.encoder.args.map((a) => (a === "high" ? "high10" : a)) : caps.encoder.args;
   const sound = audioArgs(v, caps);

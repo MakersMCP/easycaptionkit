@@ -344,9 +344,12 @@ test("Arabic, Persian and Urdu captions take the Arabic families, so Chrome draw
   // gives Noto Kufi Arabic for sans-serif with an Arabic letter.
   const asked = [];
   const font = (family, outline = true) => ({ family, style: "Bold", file: `/f/${family.replace(/ /g, "")}-Bold.ttf`, index: 0, outline });
-  const machine = (installed) => (pattern) => {
+  // Each query as the pattern fontconfig took on its command line before 0.2.0, which it now reads from a file.
+  const patternOf = (q) => `${q.family}${Number.isInteger(q.charset) ? `:charset=${q.charset.toString(16)}` : ""}:weight=${q.weight}${q.lang ? `:lang=${q.lang}` : ""}`;
+  const machine = (installed) => (query) => {
+    const pattern = patternOf(query);
     asked.push(pattern);
-    const name = pattern.split(":")[0];
+    const name = query.family;
     if (/charset=(?:1f680)/.test(pattern)) return font("Noto Color Emoji", false);
     if (/charset=65e5/.test(pattern)) return font("Noto Sans CJK JP");
     return installed.includes(name) ? font(name) : font("Noto Kufi Arabic");

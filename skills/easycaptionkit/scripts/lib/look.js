@@ -404,13 +404,62 @@ function variableFace(look) {
   return faces.find((f) => f.weight[0] < f.weight[1] && f.weight[0] <= look.weight && f.weight[1] >= look.weight) || null;
 }
 
-// What fc-match gives for a pattern: { family, style, file, index,
-// outline }, outline false for a font of pictures only, such as a color
-// emoji font. Null without fc-match, or when it gives no file.
-function fcMatch(pattern) {
+// The format of fc-match's answer: the family, the style, the file, its
+// index in a collection and whether it has outlines.
+const MATCH_FORMAT = "%{family[0]}\t%{style[0]}\t%{file}\t%{index}\t%{outline}";
+
+// fontconfig is asked for a family the kit names, with the weight, the
+// letters and the language it asks for, and no name stands on fc-match's
+// command line, where every user of the machine can read it in /proc: a
+// family from --font or a brand kit went there escaped (ECK-18 of the
+// injection audit, the owner's rule I2). The kit writes a configuration of
+// its own into `folder`, the run's work folder, whose first rule turns a
+// family by the kit's own name, ASKED (no dash in it, which a pattern
+// reads as a size), into the family asked for, with the weight, the letter
+// and the language, every text XML escaped, and which then reads the
+// configuration in force: the file FONTCONFIG_FILE names, as run-kit names
+// the hosted service's own, else fontconfig's fonts.conf, which fontconfig
+// finds where it finds it when none is named. fc-match runs in that folder
+// and is given the file by FONTCONFIG_FILE as /proc/self/cwd/<its name>,
+// so neither the folder's path, which holds the out folder's name, nor any
+// name stands in its environment, and ASKED alone as its pattern.
+// fontconfig's rules, as the alias of Arial to Liberation Sans, then meet
+// the family as they met it on the command line: every family and letter
+// asked gave the same font on fontconfig 2.13.1 and 2.17.1 (the injection
+// audit's skeptic-easycaptionkit-2.md section 9, and this release's tests).
+const ASKED = "easycaptionkitasked";
+const CONFIG = "fontconfig.conf";
+const xml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
+// The characters an XML file can hold: a name with any other is asked of no
+// fontconfig.
+const XML_TEXT = /^[\t\n\r\u{20}-\u{d7ff}\u{e000}-\u{fffd}\u{10000}-\u{10ffff}]*$/u;
+
+// The configuration that asks fontconfig for `query`: { family, weight (in
+// fontconfig's numbers), charset (a code point), lang }, reading the
+// configuration in force after it.
+function askedConfig({ family, weight, charset, lang }, include = process.env.FONTCONFIG_FILE || "fonts.conf") {
+  const edits = [
+    `<edit name="family" mode="assign" binding="strong"><string>${xml(family)}</string></edit>`,
+    `<edit name="weight" mode="assign" binding="strong"><int>${weight}</int></edit>`,
+    ...(Number.isInteger(charset) ? [`<edit name="charset" mode="assign" binding="strong"><charset><int>${charset}</int></charset></edit>`] : []),
+    ...(lang ? [`<edit name="lang" mode="assign" binding="strong"><string>${xml(lang)}</string></edit>`] : []),
+  ];
+  return ['<?xml version="1.0"?>', '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">', "<fontconfig>", '  <match target="pattern">', `    <test name="family"><string>${ASKED}</string></test>`, ...edits.map((e) => `    ${e}`), "  </match>", `  <include ignore_missing="no">${xml(include)}</include>`, "</fontconfig>", ""].join("\n");
+}
+
+// What fc-match gives for `query` (see askedConfig), asked through a
+// configuration in `folder`: { family, style, file, index, outline },
+// outline false for a font of pictures only, such as a color emoji font.
+// Null without a folder, without fc-match, for a name no XML file holds,
+// or when it gives no file.
+function fcMatch(query, { folder = "" } = {}) {
+  if (!folder || !XML_TEXT.test(String(query.family)) || !XML_TEXT.test(String(query.lang || ""))) return null;
+  const include = process.env.FONTCONFIG_FILE || "fonts.conf";
+  if (!XML_TEXT.test(include)) return null;
   let r;
   try {
-    r = spawnSync("fc-match", ["-f", "%{family[0]}\t%{style[0]}\t%{file}\t%{index}\t%{outline}", pattern], { encoding: "utf8", timeout: 10_000 });
+    fs.writeFileSync(path.join(folder, CONFIG), askedConfig(query, include));
+    r = spawnSync("fc-match", ["-f", MATCH_FORMAT, ASKED], { cwd: folder, env: { ...process.env, FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
   } catch {
     return null;
   }
@@ -420,19 +469,18 @@ function fcMatch(pattern) {
   return { family, style: style || "", file, index: Number(index) || 0, outline: outline === "True" };
 }
 
-// A family name in a fontconfig pattern, where a backslash, dash, colon or
-// comma is escaped; and the weight captions.ass asks for, bold at 600 and
-// up.
-const fcName = (family) => String(family).replace(/[\\\-:,]/g, "\\$&");
-const fcWeight = (weight) => `:weight=${weight >= 600 ? 200 : 80}`;
+// The weight captions.ass asks for, in fontconfig's numbers: bold at 600
+// and up.
+const fcWeight = (weight) => (weight >= 600 ? 200 : 80);
 
 // The font fontconfig gives for a family name, which is the one libass
 // draws with on Linux, where it looks fonts up through fontconfig.
 // { family, style, file, index }, or null on other systems, without
-// fc-match, or when it gives nothing.
-function machineFont(family, weight, { platform = process.platform, match = fcMatch } = {}) {
+// fc-match, or when it gives nothing. `folder` is the run's work folder,
+// where the configuration that asks goes (see fcMatch).
+function machineFont(family, weight, { platform = process.platform, match = fcMatch, folder = "" } = {}) {
   if (platform !== "linux") return null;
-  const got = match(`${fcName(family)}${fcWeight(weight)}`);
+  const got = match({ family, weight: fcWeight(weight) }, { folder });
   return got ? { family: got.family, style: got.style, file: got.file, index: got.index } : null;
 }
 
@@ -450,19 +498,20 @@ const ARABIC_ORDER = [...ARABIC, ...REST].map(unquote).filter((name) => name !==
 // ARABIC_ORDER that has it, the one Chrome draws it with. { family, style,
 // file, index, outline }, where outline is false for a font libass cannot
 // draw, as it draws no color emoji; null on other systems or without
-// fc-match. `match` stands in for fc-match in the tests.
-function fallbackFont(codePoint, weight, lang = "", { platform = process.platform, match = fcMatch } = {}) {
+// fc-match. The letter is asked of fontconfig as a code point in the
+// configuration of fcMatch, which goes into `folder`, the run's work
+// folder. `match` stands in for fc-match in the tests.
+function fallbackFont(codePoint, weight, lang = "", { platform = process.platform, match = fcMatch, folder = "" } = {}) {
   if (platform !== "linux" || !Number.isInteger(codePoint)) return null;
-  const charset = `:charset=${codePoint.toString(16)}`;
   // fontconfig weighs a font's letters before its name, so it gives the
   // family named only when that family has the letter, or no font does.
   if (ARABIC_LETTER.test(String.fromCodePoint(codePoint))) {
     for (const name of ARABIC_ORDER) {
-      const got = match(`${fcName(name)}${charset}${fcWeight(weight)}`);
+      const got = match({ family: name, weight: fcWeight(weight), charset: codePoint }, { folder });
       if (got && got.outline && sameName(got.family, name)) return got;
     }
   }
-  return match(`sans-serif${charset}${fcWeight(weight)}${FC_LANG[lang] ? `:lang=${FC_LANG[lang]}` : ""}`);
+  return match({ family: "sans-serif", weight: fcWeight(weight), charset: codePoint, ...(FC_LANG[lang] ? { lang: FC_LANG[lang] } : {}) }, { folder });
 }
 
 // A fact of fonts.json as text on one line, and not too long for one:
@@ -568,4 +617,4 @@ function chooseLook(options = {}) {
   };
 }
 
-module.exports = { chooseLook, readBrand, readFontsCss, parseColor, contrast, luminance, highlightMode, brandHighlight, variableFace, machineFont, fallbackFont, fcName, sameName, DEFAULT_HIGHLIGHT };
+module.exports = { chooseLook, readBrand, readFontsCss, parseColor, contrast, luminance, highlightMode, brandHighlight, variableFace, machineFont, fallbackFont, fcMatch, askedConfig, sameName, DEFAULT_HIGHLIGHT };

@@ -372,8 +372,8 @@ test("an Arabic letter the font lacks is set in the Arabic family Chrome draws i
   const arrow = save("arabic-arrow.ttf", sfnt({ ...tables(), cmap: cmapOf([[0x645, 0x647], [0x2192, 0x2192]]) }));
   // fontconfig on Ubuntu 22.04: Noto Kufi Arabic for sans-serif with an
   // Arabic letter, Noto Sans Arabic when asked for by name.
-  const match = (pattern) => {
-    const family = pattern.startsWith("Noto Sans Arabic:") ? "Noto Sans Arabic" : /charset=2192/.test(pattern) ? "Arrow Test" : "Noto Kufi Arabic";
+  const match = (query) => {
+    const family = query.family === "Noto Sans Arabic" ? "Noto Sans Arabic" : query.charset === 0x2192 ? "Arrow Test" : "Noto Kufi Arabic";
     return { family, style: "Bold", file: { "Noto Sans Arabic": arabic, "Arrow Test": arrow, "Noto Kufi Arabic": kufi }[family], index: 0, outline: true };
   };
   const look = { family: "Four", from: "machine", weight: 700, faces: [], textColor: "#ffffff", highlight: "#ffd23f", highlightMode: "text", highlightInk: "#ffd23f", box: false, tool: "easycaptionkit test" };

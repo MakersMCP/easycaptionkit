@@ -984,8 +984,9 @@ function leftText(look, left) {
 const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
 
 // What fontconfig gives for a letter the font of captions.ass lacks, for
-// a look: bold as it is, in the language of its words.
-const givenFor = (look) => (code) => fallbackFont(code, look.weight, look.lang);
+// a look: bold as it is, in the language of its words, asked through a
+// file in the run's work folder, `folder` (see look's fcMatch).
+const givenFor = (look, folder) => (code) => fallbackFont(code, look.weight, look.lang, { folder });
 
 // What the look needs to know of the words' scripts: the language of
 // CJK words, whether there are Arabic letters, and the scripts of India
@@ -1094,12 +1095,12 @@ async function captionVideo(videoFile, options) {
     // captions.ass draws a caption smaller where the burned one is.
     // The font captions.ass names, as libass and players that read ASS
     // make it: a font asked for by name is what this machine gives for it.
-    const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight);
+    const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight, { folder: run.work });
     // libass finds a font through fontconfig for each letter its own font
     // lacks: one no font on this machine has, as fontconfig lists them, is
     // a box, which needs no asking.
     const every = useLibass ? machineLetters() : null;
-    const font = assFont(look, libassFont, { fallback: givenFor(look), lacks: every ? (code) => !every(code) : null });
+    const font = assFont(look, libassFont, { fallback: givenFor(look, run.work), lacks: every ? (code) => !every(code) : null });
     const letters = assLetters(cues, font);
     // The letters the video shows as boxes, [{ letter, cue }].
     let boxes = useLibass ? letters.missing : [];
@@ -1456,18 +1457,22 @@ async function makeSubtitles(wordsFile, options) {
   const narrow = assChars < maxChars ? buildCues(words, { ...shape, maxChars: assChars }) : cues;
   const assCues = narrow.length === cues.length && narrow.every((cue, i) => cue.lines.join("\n") === cues[i].lines.join("\n")) ? cues : narrow;
   const assStates = makeStates(assCues, words, options.style);
-  // A font asked for by name is what this machine gives for it.
-  const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight);
-  const font = assFont(look, libassFont, { fallback: givenFor(look) });
-  const assScales = estimatedScales(assCues, words, { style: options.style, place, font });
-  const letters = assLetters(assCues, font);
-  if (assCues !== cues) notes.push(`At ${place.fontPx} px, ${assChars} characters fit across the ${Math.round(place.textWidth)} px of safe space on the ${width}x${height} frame, so captions.ass cuts the words into ${count(assCues.length, "caption", "captions")} of up to ${assChars} characters a line; captions.srt and captions.vtt take ${maxChars}.`);
-  const small = shrunkOf(assScales);
-  if (small.count) notes.push(`${small.count} ${options.style === "word" ? (small.count === 1 ? "word" : "words") : small.count === 1 ? "caption" : "captions"} of captions.ass ${small.count === 1 ? "has" : "have"} a line longer than the safe space takes at ${place.fontPx} px, by an estimate of the letters' width, so captions.ass draws ${small.count === 1 ? "it" : "them"} smaller, ${small.count === 1 ? "at" : "the smallest at"} ${percentOf(small.smallest)}% of the size.`);
-  notes.push(...specialNote(cues));
+  // The run begins before fontconfig is asked which fonts captions.ass
+  // names, as it is asked through a file in the run's work folder (see
+  // look's fcMatch).
   await heard();
   const run = begin(dir);
   try {
+    // A font asked for by name is what this machine gives for it.
+    const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight, { folder: run.work });
+    const font = assFont(look, libassFont, { fallback: givenFor(look, run.work) });
+    const assScales = estimatedScales(assCues, words, { style: options.style, place, font });
+    const letters = assLetters(assCues, font);
+    if (assCues !== cues) notes.push(`At ${place.fontPx} px, ${assChars} characters fit across the ${Math.round(place.textWidth)} px of safe space on the ${width}x${height} frame, so captions.ass cuts the words into ${count(assCues.length, "caption", "captions")} of up to ${assChars} characters a line; captions.srt and captions.vtt take ${maxChars}.`);
+    const small = shrunkOf(assScales);
+    if (small.count) notes.push(`${small.count} ${options.style === "word" ? (small.count === 1 ? "word" : "words") : small.count === 1 ? "caption" : "captions"} of captions.ass ${small.count === 1 ? "has" : "have"} a line longer than the safe space takes at ${place.fontPx} px, by an estimate of the letters' width, so captions.ass draws ${small.count === 1 ? "it" : "them"} smaller, ${small.count === 1 ? "at" : "the smallest at"} ${percentOf(small.smallest)}% of the size.`);
+    notes.push(...specialNote(cues));
+    await heard();
     fs.writeFileSync(path.join(run.work, "captions.srt"), srt(cues));
     fs.writeFileSync(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(wordsFile)}` }));
     // With a video, captions.ass names its matrix and range, which players convert the colors with.

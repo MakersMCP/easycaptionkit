@@ -14,20 +14,66 @@
 
 const { spawnSync } = require("node:child_process");
 const { clusters } = require("./text");
-const { fcName } = require("./look");
 
-// What fc-list prints for a pattern in a format, or "" where there is no
-// fc-list or it fails. The letters of every font of a machine with many
+// Every font fontconfig lists, one line each: its PostScript name, its
+// families and the letters it has. fc-list is asked once, with no
+// pattern, so no font's name stands on its command line, where every user
+// of the machine can read it in /proc: the names of the fonts Chrome drew
+// the captions' letters with went there escaped (ECK-19 of the injection
+// audit, the owner's rule I2), and each font is found here as fc-list
+// found it, by its PostScript name, else by a family, the same but for
+// case and spaces, as fontconfig compares them. The families are written
+// as fontconfig's format escapes them, a backslash and a bar each after a
+// backslash and each followed by a bar, a tab or a line break in one as a
+// space, so each font is one line of three fields (the injection audit's
+// attack-easycaptionkit-3.md, 538 fonts); a line that is not is passed
+// over.
+const LIST_FORMAT = "%{postscriptname}\\t%{[]family{%{family|escape(\\\\|)|translate(\\t\\n\\r,   )}|}}\\t%{charset}\\n";
+
+// What fc-list prints for every font in that format, or "" where there is
+// no fc-list or it fails. The letters of every font of a machine with many
 // fonts take some megabytes.
-function fcList(pattern, format) {
+function fcList() {
   let r;
   try {
-    r = spawnSync("fc-list", ["-f", format, ...(pattern ? [pattern] : [])], { encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 });
+    r = spawnSync("fc-list", ["-f", LIST_FORMAT], { encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 });
   } catch {
     return "";
   }
   return r.error || r.status !== 0 ? "" : r.stdout || "";
 }
+
+// The families of a line, as the format writes them.
+function familiesOf(field) {
+  const families = [];
+  let name = "";
+  for (let i = 0; i < field.length; i++) {
+    if (field[i] === "\\" && i + 1 < field.length) name += field[++i];
+    else if (field[i] === "|") {
+      families.push(name);
+      name = "";
+    } else name += field[i];
+  }
+  return families;
+}
+
+// The fonts fc-list gives, [{ postScriptName, families, charset }], read
+// once a run from fc-list itself; `list` stands in for it in the tests.
+let listed = null;
+function fontList({ list = fcList } = {}) {
+  if (list === fcList && listed) return listed;
+  const fonts = [];
+  for (const line of list().split("\n")) {
+    const fields = line.split("\t");
+    if (fields.length === 3) fonts.push({ postScriptName: fields[0], families: familiesOf(fields[1]), charset: fields[2] });
+  }
+  if (list === fcList) listed = fonts;
+  return fonts;
+}
+
+// A name as fontconfig compares two of them: the same but for case and
+// spaces.
+const nameKey = (name) => String(name).replace(/ /g, "").toLowerCase();
 
 // The code points of fontconfig's charsets, as it prints them ("20-7e
 // a0-17f 192"), all of them together, as a lookup: has(code). The ranges
@@ -72,10 +118,18 @@ function letterSet(charsets) {
 // for fc-list in the tests.
 function fontLetters({ family = "", postScriptName = "" }, { platform = process.platform, list = fcList } = {}) {
   if (platform !== "linux") return null;
-  const charsets = (pattern) => list(pattern, "%{charset}\\n").split("\n").filter((line) => line.trim());
-  let found = postScriptName ? charsets(`:postscriptname=${fcName(postScriptName)}`) : [];
-  if (!found.length && family) found = charsets(`:family=${fcName(family)}`);
+  const found = fontCharsets({ family, postScriptName }, { list });
   return found.length ? letterSet(found) : null;
+}
+
+// The charsets fontconfig lists for a font by its PostScript name, else by
+// its family, each font's that has any, as fc-list gave them for that name
+// as its pattern.
+function fontCharsets({ family = "", postScriptName = "" }, { list = fcList } = {}) {
+  const fonts = fontList({ list });
+  const charsets = (pick) => fonts.filter(pick).map((f) => f.charset).filter((charset) => charset.trim());
+  const found = postScriptName ? charsets((f) => nameKey(f.postScriptName) === nameKey(postScriptName)) : [];
+  return found.length || !family ? found : charsets((f) => f.families.some((name) => nameKey(name) === nameKey(family)));
 }
 
 // The letters of every font on this machine, as fontconfig lists them:
@@ -84,8 +138,8 @@ function fontLetters({ family = "", postScriptName = "" }, { platform = process.
 // them, so a letter none of them has is a box.
 function machineLetters({ platform = process.platform, list = fcList } = {}) {
   if (platform !== "linux") return null;
-  const text = list("", "%{charset}\\n");
-  return text.trim() ? letterSet(text.split("\n")) : null;
+  const charsets = fontList({ list }).map((f) => f.charset);
+  return charsets.some((charset) => charset.trim()) ? letterSet(charsets) : null;
 }
 
 // A letter as a reader sees it, one or more code points, is in a font
@@ -136,4 +190,4 @@ function boxesIn(cues, boxed) {
   return out;
 }
 
-module.exports = { fcList, letterSet, fontLetters, machineLetters, hasLetter, chromeBoxes, boxesIn };
+module.exports = { fcList, fontList, familiesOf, LIST_FORMAT, letterSet, fontLetters, fontCharsets, machineLetters, hasLetter, chromeBoxes, boxesIn };
