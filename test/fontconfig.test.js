@@ -138,18 +138,15 @@ test("fc-match and fc-list are given no font's name: fc-list its format alone, a
   const said = (answer) => `#!/bin/sh\n${sq(node)} -e 'const fs = require("fs"); let conf = ""; try { conf = fs.readFileSync(process.env.FONTCONFIG_FILE || "/nonexistent", "utf8"); } catch {} fs.appendFileSync(process.argv[1], JSON.stringify({ program: process.argv[2], args: process.argv.slice(3), file: process.env.FONTCONFIG_FILE || null, cwd: process.cwd(), conf }) + "\\n")' ${sq(log)} "$(basename "$0")" "$@"\nprintf '%s' ${sq(answer)}\n`;
   fs.writeFileSync(path.join(bin, "fc-match"), said("Liberation Sans\tBold\t/usr/share/fonts/LiberationSans-Bold.ttf\t0\tTrue"), { mode: 0o755 });
   fs.writeFileSync(path.join(bin, "fc-list"), said("Hostile-Bold\tNoto $(touch PWNED) Sans|\t20-7e\n"), { mode: 0o755 });
-  const before = process.env.PATH;
   const work = path.join(folder(), "out $(touch PWNED) zqCANARY", ".easycaptionkit-work-1-0000abcd");
   fs.mkdirSync(work, { recursive: true });
   const family = "Noto $(touch PWNED) zqCANARY Sans";
-  try {
-    process.env.PATH = `${bin}${path.delimiter}${before}`;
-    assert.equal(look.machineFont(family, 700, { folder: work }).family, "Liberation Sans");
-    assert.equal(look.fallbackFont(0x65e5, 700, "ja", { folder: work }).family, "Liberation Sans");
-    assert.ok(boxes.fcList().startsWith("Hostile-Bold\t"));
-  } finally {
-    process.env.PATH = before;
-  }
+  // In a process of its own, as fc-list's list is read once a process: the font for a name, for a letter, and the
+  // letters of a font Chrome names and of every font, as a run asks them.
+  const lib = path.join(__dirname, "..", "skills", "easycaptionkit", "scripts", "lib");
+  const asked = spawnSync(node, ["-e", `const look = require(${JSON.stringify(path.join(lib, "look"))}); const boxes = require(${JSON.stringify(path.join(lib, "boxes"))}); const [work, family] = process.argv.slice(1); console.log(JSON.stringify([look.machineFont(family, 700, { folder: work }).family, look.fallbackFont(0x65e5, 700, "ja", { folder: work }).family, Boolean(boxes.fontLetters({ family, postScriptName: family + "-Bold" })), Boolean(boxes.fontLetters({ family: "Noto $(touch PWNED) Sans" })), boxes.machineLetters()(0x41)]));`, work, family], { encoding: "utf8", env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } });
+  assert.equal(asked.status, 0, asked.stderr);
+  assert.deepEqual(JSON.parse(asked.stdout), ["Liberation Sans", "Liberation Sans", false, true, true]);
   const calls = fs.readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const matches = calls.filter((c) => c.program === "fc-match");
   assert.equal(matches.length, 2);
@@ -161,6 +158,7 @@ test("fc-match and fc-list are given no font's name: fc-list its format alone, a
   // The family and the letter are in the file, which only the run's own user reads.
   assert.match(matches[0].conf, /<string>Noto \$\(touch PWNED\) zqCANARY Sans<\/string>/);
   assert.match(matches[1].conf, /<charset><int>26085<\/int><\/charset>[\s\S]*<string>ja<\/string>/);
+  // fc-list once, for every lookup, with its format alone.
   assert.deepEqual(calls.filter((c) => c.program === "fc-list").map((c) => c.args), [["-f", boxes.LIST_FORMAT]]);
   for (const c of calls) assert.ok(!c.args.some((a) => a.includes("zqCANARY")) && !String(c.file).includes("zqCANARY"), JSON.stringify(c));
 });
