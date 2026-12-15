@@ -10,6 +10,7 @@ const { variableFace, sameName } = require("./look");
 const { onPath } = require("./ffmpeg");
 const { facesAt } = require("./subtitles");
 const { FORMATS } = require("./words");
+const version = require("./version");
 
 const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
 // A moment as m:ss.s, rounded to the tenth before the minutes are taken,
@@ -101,16 +102,30 @@ const code = (text) => {
   return `${fence}${pad}${text}${pad}${fence}`;
 };
 
-// The program a printed command starts with, as this run was started, so
-// the command runs as given in the shell it was started from: npx's copy
-// again with npx, the command npm install -g puts on PATH by its name, a
-// project's own copy that npx or an npm script ran with npx, which runs
-// that copy, and any other with node and its whole path, as the skill
-// runs it. npm puts a project's node_modules/.bin first on the PATH of
-// what it runs, for that run alone, so a name found there is not on the
-// shell's PATH. `script` is the file node runs.
+// npx with this version, so a command runs the version that wrote the
+// words.json it reads, wherever it is made: npx goes on running a copy it
+// fetched before unless a version is named, and @latest can be a later
+// one.
+const NPX = `npx easycaptionkit@${version}`;
+
+// The program a printed command starts with, as a person can start it on
+// their own machine, so the command runs as given in the shell it was
+// started from: the command npm install -g puts on PATH by its name; a
+// project's own copy that npx or an npm script runs now with npx, which
+// runs that copy; any other copy under a node_modules folder, npx's own
+// among them and the ones makersmcp and the hosted MakersMCP's API start
+// by their whole paths, which no other machine has, with npx and this
+// version (NPX); and a skill folder or a checkout with node and its
+// script, as the skill runs it. npm and npx start a project's copy
+// through its node_modules/.bin, which they put first on the PATH of what
+// they run, for that run alone, so a name found there is not on the
+// shell's PATH; makersmcp starts its copy by the script's path, and passes
+// npm's variables on to it where npx started makersmcp. On Windows npm
+// starts a copy through a .cmd file that gives node the script's path, so
+// that copy too is given with npx and this version. `script` is the file
+// node runs.
 function programOf(script = process.argv[1] || "", { pathTo = onPath, env = process.env } = {}) {
-  if (!script) return "npx easycaptionkit@latest";
+  if (!script) return NPX;
   const real = (file) => {
     try {
       return fs.realpathSync(file);
@@ -120,14 +135,15 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
   };
   const parts = (file) => String(file).split(/[\\/]/);
   const within = (name) => [script, real(script)].some((file) => parts(file).includes(name));
-  if (within("_npx")) return "npx easycaptionkit@latest";
+  if (within("_npx")) return NPX;
   const npmBin = (dir) => {
     const p = parts(dir).filter(Boolean);
     return p[p.length - 1] === ".bin" && p[p.length - 2] === "node_modules";
   };
   const named = pathTo("easycaptionkit", { skip: npmBin });
   if (named && !npmBin(path.dirname(named)) && real(named) === real(script)) return "easycaptionkit";
-  if ((env.npm_command || env.npm_lifecycle_event) && within("node_modules")) return "npx easycaptionkit";
+  if ((env.npm_command || env.npm_lifecycle_event) && npmBin(path.dirname(script))) return "npx easycaptionkit";
+  if (within("node_modules")) return NPX;
   return `node ${arg(script)}`;
 }
 
@@ -136,10 +152,10 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
 // default, each path as it was given, so it runs from where the run was
 // made. `options` are the run's: { program, video, places, style, lines,
 // maxChars, size, position, box, brand, fonts, font, highlight }, program
-// from programOf, as npx runs the kit where it is not given.
+// from programOf, as npx runs this version where it is not given.
 function subtitlesCommand(options, words, out) {
   const o = options || {};
-  const parts = [o.program || "npx easycaptionkit@latest", "subtitles", arg(words)];
+  const parts = [o.program || NPX, "subtitles", arg(words)];
   if (o.video) parts.push("--video", arg(o.video));
   if (o.places && o.places.length) parts.push("--for", o.places.join(","));
   if (o.style && o.style !== "karaoke") parts.push("--style", o.style);
@@ -672,4 +688,4 @@ function captionsJson(f) {
   };
 }
 
-module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, subtitlesCommand, programOf, shown, soundText };
+module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, subtitlesCommand, programOf, NPX, shown, soundText };

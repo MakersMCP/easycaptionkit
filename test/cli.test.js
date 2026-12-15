@@ -1124,13 +1124,25 @@ test("a path in a printed command reaches the program as it is, in sh, bash and 
   }
 });
 
-test("the commands a run prints start with the program as the run was started: npx's copy with npx, the command npm puts on PATH by its name, else node and the script", async (t) => {
-  const { programOf } = require("../skills/easycaptionkit/scripts/lib/report");
-  const nowhere = { pathTo: () => "" };
-  assert.equal(programOf("/home/me/.npm/_npx/0a1b/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), "npx easycaptionkit@latest");
-  assert.equal(programOf("C:\\Users\\me\\AppData\\Local\\npm-cache\\_npx\\0a1b\\node_modules\\easycaptionkit\\skills\\easycaptionkit\\scripts\\easycaptionkit.js", nowhere), "npx easycaptionkit@latest");
+test("the commands a run prints start with the program as a person can start it on their own machine: npx with this version for a copy under a node_modules folder, npx's own, makersmcp's and the hosted API's among them, the command npm puts on PATH by its name, a project's copy npx or an npm script runs now with npx, else node and the script", async (t) => {
+  const { programOf, NPX } = require("../skills/easycaptionkit/scripts/lib/report");
+  assert.equal(NPX, `npx easycaptionkit@${require("../skills/easycaptionkit/scripts/lib/version")}`);
+  const nowhere = { pathTo: () => "", env: {} };
+  const npx = { npm_command: "exec", npm_lifecycle_event: "npx" };
+  // npx's own copy, which npx starts through the .bin of its own folder.
+  assert.equal(programOf("/home/me/.npm/_npx/0a1b/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), NPX);
+  assert.equal(programOf("/home/me/.npm/_npx/0a1b/node_modules/.bin/easycaptionkit", { pathTo: () => "", env: npx }), NPX);
+  assert.equal(programOf("C:\\Users\\me\\AppData\\Local\\npm-cache\\_npx\\0a1b\\node_modules\\easycaptionkit\\skills\\easycaptionkit\\scripts\\easycaptionkit.js", nowhere), NPX);
+  // The hosted MakersMCP's API, and makersmcp installed with npm install -g, start their own copy by its whole path,
+  // a place on their own machine, with or without npm's variables, which makersmcp started by npx passes on.
+  for (const env of [{}, npx]) {
+    assert.equal(programOf("/var/www/html/makersmcp-api/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env }), NPX);
+    assert.equal(programOf("/usr/lib/node_modules/makersmcp/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env }), NPX);
+  }
+  // A skill folder or a checkout: node and the script.
   assert.equal(programOf("/home/me/.claude/skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), "node /home/me/.claude/skills/easycaptionkit/scripts/easycaptionkit.js");
   assert.equal(programOf("/home/me/my skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), "node '/home/me/my skills/easycaptionkit/scripts/easycaptionkit.js'");
+  assert.equal(programOf("/home/me/src/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env: npx }), "node /home/me/src/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js");
   // npm install -g links the name on PATH to the script.
   if (process.platform !== "win32") {
     const bin = path.join(dir, "global-bin");
@@ -1150,11 +1162,13 @@ test("the commands a run prints start with the program as the run was started: n
     fs.mkdirSync(path.dirname(local), { recursive: true });
     if (!fs.existsSync(copy)) fs.copyFileSync(CLI, copy);
     if (!fs.existsSync(local)) fs.symlinkSync(path.relative(path.dirname(local), copy), local);
-    const npx = { npm_command: "exec", npm_lifecycle_event: "npx" };
     assert.equal(programOf(local, { pathTo: () => local, env: npx }), "npx easycaptionkit");
     assert.equal(programOf(local, { pathTo: () => local, env: { npm_lifecycle_event: "caption" } }), "npx easycaptionkit");
-    // Run by its path, without npm, it is run by its path again.
-    assert.equal(programOf(local, { pathTo: () => local, env: {} }), `node ${arg(local)}`);
+    // Run by its path without npm, or by its script's path, as makersmcp in that project runs it, also where npx
+    // started makersmcp and its variables came along: a copy under node_modules, npx and this version.
+    assert.equal(programOf(local, { pathTo: () => local, env: {} }), NPX);
+    assert.equal(programOf(copy, { pathTo: () => local, env: npx }), NPX);
+    assert.equal(programOf(copy, { pathTo: () => local, env: {} }), NPX);
     // The PATH npm gives: the project's node_modules/.bin first, then the shell's.
     await t.test("with those folders on PATH", { skip: notOnPath }, () => {
       const before = process.env.PATH;
@@ -1170,7 +1184,31 @@ test("the commands a run prints start with the program as the run was started: n
       }
     });
   }
-  assert.equal(programOf(""), "npx easycaptionkit@latest");
+  assert.equal(programOf(""), NPX);
+});
+
+test("a project's copy that npx runs gives the commands of its CAPTIONS.md with npx, which runs that copy from the project, and the same copy started by its script's path, as makersmcp in that project starts it with npx's variables, gives them with npx and this version", { skip: (process.platform === "win32" && "npm starts a copy on Windows through a .cmd file") || (require("node:child_process").spawnSync("npx", ["--version"], { stdio: "ignore" }).status !== 0 && "needs npx") }, () => {
+  const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
+  const project = path.join(dir, "npx-project");
+  const kit = path.join(project, "node_modules", "easycaptionkit");
+  const script = path.join(kit, "skills", "easycaptionkit", "scripts", "easycaptionkit.js");
+  fs.mkdirSync(path.join(project, "node_modules", ".bin"), { recursive: true });
+  fs.cpSync(path.join(__dirname, "..", "skills"), path.join(kit, "skills"), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "..", "package.json"), path.join(kit, "package.json"));
+  fs.symlinkSync(path.relative(path.join(project, "node_modules", ".bin"), script), path.join(project, "node_modules", ".bin", "easycaptionkit"));
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "npx-project", version: "1.0.0", private: true, dependencies: { easycaptionkit: require("../package.json").version } }));
+  fs.writeFileSync(path.join(project, "t.json"), JSON.stringify({ words: evenWords("we ship today") }));
+  // npm's variables of this test's own npm left out, and npm's cache in the tests' folder.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/i.test(name)));
+  const given = (folder) => /run subtitles again with .*: `(.*)`\.\n/.exec(fs.readFileSync(path.join(project, folder, "CAPTIONS.md"), "utf8"))[1];
+  const byNpx = require("node:child_process").spawnSync("npx", ["--offline", "easycaptionkit", "subtitles", "t.json", "--out", "by-npx"], { cwd: project, encoding: "utf8", timeout: 120_000, env: { ...env, npm_config_cache: path.join(dir, "npm-cache"), npm_config_update_notifier: "false" } });
+  assert.equal(byNpx.status, 0, byNpx.stderr);
+  assert.equal(given("by-npx"), "npx easycaptionkit subtitles by-npx/words.json --out by-npx");
+  for (const vars of [{}, { npm_command: "exec", npm_lifecycle_event: "npx", npm_lifecycle_script: "makersmcp" }]) {
+    const byPath = require("node:child_process").spawnSync(process.execPath, [script, "subtitles", "t.json", "--out", "by-path"], { cwd: project, encoding: "utf8", timeout: 120_000, env: { ...env, ...vars } });
+    assert.equal(byPath.status, 0, byPath.stderr);
+    assert.equal(given("by-path"), `${NPX} subtitles by-path/words.json --out by-path`);
+  }
 });
 
 test("a subtitles run into a captioning folder whose words.json was fixed by hand says to pick another --out, and how to make the subtitles from the fixes there", () => {
@@ -1842,8 +1880,9 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // The three files in a list, where captions.ass has the same captions.
   assert.match(subsThin, /^1 caption of up to 2 lines and 14 characters a line, in captions\.srt, captions\.vtt and captions\.ass\. The video was not changed\./m);
   assert.match(subs, /At the bottom of the space TikTok leaves free, /);
-  // Where the run says nothing of how it was started, the command is npx's.
-  assert.match(subs, /edit its text there and run subtitles again with 'my out\/words\.json' as the words file, the same options and --out 'my out': `npx easycaptionkit@latest subtitles 'my out\/words\.json' --for tiktok --style line --out 'my out'`\./);
+  // Where the run says nothing of how it was started, the command is npx's, with this version.
+  const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
+  assert.ok(subs.includes(`edit its text there and run subtitles again with 'my out/words.json' as the words file, the same options and --out 'my out': \`${NPX} subtitles 'my out/words.json' --for tiktok --style line --out 'my out'\`.`), subs);
 });
 
 test("CAPTIONS.md and the summary say what libass drew with: what fontconfig gives for a name, or that libass does not say, a dark lit word in a thick border, and with no first font from Chrome none named as the first", () => {
