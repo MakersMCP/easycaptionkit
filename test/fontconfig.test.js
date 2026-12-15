@@ -59,9 +59,16 @@ const RUN_KIT_CONF = `<?xml version="1.0"?>
 // kit asks for when no font is named, the families of the kit's lists, ones
 // this machine has and ones it has not, names with the signs 0.1.7 escaped
 // in a pattern and the ones XML escapes, and letters of each kind a
-// caption holds, in the words' language.
+// caption holds, in the words' language: also letters of other scripts in
+// Japanese, Korean or Chinese words, as fontconfig 2.17 adds the locale's
+// language weakly after the one asked and gives for a Hebrew, Georgian,
+// N'Ko, Canadian syllabics, Tifinagh or Lisu letter, an arrow or a
+// mathematical sign the font that one leads to (the verify of 0.2.0, where
+// the kit's configuration replaced it and moved them to Noto Sans Hebrew,
+// Georgian...).
 const FAMILIES = ["Arial", "Helvetica", "Helvetica Neue", "DejaVu Sans", "Liberation Sans", "Noto Sans", "Noto Sans Arabic", "Noto Naskh Arabic", "sans-serif", "Inter", "Geist", "Fontc9e41a", "A & B Sans", "Brand's \"Sans\"", "x-y:z,w", "back\\slash Sans", "Noto $(id) `id` Sans", "--help", "Caf\u{e9} Sans", "\u{65e5}\u{672c} Gothic"];
-const LETTERS = [[0x65e5, "ja"], [0x65e5, "zh-cn"], [0x65e5, "zh-tw"], [0xd55c, "ko"], [0x645, ""], [0x6c1, ""], [0x1f680, ""], [0xe9, ""], [0x0915, ""], [0x10fffd, ""]];
+const OTHER_SCRIPTS = [0x5d0, 0x10d0, 0x7ca, 0x1401, 0x2d30, 0xa4d0, 0x2190, 0x2200];
+const LETTERS = [[0x65e5, "ja"], [0x65e5, "zh-cn"], [0x65e5, "zh-tw"], [0xd55c, "ko"], [0x645, ""], [0x6c1, ""], [0x1f680, ""], [0xe9, ""], [0x0915, ""], [0x10fffd, ""], ...OTHER_SCRIPTS.flatMap((code) => ["ja", "ko", "zh-cn", "zh-tw"].map((lang) => [code, lang]))];
 const QUERIES = [
   ...FAMILIES.flatMap((family) => [{ family, weight: 200 }, { family, weight: 80 }]),
   ...LETTERS.map(([charset, lang]) => ({ family: "sans-serif", weight: 200, charset, ...(lang ? { lang } : {}) })),
@@ -86,8 +93,8 @@ test("fc-match asked through the kit's configuration gives the font it gave for 
       for (const family of FAMILIES) {
         for (const weight of [700, 400]) assert.deepEqual(look.machineFont(family, weight, { folder: work }), look.machineFont(family, weight, { match: (q) => onCommandLine(q) }), `${family} ${weight}`);
       }
-      for (const [code, lang] of [[0x65e5, "ja"], [0x65e5, "zh-Hans"], [0xd55c, "ko"], [0x645, ""], [0x633, ""], [0x1f680, ""], [0x10fffd, ""]]) {
-        assert.deepEqual(look.fallbackFont(code, 700, lang, { folder: work }), look.fallbackFont(code, 700, lang, { match: (q) => onCommandLine(q) }), `${code.toString(16)} ${lang}`);
+      for (const [code, lang] of [[0x65e5, "ja"], [0x65e5, "zh-Hans"], [0xd55c, "ko"], [0x645, ""], [0x633, ""], [0x1f680, ""], [0x10fffd, ""], ...OTHER_SCRIPTS.flatMap((code) => ["ja", "ko", "zh-Hans", "zh-Hant"].map((lang) => [code, lang]))]) {
+        for (const weight of [700, 400]) assert.deepEqual(look.fallbackFont(code, weight, lang, { folder: work }), look.fallbackFont(code, weight, lang, { match: (q) => onCommandLine(q) }), `${code.toString(16)} ${lang} ${weight}`);
       }
     }
   } finally {
@@ -102,7 +109,9 @@ test("the configuration names the font XML escaped, then the letter and the lang
   assert.match(conf, /<edit name="family" mode="assign" binding="strong"><string>A &amp; B &lt;&quot;Sans&quot;&gt; &apos;x&apos;<\/string><\/edit>/);
   assert.match(conf, /<edit name="weight" mode="assign" binding="strong"><int>200<\/int><\/edit>/);
   assert.match(conf, /<edit name="charset" mode="assign" binding="strong"><charset><int>26085<\/int><\/charset><\/edit>/);
-  assert.match(conf, /<edit name="lang" mode="assign" binding="strong"><string>ja<\/string><\/edit>/);
+  // The language goes before the one fontconfig 2.17 adds from the locale, as :lang= on the command line went: assigned, it replaced that one.
+  assert.match(conf, /<edit name="lang" mode="prepend" binding="strong"><string>ja<\/string><\/edit>/);
+  assert.doesNotMatch(conf, /<edit name="lang" mode="assign"/);
   // Its own rule first, so fontconfig's rules meet the family asked for, then the configuration in force.
   assert.ok(conf.indexOf("</match>") < conf.indexOf('<include ignore_missing="no">/usr/local/lib/makersmcp/fonts.conf</include>'), conf);
   assert.match(look.askedConfig({ family: "Arial", weight: 80 }), /<include ignore_missing="no">(?:fonts\.conf|[^<]+)<\/include>/);

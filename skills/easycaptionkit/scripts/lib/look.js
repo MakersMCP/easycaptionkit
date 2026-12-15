@@ -424,9 +424,16 @@ const MATCH_FORMAT = "%{family[0]}\t%{style[0]}\t%{file}\t%{index}\t%{outline}";
 // so neither the folder's path, which holds the out folder's name, nor any
 // name stands in its environment, and ASKED alone as its pattern.
 // fontconfig's rules, as the alias of Arial to Liberation Sans, then meet
-// the family as they met it on the command line: every family and letter
-// asked gave the same font on fontconfig 2.13.1 and 2.17.1 (the injection
-// audit's skeptic-easycaptionkit-2.md section 9, and this release's tests).
+// the family as they met it on the command line. The language goes before
+// the one fontconfig 2.17 adds weakly from the locale, as a pattern's :lang=
+// left that one after it: replacing it moved the font fontconfig gives for
+// a letter of another script in a CJK caption, a Hebrew or Georgian letter
+// in Japanese words from DejaVu Sans to Noto Sans Hebrew or Georgian (the
+// verify of this release). The families, weights, letters and languages
+// this release's tests ask, letters of other scripts in each CJK language
+// among them, give the same font as on the command line on fontconfig
+// 2.13.1 and 2.17.1, under the system's configuration and run-kit's (the
+// injection audit's skeptic-easycaptionkit-2.md section 9).
 const ASKED = "easycaptionkitasked";
 const CONFIG = "fontconfig.conf";
 const xml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
@@ -442,7 +449,7 @@ function askedConfig({ family, weight, charset, lang }, include = process.env.FO
     `<edit name="family" mode="assign" binding="strong"><string>${xml(family)}</string></edit>`,
     `<edit name="weight" mode="assign" binding="strong"><int>${weight}</int></edit>`,
     ...(Number.isInteger(charset) ? [`<edit name="charset" mode="assign" binding="strong"><charset><int>${charset}</int></charset></edit>`] : []),
-    ...(lang ? [`<edit name="lang" mode="assign" binding="strong"><string>${xml(lang)}</string></edit>`] : []),
+    ...(lang ? [`<edit name="lang" mode="prepend" binding="strong"><string>${xml(lang)}</string></edit>`] : []),
   ];
   return ['<?xml version="1.0"?>', '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">', "<fontconfig>", '  <match target="pattern">', `    <test name="family"><string>${ASKED}</string></test>`, ...edits.map((e) => `    ${e}`), "  </match>", `  <include ignore_missing="no">${xml(include)}</include>`, "</fontconfig>", ""].join("\n");
 }
