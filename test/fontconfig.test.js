@@ -126,6 +126,15 @@ test("the configuration names the font XML escaped, then the letter and the lang
   assert.equal(look.fcMatch({ family: "a\u{fffe}b", weight: 200 }, { folder: folder() }), null);
   assert.equal(look.fcMatch({ family: "a\ud800b", weight: 200 }, { folder: folder() }), null);
   assert.equal(look.fcMatch({ family: "Arial", weight: 200 }, { folder: "" }), null);
+  // Nor a configuration in force named so.
+  const named = process.env.FONTCONFIG_FILE;
+  try {
+    process.env.FONTCONFIG_FILE = "/etc/fonts/a\u{fffe}.conf";
+    assert.equal(look.fcMatch({ family: "Arial", weight: 200 }, { folder: folder() }), null);
+  } finally {
+    if (named === undefined) delete process.env.FONTCONFIG_FILE;
+    else process.env.FONTCONFIG_FILE = named;
+  }
   assert.equal(look.machineFont("Arial", 700, { platform: "darwin", match: spy }), null);
   assert.equal(ran, false);
 });

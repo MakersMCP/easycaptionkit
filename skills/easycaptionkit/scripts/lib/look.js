@@ -430,8 +430,8 @@ const MATCH_FORMAT = "%{family[0]}\t%{style[0]}\t%{file}\t%{index}\t%{outline}";
 const ASKED = "easycaptionkitasked";
 const CONFIG = "fontconfig.conf";
 const xml = (text) => String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]);
-// The characters an XML file can hold: a name with any other is asked of no
-// fontconfig.
+// The characters an XML file can hold: a name, or a FONTCONFIG_FILE, with
+// any other is asked of no fontconfig. The language is one of the kit's own.
 const XML_TEXT = /^[\t\n\r\u{20}-\u{d7ff}\u{e000}-\u{fffd}\u{10000}-\u{10ffff}]*$/u;
 
 // The configuration that asks fontconfig for `query`: { family, weight (in
@@ -453,7 +453,7 @@ function askedConfig({ family, weight, charset, lang }, include = process.env.FO
 // Null without a folder, without fc-match, for a name no XML file holds,
 // or when it gives no file.
 function fcMatch(query, { folder = "" } = {}) {
-  if (!folder || !XML_TEXT.test(String(query.family)) || !XML_TEXT.test(String(query.lang || ""))) return null;
+  if (!folder || !XML_TEXT.test(String(query.family))) return null;
   const include = process.env.FONTCONFIG_FILE || "fonts.conf";
   if (!XML_TEXT.test(include)) return null;
   let r;
