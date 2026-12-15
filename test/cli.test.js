@@ -2046,6 +2046,18 @@ test("the README says CAPTIONS.md gives what to do about the boxes of a libass r
   assert.match(letter, /Install a font that has it, such as Noto Sans CJK/);
 });
 
+test("the README and SKILL.md say that the runs CAPTIONS.md and a refusal give start as easycaptionkit can be started on one's own machine and give their paths from the folder the run was started in, to be made from there, as CAPTIONS.md says once", () => {
+  const { FROM_START } = require("../skills/easycaptionkit/scripts/lib/report");
+  const readme = fs.readFileSync(path.resolve(__dirname, "../README.md"), "utf8").replace(/\s+/g, " ");
+  const skill = fs.readFileSync(path.resolve(__dirname, "../skills/easycaptionkit/SKILL.md"), "utf8").replace(/\s+/g, " ");
+  assert.equal(FROM_START, "The paths in the commands this file gives are from the folder this run was started in, so run them from there.");
+  assert.ok(readme.includes("The paths of the commands it gives, `npx launch-film@latest check` of the captioned video among them, are from the folder the run was started in, each after `./`, or `../` where it leads out of that folder, so run them from there."), "where the README says the paths are from");
+  assert.ok(readme.includes("The subtitles command starts as you can start easycaptionkit on your own machine: `easycaptionkit` for a global install, `npx easycaptionkit` for a project's copy that npx or an npm script ran, `node` and the script's path from that folder for the skill or a checkout, and `npx easycaptionkit@<version>`, with the version that wrote it, for any other copy under a node_modules folder, npx's own and the ones makersmcp and the hosted MakersMCP run among them."), "the program the README names");
+  assert.ok(skill.includes("CAPTIONS.md gives that command whole, starting as the run was started (`node <skill>/scripts/easycaptionkit.js` here), with every path, the script's too, given from the folder the run was started in, after `./`, or `../` where it leads out of that folder: run it from that same folder."), "SKILL.md's step 5");
+  assert.ok(skill.includes("The message gives the command that keeps them, the one refused with `<out>/words.json` as its words, its paths from the folder the run was started in;"), "SKILL.md on the words fixed by hand");
+  for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) assert.doesNotMatch(text, /for its own folder|each path as it was given/, name);
+});
+
 test("the README's Requirements and Limits say that a font file of fonts.css stops a --libass run where captions.ass sets letters in that font and fonts.css gives the file for their weight and style, so Japanese words over a Latin font kit, which it sets in another font, are not said to stop", () => {
   const readme = fs.readFileSync(path.resolve(__dirname, "../README.md"), "utf8");
   // Such a run asks libass nothing and burns on every ffmpeg, though captions.ass sets its letters in the weight and

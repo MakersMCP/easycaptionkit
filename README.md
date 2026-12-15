@@ -128,6 +128,8 @@ npx easycaptionkit@latest subtitles transcript.json --video film.mp4
 
 Installed globally (`npm install -g easycaptionkit`), the command is `easycaptionkit`. npx keeps the copy an earlier run fetched, so `npx easycaptionkit@latest` is how you get a newer version.
 
+Once a misheard word is fixed in words.json, CAPTIONS.md says how to make the run again: for subtitles the whole command, and for a captioning run the flags to add to the command you ran. The paths of the commands it gives, `npx launch-film@latest check` of the captioned video among them, are from the folder the run was started in, each after `./`, or `../` where it leads out of that folder, so run them from there. The subtitles command starts as you can start easycaptionkit on your own machine: `easycaptionkit` for a global install, `npx easycaptionkit` for a project's copy that npx or an npm script ran, `node` and the script's path from that folder for the skill or a checkout, and `npx easycaptionkit@<version>`, with the version that wrote it, for any other copy under a node_modules folder, npx's own and the ones makersmcp and the hosted MakersMCP run among them. A run that stops rather than replace words fixed by hand gives the run that keeps them the same way.
+
 ## Where the words come from
 
 `--words` takes the words with their times from any of these, told apart by what is in the file, saved as UTF-8 or UTF-16:
