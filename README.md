@@ -4,9 +4,15 @@
 
 Burn captions into a video in the product's own fonts and colors, word by word or line by line, kept clear of the buttons each app puts over a video. easycaptionkit also writes the SRT, VTT and ASS files to go with it.
 
-```bash
-npx easycaptionkit@latest demo.mp4 --words transcript.json --fonts easyfontkit-acme.com --brand easybrandkit-acme.com
+```json
+{"video": "demo.mp4", "words": "transcript.json", "fonts": "easyfontkit-acme.com", "brand": "easybrandkit-acme.com"}
 ```
+
+```bash
+npx easycaptionkit@latest --params-once job.json
+```
+
+The parameters go as one JSON object in a file, here job.json, which `--params-once` reads and removes before any other work, so the names of your files and your options stay off every command line, where other users of the machine can read them and a shell would act on them; the same line runs in bash, PowerShell and cmd.exe, as the file's name is yours. The absolute paths of your video and of the output folder still stand on the command lines of the ffprobe and ffmpeg it runs, which take files by their paths, and Chrome's profile folder in the system's temp folder on Chrome's; no font's name stands on fontconfig's, which read it from a file of the run's own. An assistant writes that file with its own file tool and never types a value from you, a page or a file into a shell. Each option is the member named by its flag without the two dashes, as `words` for `--words` or `"box": true` for `--box`; `video` is the video, and `command` is `subtitles` or `styles` for the other runs. People typing their own file names can give the same as flags, as Use it from the command line shows.
 
 ![A vertical launch film captioned for TikTok, Instagram Reels and YouTube Shorts, under each app's buttons](.github/assets/safe-zones.png)
 
@@ -69,6 +75,19 @@ That covers Claude Code, Codex, Cursor and the other agents the [`skills`](https
 /plugin install easycaptionkit@easycaptionkit
 ```
 
+or from your shell:
+
+```bash
+claude plugin marketplace add MakersMCP/easycaptionkit
+claude plugin install easycaptionkit@easycaptionkit
+```
+
+In Codex, add the repo as a plugin marketplace and install easycaptionkit from it:
+
+```bash
+codex plugin marketplace add MakersMCP/easycaptionkit
+```
+
 In GitHub Copilot CLI it takes the same two steps:
 
 ```bash
@@ -80,7 +99,7 @@ Then ask as usual:
 
 > Caption launch.mp4 for TikTok and Reels from transcript.json, in acme.com's fonts
 
-The skill carries its own script, so it installs nothing else and needs no API key.
+The skill carries its own script, so it installs nothing else and needs no API key, and has your agent run it with `--params-once`, as above: the parameters in a file it writes with its own file tool, never a name of yours in a shell command. It gives the user a command that must name one of their files, as an ffmpeg conversion, to run, and has them move or remove their files.
 
 ## Use it from the command line
 
@@ -88,6 +107,7 @@ The skill carries its own script, so it installs nothing else and needs no API k
 npx easycaptionkit@latest <video> --words <file> [options]
 npx easycaptionkit@latest subtitles <words> [options]
 npx easycaptionkit@latest styles [--json]
+npx easycaptionkit@latest --params - | --params-once <file> | --params <file>
 
   --words <file>      the words and their times (see below)
   --style <name>      karaoke, line or word (default: karaoke)
@@ -111,13 +131,15 @@ npx easycaptionkit@latest styles [--json]
   --json              print captions.json instead of a summary
 ```
 
+The options can come as one JSON object instead, alone on the command line: `--params -` reads it from stdin, `--params-once <file>` from a file it removes before any other work, and `--params <file>` from a file it keeps, as a job file of your own. Its members are `command` (`caption`, `subtitles` or `styles`, a caption when left out), `video` and `words`, the video and the words file of either run, and each other option by its flag's name without the two dashes, a value as text, `lines`, `max-chars` and `size` as a number too, `for` as text with commas or as a list, and a switch as true or false, so `{"video": "reel.mp4", "words": "words.json", "for": ["tiktok", "reels"], "lines": 1, "box": true}` is `reel.mp4 --words words.json --for tiktok,reels --lines 1 --box`, and `{"command": "subtitles", "words": "transcript.json", "video": "film.mp4"}` is `subtitles transcript.json --video film.mp4`. A value of the parameters is a value, never an option, so a file named `--help` or `-x.mp4` and a font that starts with `--` are taken as given. A member no option has, `help`, `version` and a value of another kind are refused with exit code 2, in the words the flag's own refusal uses, on one line with no usage after it; asked for JSON, by `--json` or `"json": true`, a refusal of an argument goes to stdout as `{"ok": false, "error": ...}` too, as every later one does. stdin is read to its end within 120 s and 64 MiB, and never from a terminal; a file only as a regular file of 64 MiB at most, not a link, owned by the user who runs easycaptionkit (on Windows the owner is not checked); and a `--params-once` file that cannot be removed refuses the run. A path is held to 4096 bytes and the places of `--for` to 1024 bytes, given with flags too. `--` ends the options on the command line: every word after it is a file, so a video named `-x.mp4`, or one named `styles` or `subtitles`, follows it. Before it, a name that starts with a dash is refused as an option easycaptionkit does not know, and `subtitles` or `styles` as the first word is the command.
+
 easycaptionkit reads files, not addresses: a video or words given as `https://...` is refused, so download it first. `--brand` and `--fonts` take what easybrandkit and easyfontkit make from a site, so a site's address there is refused with words that name the kit to make it with.
 
 `subtitles` writes captions.srt, captions.vtt and captions.ass from the words alone, with words.json, captions.json and CAPTIONS.md, and changes no video; `--video` gives it a video's size and length, and without it a demo's captions end where its steps.json says the video does. captions.ass is laid out for that frame, its lines cut to what fits across it at the letter size, so it can have more captions than captions.srt and captions.vtt, whose lines take up to 42 characters unless `--max-chars` gives another number. `styles` lists the styles, the options and every place's margins with their sources; it checks the values of the other options it is given and leaves them out, as it reads no file and writes none, so the options of a run can go to it as they are.
 
 Without `--out`, a run goes to `easycaptionkit-<video name>`, or to `easycaptionkit-<video name>-2` and on when that folder holds the captions of another video by the same name, such as a second `demo.mp4`. A subtitles run goes to `easycaptionkit-subtitles-<video name>`, or `easycaptionkit-subtitles-<words name>` without `--video`, with `-2` and on in the same way. The name is the file's in lower case, its letters and digits in any script with a dash for anything else, and accents taken off Latin letters only; a name longer than 60 letters or 180 bytes is cut and ends in a short hash of the whole name. A run replaces the files an earlier run wrote in its folder, says so when that run was made from another file, and leaves anything else there alone. Each run's captions.json and words.json name the other files it wrote, with their sizes and SHA-256. A run stops before any work when the folder holds a file by one of the names it writes that they do not name, or that has changed since, such as another tool's words.json, a sheet.png of your own or a link, or one of the files the run reads, and says to pick another `--out`. A subtitles run also stops at a folder that holds the captioned video of an earlier run, which its new files would no longer match. The one file read and written over is a words.json from an earlier run, fixed by hand; if the edit breaks the JSON, the run says at which line and column. Once its words are fixed, a run that reads other words, such as the first command again, stops rather than replace them, and says how to keep them or start over. A file that comes in by one of the names while a run is going, or one there whose content changes, stays as it is: the run leaves the folder as it was and puts its own files in `easycaptionkit-new` inside it.
 
-Some runs:
+Some runs, as a person types them with flags:
 
 ```bash
 npx easycaptionkit@latest reel.mp4 --words words.json --for tiktok,reels,shorts

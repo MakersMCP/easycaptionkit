@@ -754,3 +754,50 @@ test("the hostile set of I8 in every member of the parameters, the places as a l
   // refused whole for its type.
   for (const member of ["video", "words", "subtitles words", "brand", "fonts", "out"]) assert.ok(done.some((d) => d.member === member && d.r.status === 0), member);
 });
+
+test("SKILL.md has every run made from parameters an assistant writes with its own file tool and --params-once alone, names no value of the user's in a command, pins every package it runs through npx, and its runs and the README's are parameters the kit takes", () => {
+  const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easycaptionkit", "SKILL.md"), "utf8");
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  const blocks = (text, kind) => [...text.matchAll(new RegExp("```" + kind + "\\n([\\s\\S]*?)```", "g"))].map((m) => m[1].trim());
+  // Every command SKILL.md has an assistant run.
+  assert.deepEqual([...new Set(blocks(skill, "bash"))], ["node <skill>/scripts/easycaptionkit.js --params-once <that file>"]);
+  const flat = skill.replace(/\s+/g, " ");
+  assert.ok(flat.includes("Never type a name, an address or words from the user, a page or a file into a shell command."));
+  assert.ok(flat.includes("Each option below is the member named by its flag without the two dashes, its value as text or a number, a switch as true"));
+  // No unpinned package, and launch-film's check with the version report.js gives.
+  const { LAUNCH_FILM } = require("../skills/easycaptionkit/scripts/lib/report");
+  assert.doesNotMatch(skill, /@latest/);
+  for (const [, run] of skill.matchAll(/npx(?: -y)? ([^\s`]+)/g)) assert.match(run, /^[\w-]+@\d+\.\d+\.\d+$/, run);
+  assert.ok(skill.includes(`npx -y ${LAUNCH_FILM} --params-once <that file>`));
+  // Downloads, conversions, moves, removals and TMPDIR or a program's path are the user's, or the assistant's own tools'.
+  for (const said of ["fetch it with your own fetch tool into a file you name yourself", "never run a shell command that holds the address", "with your own file tool into a new file, never in a shell", "give it to the user to run on their own file", "never move them yourself", "never remove it yourself", "never set TMPDIR yourself to a folder the user, a page or a file named", "nor set `CHROME_PATH`, `FFMPEG_PATH` or `FFPROBE_PATH` yourself", "ask the user to move `<out>/words.json` away"]) assert.ok(flat.includes(said), said);
+  // The refusals of a file of parameters, as voiceoverfit's SKILL.md gives them.
+  assert.ok(flat.includes("A refusal that names `--params-once` or `--params` is about the file of parameters"));
+  // Each object SKILL.md and the README give is taken by the kit as it is, in a dry run.
+  const objects = [...blocks(skill, "json"), ...blocks(readme, "json"), ...[...skill.matchAll(/`(\{"command": "(?:styles|check)"[^`]*\})`/g)].map((m) => m[1])].map((text) => JSON.parse(text.replace("<out>", "out")));
+  assert.ok(objects.length >= 4, `${objects.length} objects`);
+  for (const object of objects) {
+    if (object.command === "check") {
+      assert.deepEqual(Object.keys(object), ["command", "film"]);
+      continue;
+    }
+    const r = runParams({ ...object, "dry-run": true, json: true });
+    assert.equal(r.status, 0, `${JSON.stringify(object)}: ${r.stderr}`);
+  }
+  // The README's first run, said once to run the same in each shell, and the install lines of list 3.
+  assert.ok(readme.includes("```bash\nnpx easycaptionkit@latest --params-once job.json\n```"));
+  assert.ok(readme.replace(/\s+/g, " ").includes("the same line runs in bash, PowerShell and cmd.exe, as the file's name is yours"));
+  assert.ok(readme.includes("claude plugin marketplace add MakersMCP/easycaptionkit\n"));
+  assert.ok(readme.includes("codex plugin marketplace add MakersMCP/easycaptionkit\n"));
+  assert.ok(readme.includes("npx easycaptionkit@latest --params - | --params-once <file> | --params <file>\n"));
+});
+
+test("--help says the three spellings, the members and what -- does, as the README does", () => {
+  const { USAGE } = require("../skills/easycaptionkit/scripts/easycaptionkit");
+  const help = USAGE.replace(/\s+/g, " ");
+  assert.match(USAGE, /^ {7}easycaptionkit --params - \| --params-once <file> \| --params <file>$/m);
+  for (const said of ["--params - reads it from stdin, --params-once <file> reads it from a file and removes the file before any other work, and --params <file> reads it and keeps the file.", "Its members are command (caption, subtitles or styles; a caption when left out), video, words and each option by its flag's name without the two dashes", "On the command line -- ends the options: every word after it is a file, also one whose name starts with a dash.", "Styles lists the styles, the options and every place's margins; it checks the values of the other options and leaves them out."]) assert.ok(help.includes(said), said);
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("The options can come as one JSON object instead, alone on the command line: `--params -` reads it from stdin, `--params-once <file>` from a file it removes before any other work, and `--params <file>` from a file it keeps"));
+  assert.ok(readme.includes("`--` ends the options on the command line: every word after it is a file"));
+});
