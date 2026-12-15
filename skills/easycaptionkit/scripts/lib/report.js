@@ -92,6 +92,72 @@ const arg = (p, platform = process.platform) => {
   return quote(text.startsWith("-") ? `${platform === "win32" ? ".\\" : "./"}${text}` : text, platform);
 };
 
+// A path as the disk has it, links followed, also for one that is not
+// there yet: the real path of the nearest folder above it that is, and the
+// rest as given.
+function realOf(p) {
+  let at = path.resolve(String(p));
+  const rest = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(at), ...rest);
+    } catch {
+      const up = path.dirname(at);
+      if (up === at) return path.resolve(String(p));
+      rest.unshift(path.basename(at));
+      at = up;
+    }
+  }
+}
+
+// A path as a run the kit suggests gives it, and as CAPTIONS.md, the
+// summary and a refusal that offers such a run name it: from the folder
+// the run was started in, never by its whole path, which names every
+// folder above that one: a hosted job runs in a folder of its own, and the
+// run its kept CAPTIONS.md gave named that folder as the worker's disk has
+// it. It starts with ./, or ../ where it leads out of that folder, so no
+// name reads as an option, and the folder itself is .; a path on another
+// drive, which no relative path leads to, stays whole.
+// The system gives the run its start folder as the real one
+// (process.cwd()), and a caller can give whole paths through a link to it,
+// as makersmcp gives a kit its files through its base folder as it names
+// it, a link where its out folder is one. A route from the real folder by
+// the path's own names would go up and back down through that link, which
+// such a caller reads from its own name of the folder and misses. So a
+// path that lies under the start folder by its own names is given by
+// them, and any other by the highest folder on its way whose real place is
+// the start folder or lies under it, the route to that place and then the
+// path's own names below it, a route that never goes up; a path with no
+// such folder on its way lies outside, and is given by the route to the
+// real folder of its own folder, its name kept, as voiceoverfit 0.2.1
+// gives the paths of its runs (its report.js fromStart).
+function fromStart(file) {
+  const full = path.resolve(String(file));
+  const start = process.cwd();
+  const up = (rel) => path.isAbsolute(rel) || rel === ".." || rel.startsWith(`..${path.sep}`);
+  const dotted = (rel) => (!rel ? "." : up(rel) ? rel : `.${path.sep}${rel}`);
+  const named = path.relative(start, full);
+  if (!up(named)) return dotted(named);
+  if (realOf(full) === start) return ".";
+  let under = null;
+  for (let at = path.dirname(full); ; at = path.dirname(at)) {
+    const rel = path.relative(start, realOf(at));
+    if (!up(rel)) under = path.join(rel, path.relative(at, full));
+    if (path.dirname(at) === at) break;
+  }
+  if (under !== null) return dotted(under);
+  const rel = path.relative(start, path.join(realOf(path.dirname(full)), path.basename(full)));
+  return path.isAbsolute(rel) ? full : dotted(rel);
+}
+
+// A folder as a message or a note names it from the folder the run was
+// started in: "this folder" for that folder itself, else its path from
+// there (see fromStart).
+const namedFromStart = (dir) => (fromStart(dir) === "." ? "this folder" : shown(fromStart(dir)));
+
+// Said once where CAPTIONS.md gives a command: where its paths are from.
+const FROM_START = "The paths in the commands this file gives are from the folder this run was started in, so run them from there.";
+
 // Text as a Markdown code span: fenced by one backtick more than the
 // longest run of them in it, so a ` in a path does not end it, and copied
 // whole, nothing of the sentence around it comes with it.
@@ -116,14 +182,15 @@ const NPX = `npx easycaptionkit@${version}`;
 // among them and the ones makersmcp and the hosted MakersMCP's API start
 // by their whole paths, which no other machine has, with npx and this
 // version (NPX); and a skill folder or a checkout with node and its
-// script, as the skill runs it. npm and npx start a project's copy
-// through its node_modules/.bin, which they put first on the PATH of what
-// they run, for that run alone, so a name found there is not on the
-// shell's PATH; makersmcp starts its copy by the script's path, and passes
-// npm's variables on to it where npx started makersmcp. On Windows npm
-// starts a copy through a .cmd file that gives node the script's path, so
-// that copy too is given with npx and this version. `script` is the file
-// node runs.
+// script, as the skill runs it, the script given from the folder the run
+// was started in, as the command's other paths are (see fromStart). npm
+// and npx start a project's copy through its node_modules/.bin, which
+// they put first on the PATH of what they run, for that run alone, so a
+// name found there is not on the shell's PATH; makersmcp starts its copy
+// by the script's path, and passes npm's variables on to it where npx
+// started makersmcp. On Windows npm starts a copy through a .cmd file that
+// gives node the script's path, so that copy too is given with npx and
+// this version. `script` is the file node runs.
 function programOf(script = process.argv[1] || "", { pathTo = onPath, env = process.env } = {}) {
   if (!script) return NPX;
   const real = (file) => {
@@ -144,19 +211,20 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
   if (named && !npmBin(path.dirname(named)) && real(named) === real(script)) return "easycaptionkit";
   if ((env.npm_command || env.npm_lifecycle_event) && npmBin(path.dirname(script))) return "npx easycaptionkit";
   if (within("node_modules")) return NPX;
-  return `node ${arg(script)}`;
+  return `node ${arg(fromStart(script))}`;
 }
 
 // The subtitles command that makes a run again from the words of `words`
 // into `out`: with its video and every option of the run that is not its
-// default, each path as it was given, so it runs from where the run was
-// made. `options` are the run's: { program, video, places, style, lines,
-// maxChars, size, position, box, brand, fonts, font, highlight }, program
-// from programOf, as npx runs this version where it is not given.
+// default, each path given from the folder the run was started in (see
+// fromStart), so it runs from there. `options` are the run's: { program,
+// video, places, style, lines, maxChars, size, position, box, brand,
+// fonts, font, highlight }, program from programOf, as npx runs this
+// version where it is not given.
 function subtitlesCommand(options, words, out) {
   const o = options || {};
-  const parts = [o.program || NPX, "subtitles", arg(words)];
-  if (o.video) parts.push("--video", arg(o.video));
+  const parts = [o.program || NPX, "subtitles", arg(fromStart(words))];
+  if (o.video) parts.push("--video", arg(fromStart(o.video)));
   if (o.places && o.places.length) parts.push("--for", o.places.join(","));
   if (o.style && o.style !== "karaoke") parts.push("--style", o.style);
   if (o.lines !== undefined && o.lines !== 2) parts.push("--lines", String(o.lines));
@@ -164,9 +232,9 @@ function subtitlesCommand(options, words, out) {
   if (o.size !== undefined && o.size !== (o.style === "word" ? 9.5 : 6.5)) parts.push("--size", String(o.size));
   if (o.position && o.position !== "bottom") parts.push("--position", o.position);
   if (o.box) parts.push("--box");
-  for (const [flag, value] of [["--brand", o.brand], ["--fonts", o.fonts]]) if (value) parts.push(flag, arg(value));
+  for (const [flag, value] of [["--brand", o.brand], ["--fonts", o.fonts]]) if (value) parts.push(flag, arg(fromStart(value)));
   for (const [flag, value] of [["--font", o.font], ["--highlight", o.highlight]]) if (value) parts.push(flag, quote(value));
-  parts.push("--out", arg(out));
+  parts.push("--out", arg(fromStart(out)));
   return parts.join(" ");
 }
 
@@ -515,17 +583,19 @@ function wordsSection(f) {
   const origin = w.origin && w.origin.format !== "easycaptionkit" ? w.origin : null;
   const first = origin ? `, first read from ${shown(origin.file)}` : w.firstFormat ? `, first read from ${FORMATS[w.firstFormat] || shown(w.firstFormat)}` : "";
   lines.push(`${plural(w.count, "word", "words")} from ${shown(w.file)} (${w.about}${first}), ${how}.`);
-  const words = f.out ? path.join(f.out, "words.json") : "words.json";
   const out = f.out || ".";
+  const words = path.join(out, "words.json");
   // subtitles takes the words file as its argument, not --words, and the
   // command is given whole, with the video and the options of the run. It
   // is said in words first, so it still reads as a call to make where the
   // kit runs as a tool and its flags are the tool's parameters. A
   // captioning run gives the flags to add to its command. Both are code,
-  // so the sentence's full stop is no part of what is copied.
+  // so the sentence's full stop is no part of what is copied, and their
+  // paths are from the folder the run was started in, which is said once.
   const video = f.rerun && f.rerun.video ? "--video and " : "";
-  const again = f.subtitlesOnly ? `run subtitles again with ${arg(words)} as the words file, the same ${video}options and --out ${arg(out)}: ${code(subtitlesCommand(f.rerun, words, out))}` : `run the same command again with ${code(`--words ${arg(words)} --out ${arg(out)}`)}`;
-  lines.push("", `words.json has them as read. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}.`);
+  const fromHere = (p) => arg(fromStart(p));
+  const again = f.subtitlesOnly ? `run subtitles again with ${fromHere(words)} as the words file, the same ${video}options and --out ${fromHere(out)}: ${code(subtitlesCommand(f.rerun, words, out))}` : `run the same command again with ${code(`--words ${fromHere(words)} --out ${fromHere(out)}`)}`;
+  lines.push("", `words.json has them as read. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}. ${FROM_START}`);
   return lines;
 }
 
@@ -570,7 +640,7 @@ function captionsMarkdown(f) {
   if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${shown(n)}`));
   lines.push("", "## Next", "");
   lines.push(`- Look at sheet.png: ${f.sheet === f.cues.length ? "each caption on its frame" : `${f.sheet} of the ${f.cues.length} captions on their frames, spread over the video; captions.json has the time of every caption`}. Then safe-zones.png.`);
-  lines.push(`- ${code(`npx launch-film@latest check ${f.out ? arg(path.join(f.out, "captioned.mp4")) : "captioned.mp4"}`)} measures the result: size, frame rate, length, black and still stretches, loudness and peaks.`);
+  lines.push(`- ${code(`npx launch-film@latest check ${arg(fromStart(path.join(f.out || ".", "captioned.mp4")))}`)} measures the result: size, frame rate, length, black and still stretches, loudness and peaks.`);
   return oneLineEach(lines);
 }
 
@@ -688,4 +758,4 @@ function captionsJson(f) {
   };
 }
 
-module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, subtitlesCommand, programOf, NPX, shown, soundText };
+module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, FROM_START, subtitlesCommand, programOf, NPX, shown, soundText };

@@ -2279,9 +2279,10 @@ test("a silent demo captioned from easyscreenshotkit's steps.json, in the word s
   const firstRead = /^\d+ words from words\.json \(a words\.json from easycaptionkit, first read from easyscreenshotkit's steps\.json\), each step's words/m;
   assert.match(told(out("steps-subtitles")), firstRead);
   assert.match(told(out("steps-subtitles")), /^words\.json has them as read\. To change a word of a step, edit its text there/m);
-  // The command that folder's CAPTIONS.md gives, run as given, still says where the steps' words first came from,
-  // where it said they were first read from words.json, the file of the other folder.
-  const command = /^words\.json has them as read\. To change a word of a step, edit its text there and run subtitles again with .*: `(.*)`\.$/m.exec(told(out("steps-subtitles")));
+  // The command that folder's CAPTIONS.md gives, run as given from the folder the run was started in, these tests' own,
+  // where its paths are from, still says where the steps' words first came from, where it said they were first read
+  // from words.json, the file of the other folder.
+  const command = /^words\.json has them as read\. To change a word of a step, edit its text there and run subtitles again with .*: `(.*)`\. The paths in the commands this file gives are from the folder this run was started in, so run them from there\.$/m.exec(told(out("steps-subtitles")));
   assert.ok(command, told(out("steps-subtitles")));
   const shell = spawnSync(command[1], { shell: true, encoding: "utf8", timeout: 600_000, env: { ...process.env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` } });
   assert.equal(shell.status, 0, shell.stderr);

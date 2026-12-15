@@ -22,7 +22,7 @@ const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
-const { captionsMarkdown, captionsJson, subtitlesMarkdown, arg, subtitlesCommand, shown, captionsOf, lettersOf, boxesText, installText } = require("./report");
+const { captionsMarkdown, captionsJson, subtitlesMarkdown, arg, subtitlesCommand, shown, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll } = require("./running");
 const version = require("./version");
@@ -327,18 +327,22 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
   const fixedHere = Boolean(own["words.json"]) && handFixed(own["words.json"].data);
   // A subtitles run goes into no folder of what an earlier run captioned,
   // whatever its words: that comes first, and says how to make subtitles
-  // of the words fixed there.
+  // of the words fixed there. The two refusals that give a run name its
+  // folders and files from the folder the run was started in, as the run
+  // gives them (see report's fromStart).
+  const fromHere = (p) => arg(fromStart(p));
   if (subtitles) {
     const captioned = existing.filter((o) => CAPTION_ONLY.includes(o.name) && made(o)).map((o) => o.name);
     if (captioned.length) {
       const words = at("words.json");
       const base = `easycaptionkit-subtitles-${slug(options.video || words)}`;
       const elsewhere = defaultFolder(base, options.video ? { kind: "video", file: options.video } : { kind: "words", file: words }, words).dir;
+      const here = namedFromStart(dir);
       // The step in words, then its command, as CAPTIONS.md gives it, so it
       // still reads as a call where the kit's flags are a tool's parameters.
-      const keep = fixedHere ? `. To make them from the words fixed by hand there, run subtitles with ${arg(words)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${arg(elsewhere)}: ${subtitlesCommand(options, words, elsewhere)}` : "";
-      if (captioned.includes("captioned.mp4")) throw new Error(`${where} holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out${keep}`);
-      throw new Error(`${where} holds the ${list(captioned)} of an earlier captioning run, and new subtitle files next to ${captioned.length === 1 ? "it" : "them"} would not match its captions. Pick another --out${keep}`);
+      const keep = fixedHere ? `. To make them from the words fixed by hand there, run subtitles with ${fromHere(words)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${fromHere(elsewhere)}: ${subtitlesCommand(options, words, elsewhere)}` : "";
+      if (captioned.includes("captioned.mp4")) throw new Error(`${here} holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out${keep}`);
+      throw new Error(`${here} holds the ${list(captioned)} of an earlier captioning run, and new subtitle files next to ${captioned.length === 1 ? "it" : "them"} would not match its captions. Pick another --out${keep}`);
     }
   }
   // The words of a person's fix are kept unless the run reads them.
@@ -346,8 +350,8 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
   // colon is the command.
   if (fixedHere && !readsOwnWords) {
     const fixed = at("words.json");
-    const again = subtitles ? `run subtitles again with ${arg(fixed)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${arg(dir)}: ${subtitlesCommand(options, fixed, dir)}` : `run the same command with --words ${arg(fixed)} --out ${arg(dir)}`;
-    throw new Error(`${shown(fixed)} holds words fixed by hand, and this run would replace them with the words of ${shown(path.basename(inputs.words))}. To start again from ${shown(path.basename(inputs.words))}, move ${shown(fixed)} away. To keep the fixes, ${again}`);
+    const again = subtitles ? `run subtitles again with ${fromHere(fixed)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${fromHere(dir)}: ${subtitlesCommand(options, fixed, dir)}` : `run the same command with --words ${fromHere(fixed)} --out ${fromHere(dir)}`;
+    throw new Error(`${shown(fromStart(fixed))} holds words fixed by hand, and this run would replace them with the words of ${shown(path.basename(inputs.words))}. To start again from ${shown(path.basename(inputs.words))}, move ${shown(fromStart(fixed))} away. To keep the fixes, ${again}`);
   }
   for (const o of touched) {
     if (o.name === "captions.json" || o.name === "words.json" || made(o)) continue;
@@ -377,15 +381,6 @@ function changedSince(view, dir, name) {
 }
 
 // ─── which video a folder holds the captions of ───────────────────────────
-
-// A file's whole path as the disk has it, links followed.
-function realOf(file) {
-  try {
-    return fs.realpathSync(file);
-  } catch {
-    return path.resolve(file);
-  }
-}
 
 // Whether two files, each a stat and its name, are one: by the disk and
 // the number there, which holds for a link and for another letter case on
@@ -469,12 +464,15 @@ function defaultFolder(base, source, wordsFile) {
 }
 
 // The folder of a run, and a note when it replaces what an earlier run
-// made from another file.
+// made from another file, which CAPTIONS.md and captions.json keep: the
+// folder and the file named from the folder the run was started in (see
+// report's fromStart).
 function outFolder(options, base, source, wordsFile) {
   if (!options.out) return defaultFolder(base, source, wordsFile);
   const { same, before } = sameSource(options.out, source, wordsFile);
-  const where = named(options.out) === "this folder" ? "This folder" : named(options.out);
-  return { dir: options.out, note: same ? "" : `${where} held the files an earlier run made from ${shown(fromFolder(process.cwd(), before.file))}, and this run replaced them.` };
+  const here = namedFromStart(options.out);
+  const where = here === "this folder" ? "This folder" : here;
+  return { dir: options.out, note: same ? "" : `${where} held the files an earlier run made from ${shown(fromStart(before.file))}, and this run replaced them.` };
 }
 
 // ─── the work folder ──────────────────────────────────────────────────────
@@ -515,7 +513,9 @@ function liveOwner(work) {
 // the folder; one whose name the folder has again stops the run, and the
 // message says where it is. Only a folder is a work folder: a link or a
 // file by such a name is no run's, and stays where it is, as does what a
-// link named .before leads to. Returns a note for each file put back.
+// link named .before leads to. Returns a note for each file put back,
+// which CAPTIONS.md and captions.json keep, the folder named from the
+// folder the run was started in (see report's fromStart).
 function recover(dir, given) {
   const notes = [];
   if (!fs.existsSync(dir)) return notes;
@@ -537,7 +537,7 @@ function recover(dir, given) {
     if (taken.length) throw new Error(`${shown(path.join(given, name, ".before"))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${shown(path.join(given, name))} and run again`);
     for (const file of kept) {
       fs.renameSync(path.join(before, file), path.join(dir, file));
-      notes.push(`The earlier ${file}, which a run could not put back, went back into ${named(given)} before this run started.`);
+      notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
     }
     fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
@@ -885,8 +885,12 @@ const boxesNotes = (boxes) => (boxes.length ? [`${boxesText(boxes, "chrome")} ${
 
 // The folder of a fonts.css font's files, which ffmpeg's ass filter finds
 // the font of captions.ass in when it is its fontsdir, from the output
-// folder `dir`, where captions.ass is; else "".
-const fontsFolder = (look, dir) => (look.from === "fonts.css" && look.faces.length ? path.relative(path.resolve(dir), path.dirname(look.faces[0].file)) || "." : "");
+// folder `dir`, where captions.ass is and the filter is run; else "". It is
+// the route between the real folders, as the filter walks it from there:
+// one by the names the run was given goes up through a link to the out
+// folder by the link's own names, which from the real folder lead
+// elsewhere and name the folders above it.
+const fontsFolder = (look, dir) => (look.from === "fonts.css" && look.faces.length ? fromFolder(dir, path.dirname(look.faces[0].file)) : "");
 
 // The folder ffmpeg's ass filter finds the look's font files in, { dir,
 // names, left }: a folder of the work folder that holds those files alone,

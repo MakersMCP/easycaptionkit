@@ -4,7 +4,7 @@
 const path = require("node:path");
 const version = require("./lib/version");
 const { PLACES, PLACE_NAMES } = require("./lib/places");
-const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, soundText } = require("./lib/report");
+const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
@@ -273,14 +273,17 @@ function stylesText(json) {
   return lines.join("\n");
 }
 
+// What a run made, for the terminal: the folder and CAPTIONS.md named from
+// the folder the run was started in, as the commands CAPTIONS.md gives
+// name them (see report's fromStart).
 function summary({ dir, facts: f }) {
   const lines = [];
   const L = f.layout;
   if (f.subtitlesOnly) {
-    lines.push(`Wrote ${f.cues.length} ${f.cues.length === 1 ? "caption" : "captions"} from ${shown(f.source.file)} to ${shown(dir)}: captions.srt, captions.vtt, captions.ass, words.json, captions.json and CAPTIONS.md`);
+    lines.push(`Wrote ${f.cues.length} ${f.cues.length === 1 ? "caption" : "captions"} from ${shown(f.source.file)} to ${namedFromStart(dir)}: captions.srt, captions.vtt, captions.ass, words.json, captions.json and CAPTIONS.md`);
   } else {
     const o = f.output;
-    lines.push(`Captioned ${shown(f.video.file)} in ${shown(dir)}`);
+    lines.push(`Captioned ${shown(f.video.file)} in ${namedFromStart(dir)}`);
     lines.push(`  Captions  ${f.cues.length} in the ${f.style} style${f.style === "word" ? "" : `, up to ${L.lines} ${L.lines === 1 ? "line" : "lines"} of ${L.maxChars} characters`}, ${L.fontPx} px`);
     lines.push(`  Places    ${list(f.places.map((z) => z.name))}, at the ${L.position}`);
     const drawn = (f.fontsDrawn || []).filter((x) => x.glyphs > 0);
@@ -330,7 +333,7 @@ function summary({ dir, facts: f }) {
   const r = f.reading;
   lines.push(`  Reading   median ${r.median} characters a second${r.fast.length ? `, ${r.fast.length} ${r.fast.length === 1 ? "caption" : "captions"} faster than ${r.limit}` : `, none faster than ${r.limit}`}`);
   for (const note of f.notes) lines.push(`  Note      ${shown(note)}`);
-  const md = shown(path.join(dir, "CAPTIONS.md"));
+  const md = shown(fromStart(path.join(dir, "CAPTIONS.md")));
   lines.push("", f.subtitlesOnly ? `Read ${md} for the details.` : `Read ${md}, then look at sheet.png and safe-zones.png.`);
   // Each line one line, as CAPTIONS.md's are, whatever the font names in it.
   return lines.map(shown).join("\n");

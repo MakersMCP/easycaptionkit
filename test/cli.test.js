@@ -13,8 +13,17 @@ const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI, sq } = req
 const { wordsSha256 } = require("../skills/easycaptionkit/scripts/lib/words");
 const { arg } = require("../skills/easycaptionkit/scripts/lib/report");
 
-// The program the commands a run prints start with, as the tests start it:
-// node with the script's path.
+// A path as the commands a run prints give it (see report's fromStart),
+// for a file and a folder `cwd` with no link on their way: from `cwd`,
+// after ./, or ../ where it leads out.
+const fromCwd = (file, cwd) => {
+  const rel = path.relative(fs.realpathSync(cwd), path.resolve(cwd, file));
+  return rel === ".." || rel.startsWith(`..${path.sep}`) ? rel : `.${path.sep}${rel}`;
+};
+// The program the commands a run started in `cwd` print start with, as the
+// tests start it: node with the script's path from there.
+const programFrom = (cwd) => `node ${arg(fromCwd(CLI, cwd))}`;
+// The tests' own commands start with node and the script's whole path.
 const PROGRAM = `node ${arg(CLI)}`;
 const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // A command as it was printed, run as a shell runs it, from `cwd`, with
@@ -136,7 +145,7 @@ test("a folder named after a file keeps the marks of a letter outside Latin, the
     fs.writeFileSync(path.join(work, name), words);
     const r = run(["subtitles", name], { cwd: work });
     assert.equal(r.status, 0, r.stderr);
-    const made = /to (easycaptionkit-subtitles-\S+): captions\.srt/.exec(r.stdout)[1];
+    const made = /to \.\/(easycaptionkit-subtitles-\S+): captions\.srt/.exec(r.stdout)[1];
     if (folder) assert.equal(made, folder.normalize("NFC"));
     assert.ok(Buffer.byteLength(made) <= 255 && fs.statSync(path.join(work, made)).isDirectory(), made);
   }
@@ -616,19 +625,19 @@ test("a words.json fixed by hand is not replaced by a run that does not read it,
   const refused = (args, options, again) => {
     const r = at(args, options);
     assert.equal(r.status, 1, `${args.join(" ")}: ${r.stdout}${r.stderr}`);
-    assert.match(r.stderr, new RegExp(`out/words\\.json holds words fixed by hand, and this run would replace them with the words of t\\.json\\. To start again from t\\.json, move out/words\\.json away\\. To keep the fixes, ${again}\\n`));
+    assert.match(r.stderr, new RegExp(`: \\./out/words\\.json holds words fixed by hand, and this run would replace them with the words of t\\.json\\. To start again from t\\.json, move \\./out/words\\.json away\\. To keep the fixes, ${again}\\n`));
     kept();
     return r;
   };
-  // The command to keep the fixes is the one refused, with the fixed words.
-  const subtitlesAgain = `run subtitles again with out/words\\.json as the words file, the same options and --out out: ${escaped(PROGRAM)} subtitles out/words\\.json --style line --out out`;
-  const captionAgain = "run the same command with --words out/words\\.json --out out";
+  // The command to keep the fixes is the one refused, with the fixed words, its paths from the folder it was run in.
+  const subtitlesAgain = `run subtitles again with \\./out/words\\.json as the words file, the same options and --out \\./out: ${escaped(programFrom(work))} subtitles \\./out/words\\.json --style line --out \\./out`;
+  const captionAgain = "run the same command with --words \\./out/words\\.json --out \\./out";
   // Fixed, then the first command again, with another style.
   fix();
   const told = refused(["subtitles", "t.json", "--out", "out", "--style", "line"], {}, subtitlesAgain);
   refused([__filename, "--words", "t.json", "--out", "out"], noChrome, captionAgain);
   // The command it gives runs as given, and keeps the fix and the style.
-  const given = shell(/To keep the fixes, run subtitles again with .* --out out: (.*)\n$/.exec(told.stderr)[1], work);
+  const given = shell(/To keep the fixes, run subtitles again with .* --out \.\/out: (.*)\n$/.exec(told.stderr)[1], work);
   assert.equal(given.status, 0, given.stderr);
   assert.equal(JSON.parse(fs.readFileSync(path.join(work, "out", "captions.json"), "utf8")).style, "line");
   kept();
@@ -935,7 +944,7 @@ test("the fix-a-word command CAPTIONS.md gives for subtitles with no video runs,
   const folder = path.join(work, "easycaptionkit-subtitles-t");
   // The command CAPTIONS.md gives for a misheard word, as it gives it.
   const md = fs.readFileSync(path.join(folder, "CAPTIONS.md"), "utf8");
-  const command = new RegExp(`edit its text there and run subtitles again with \\S+ as the words file, the same options and --out \\S+: \`(${escaped(PROGRAM)} subtitles \\S+ --out \\S+)\`\\.\n`).exec(md);
+  const command = new RegExp(`edit its text there and run subtitles again with \\S+ as the words file, the same options and --out \\S+: \`(${escaped(programFrom(work))} subtitles \\S+ --out \\S+)\`\\. `).exec(md);
   assert.ok(command, md);
   const list = JSON.parse(fs.readFileSync(path.join(folder, "words.json"), "utf8"));
   list.words[0].text = "Lunch";
@@ -954,7 +963,7 @@ test("the fix-a-word command CAPTIONS.md gives for subtitles with no video runs,
   // With the fix moved away, it goes in, with no note.
   fs.renameSync(path.join(folder, "words.json"), path.join(work, "fixed.json"));
   const fresh = at(["subtitles", "t.json"]);
-  assert.match(fresh.stdout, /to easycaptionkit-subtitles-t:/);
+  assert.match(fresh.stdout, /to \.\/easycaptionkit-subtitles-t:/);
   assert.doesNotMatch(fresh.stdout, /holds the captions of another/);
 });
 
@@ -964,9 +973,9 @@ test("the commands a run prints for a folder whose name starts with a dash run a
   fs.writeFileSync(path.join(work, "t.json"), JSON.stringify({ words: [{ text: "Launch", start: 0.5, end: 0.9 }, { text: "day.", start: 1, end: 1.4 }] }));
   assert.equal(run(["subtitles", "t.json", "--out=-take2"], { cwd: work }).status, 0);
   const md = fs.readFileSync(path.join(work, "-take2", "CAPTIONS.md"), "utf8");
-  const command = /--out \.\/-take2: `(.*)`\.\n/.exec(md);
+  const command = /--out \.\/-take2: `(.*)`\. /.exec(md);
   assert.ok(command, md);
-  assert.equal(command[1], `${PROGRAM} subtitles ./-take2/words.json --out ./-take2`);
+  assert.equal(command[1], `${programFrom(work)} subtitles ./-take2/words.json --out ./-take2`);
   const list = JSON.parse(fs.readFileSync(path.join(work, "-take2", "words.json"), "utf8"));
   list.words[0].text = "Lunch";
   fs.writeFileSync(path.join(work, "-take2", "words.json"), JSON.stringify(list));
@@ -990,9 +999,9 @@ test("the fix-a-word command CAPTIONS.md gives for subtitles names the video and
   const first = at(["subtitles", "t.json", "--video", "my reel.mp4", "--for", "tiktok,reels", "--style", "line", "--lines", "1", "--max-chars", "30", "--size", "8", "--position", "top", "--box", "--highlight", "#e4572e", "--font", "Noto Sans", "--out", "subs"]);
   assert.equal(first.status, 0, first.stderr);
   const md = fs.readFileSync(path.join(work, "subs", "CAPTIONS.md"), "utf8");
-  const command = /edit its text there and run subtitles again with subs\/words\.json as the words file, the same --video and options and --out subs: `(.* subtitles .*)`\.\n/.exec(md);
+  const command = /edit its text there and run subtitles again with \.\/subs\/words\.json as the words file, the same --video and options and --out \.\/subs: `(.* subtitles .*)`\. /.exec(md);
   assert.ok(command, md);
-  assert.equal(command[1], `${PROGRAM} subtitles subs/words.json --video 'my reel.mp4' --for tiktok,reels --style line --lines 1 --max-chars 30 --size 8 --position top --box --font 'Noto Sans' --highlight '#e4572e' --out subs`);
+  assert.equal(command[1], `${programFrom(work)} subtitles ./subs/words.json --video './my reel.mp4' --for tiktok,reels --style line --lines 1 --max-chars 30 --size 8 --position top --box --font 'Noto Sans' --highlight '#e4572e' --out ./subs`);
   assert.doesNotMatch(md, /with the other options as before/);
   const before = fs.readFileSync(path.join(work, "subs", "captions.ass"), "utf8");
   const list = JSON.parse(fs.readFileSync(path.join(work, "subs", "words.json"), "utf8"));
@@ -1025,11 +1034,13 @@ test("the flags CAPTIONS.md gives a captioning run to fix a word, and the free f
   const made = run(first, { cwd: work, env: onPath() });
   assert.equal(made.status, 0, made.stderr);
   const md = fs.readFileSync(path.join(work, "my out", "CAPTIONS.md"), "utf8");
-  // Everything after "again with" to the end of the line, as a person copies it, is the code span and its full stop.
+  // Everything after "again with" to the end of the line is the code span, its full stop and the sentence that says
+  // where its paths are from, which is the folder the run was started in.
+  const { FROM_START } = require("../skills/easycaptionkit/scripts/lib/report");
   const line = /edit its text there and run the same command again with (.*)\n/.exec(md);
   assert.ok(line, md);
-  assert.equal(line[1], "`--words 'my out/words.json' --out 'my out'`.");
-  const flags = /^`([^`]+)`\.$/.exec(line[1])[1];
+  assert.equal(line[1], `\`--words './my out/words.json' --out './my out'\`. ${FROM_START}`);
+  const flags = /^`([^`]+)`\. /.exec(line[1])[1];
   const list = JSON.parse(fs.readFileSync(path.join(work, "my out", "words.json"), "utf8"));
   list.words[0].text = "WELCOME";
   fs.writeFileSync(path.join(work, "my out", "words.json"), JSON.stringify(list));
@@ -1139,10 +1150,19 @@ test("the commands a run prints start with the program as a person can start it 
     assert.equal(programOf("/var/www/html/makersmcp-api/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env }), NPX);
     assert.equal(programOf("/usr/lib/node_modules/makersmcp/node_modules/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env }), NPX);
   }
-  // A skill folder or a checkout: node and the script.
-  assert.equal(programOf("/home/me/.claude/skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), "node /home/me/.claude/skills/easycaptionkit/scripts/easycaptionkit.js");
-  assert.equal(programOf("/home/me/my skills/easycaptionkit/scripts/easycaptionkit.js", nowhere), "node '/home/me/my skills/easycaptionkit/scripts/easycaptionkit.js'");
-  assert.equal(programOf("/home/me/src/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js", { pathTo: () => "", env: npx }), "node /home/me/src/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js");
+  // A skill folder or a checkout: node and the script, given from the folder the run was started in as the command's
+  // other paths are, a checkout the run was started in too.
+  const start = path.join(dir, "program-start");
+  fs.mkdirSync(start, { recursive: true });
+  const before = process.cwd();
+  process.chdir(start);
+  try {
+    assert.equal(programOf(path.join(dir, "home", ".claude", "skills", "easycaptionkit", "scripts", "easycaptionkit.js"), nowhere), "node ../home/.claude/skills/easycaptionkit/scripts/easycaptionkit.js");
+    assert.equal(programOf(path.join(dir, "my skills", "easycaptionkit", "scripts", "easycaptionkit.js"), nowhere), "node '../my skills/easycaptionkit/scripts/easycaptionkit.js'");
+    assert.equal(programOf(path.join(start, "src", "easycaptionkit", "skills", "easycaptionkit", "scripts", "easycaptionkit.js"), { pathTo: () => "", env: npx }), "node ./src/easycaptionkit/skills/easycaptionkit/scripts/easycaptionkit.js");
+  } finally {
+    process.chdir(before);
+  }
   // npm install -g links the name on PATH to the script.
   if (process.platform !== "win32") {
     const bin = path.join(dir, "global-bin");
@@ -1151,7 +1171,7 @@ test("the commands a run prints start with the program as a person can start it 
     if (!fs.existsSync(link)) fs.symlinkSync(CLI, link);
     assert.equal(programOf(link, { pathTo: () => link }), "easycaptionkit");
     assert.equal(programOf(CLI, { pathTo: () => link }), "easycaptionkit");
-    assert.equal(programOf(__filename, { pathTo: () => link }), `node ${arg(__filename)}`);
+    assert.equal(programOf(__filename, { pathTo: () => link }), `node ${arg(fromCwd(__filename, process.cwd()))}`);
     // A project's own copy, as npm install puts it there. npx and npm scripts run it with the
     // project's node_modules/.bin first on PATH, for that run alone, so the name found there is
     // not one the shell finds: npx runs that copy again from the project.
@@ -1200,14 +1220,240 @@ test("a project's copy that npx runs gives the commands of its CAPTIONS.md with 
   fs.writeFileSync(path.join(project, "t.json"), JSON.stringify({ words: evenWords("we ship today") }));
   // npm's variables of this test's own npm left out, and npm's cache in the tests' folder.
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^npm_/i.test(name)));
-  const given = (folder) => /run subtitles again with .*: `(.*)`\.\n/.exec(fs.readFileSync(path.join(project, folder, "CAPTIONS.md"), "utf8"))[1];
+  const given = (folder) => /run subtitles again with .*: `(.*)`\. /.exec(fs.readFileSync(path.join(project, folder, "CAPTIONS.md"), "utf8"))[1];
   const byNpx = require("node:child_process").spawnSync("npx", ["--offline", "easycaptionkit", "subtitles", "t.json", "--out", "by-npx"], { cwd: project, encoding: "utf8", timeout: 120_000, env: { ...env, npm_config_cache: path.join(dir, "npm-cache"), npm_config_update_notifier: "false" } });
   assert.equal(byNpx.status, 0, byNpx.stderr);
-  assert.equal(given("by-npx"), "npx easycaptionkit subtitles by-npx/words.json --out by-npx");
+  assert.equal(given("by-npx"), "npx easycaptionkit subtitles ./by-npx/words.json --out ./by-npx");
   for (const vars of [{}, { npm_command: "exec", npm_lifecycle_event: "npx", npm_lifecycle_script: "makersmcp" }]) {
     const byPath = require("node:child_process").spawnSync(process.execPath, [script, "subtitles", "t.json", "--out", "by-path"], { cwd: project, encoding: "utf8", timeout: 120_000, env: { ...env, ...vars } });
     assert.equal(byPath.status, 0, byPath.stderr);
-    assert.equal(given("by-path"), `${NPX} subtitles by-path/words.json --out by-path`);
+    assert.equal(given("by-path"), `${NPX} subtitles ./by-path/words.json --out ./by-path`);
+  }
+});
+
+test("a path is given from the folder the run was started in: one under it by its own names after ./, the folder itself as ., one through a link to it by the names below the link, never up and back down through it, one under a link in it that leads out by its own names, one outside by the route to the real folder of its own folder after ../, and one not there yet the same way", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
+  const { fromStart, namedFromStart } = require("../skills/easycaptionkit/scripts/lib/report");
+  const top = path.join(dir, "from-start-unit");
+  const start = path.join(top, "start");
+  const link = path.join(top, "a", "b", "link");
+  for (const folder of [path.join(start, "in"), path.join(top, "outer"), path.join(top, "elsewhere"), path.dirname(link)]) fs.mkdirSync(folder, { recursive: true });
+  fs.symlinkSync(start, link);
+  fs.symlinkSync(path.join(top, "outer"), path.join(start, "media"));
+  fs.symlinkSync(path.join(top, "elsewhere"), path.join(top, "elsewhere-link"));
+  for (const file of [path.join(start, "in", "words.json"), path.join(top, "outer", "take.mp4"), path.join(top, "elsewhere", "words.json")]) fs.writeFileSync(file, "{}");
+  const before = process.cwd();
+  process.chdir(start);
+  try {
+    assert.equal(fromStart(path.join(start, "in", "words.json")), "./in/words.json");
+    assert.equal(fromStart("in/words.json"), "./in/words.json");
+    assert.equal(fromStart("-take2"), "./-take2");
+    assert.equal(fromStart(start), ".");
+    assert.equal(fromStart("."), ".");
+    assert.equal(fromStart(link), ".");
+    assert.equal(fromStart(path.join(link, "in", "words.json")), "./in/words.json");
+    assert.equal(fromStart(path.join(link, "subs", "new", "words.json")), "./subs/new/words.json");
+    assert.equal(fromStart(path.join(start, "media", "take.mp4")), "./media/take.mp4");
+    assert.equal(fromStart(path.join(link, "media", "take.mp4")), "./media/take.mp4");
+    assert.equal(fromStart(path.join(top, "elsewhere", "words.json")), "../elsewhere/words.json");
+    assert.equal(fromStart(path.join(top, "elsewhere-link", "words.json")), "../elsewhere/words.json");
+    assert.equal(fromStart(path.join(top, "elsewhere-link", "not-yet", "words.json")), "../elsewhere/not-yet/words.json");
+    assert.equal(namedFromStart(link), "this folder");
+    assert.equal(namedFromStart(path.join(link, "out")), "./out");
+  } finally {
+    process.chdir(before);
+  }
+});
+
+// A copy of this kit under `at`/node_modules, as npm installs it for the hosted MakersMCP's API or for makersmcp, and
+// the path of its script, which they start by its whole path.
+function kitUnder(at) {
+  const kit = path.join(at, "node_modules", "easycaptionkit");
+  if (!fs.existsSync(kit)) {
+    fs.mkdirSync(kit, { recursive: true });
+    fs.cpSync(path.join(__dirname, "..", "skills"), path.join(kit, "skills"), { recursive: true });
+    fs.copyFileSync(path.join(__dirname, "..", "package.json"), path.join(kit, "package.json"));
+  }
+  return path.join(kit, "skills", "easycaptionkit", "scripts", "easycaptionkit.js");
+}
+
+// The environment of a run that the hosted API or makersmcp starts, with the ffmpeg on PATH: no variable of the npm
+// that may run these tests.
+const startedBy = () => Object.fromEntries(Object.entries(require("./helpers").onPath()).filter(([name]) => !/^npm_/i.test(name)));
+
+// The places a run started in `start` (under `top`) is given its files at, each by its whole path: a folder under
+// `start`, one outside it and one through a link to it, as makersmcp gives them through its base folder, and an out
+// folder through that link with the files by their real paths; with what each folder is from `start`.
+function placesOf(top) {
+  const start = path.join(top, "start");
+  const link = path.join(top, "a", "b", "link");
+  fs.mkdirSync(start, { recursive: true });
+  fs.mkdirSync(path.dirname(link), { recursive: true });
+  if (!fs.existsSync(link)) fs.symlinkSync(start, link);
+  const place = (label, files, out, from) => ({ label, files, out, from });
+  return {
+    start,
+    link,
+    places: [
+      place("under", path.join(start, "in-under"), path.join(start, "out-under"), { files: "./in-under", out: "./out-under" }),
+      place("outside", path.join(top, "elsewhere"), path.join(top, "out-elsewhere"), { files: "../elsewhere", out: "../out-elsewhere" }),
+      place("link", path.join(link, "in-link"), path.join(link, "out-link"), { files: "./in-link", out: "./out-link" }),
+      place("mixed", path.join(start, "in-mixed"), path.join(link, "out-mixed"), { files: "./in-mixed", out: "./out-mixed" }),
+    ],
+  };
+}
+
+// The files a run reads, in `folder`: words.json, a font kit with a TrueType file, a brand kit and, with ffmpeg, a
+// short clip. The words file is named words.json, as the one a run writes is, so the VTT's note names the same file.
+function runFiles(folder) {
+  const { fontKit, brandKit } = require("./helpers");
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "words.json"), JSON.stringify({ words: evenWords("we made the launch film for the teams today", { start: 0.1, each: 0.15, gap: 0.05 }) }));
+  fontKit(path.relative(dir, path.join(folder, "fonts")), { ttf: true });
+  brandKit(path.relative(dir, path.join(folder, "brand")), [{ hex: "#e4572e", role: "button" }]);
+  if (hasFfmpeg) fs.copyFileSync(video({ width: 320, height: 568, seconds: 2 }), path.join(folder, "clip.mp4"));
+}
+
+// The words of a run's words.json with one word changed, keeping its letters, so the captions keep their lines and
+// sizes, as a fix of a misheard word that keeps its length does; and the same change in a subtitle file's text.
+const fixWord = (file) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace('"made"', '"dame"'));
+const fixedText = (text) => text.replace(/\bmade\b/g, "dame");
+
+// The texts of `texts` that hold the whole path of `top`, by its name or its real path, as the whole path of any file
+// under it does.
+const namesAbove = (texts, top) => texts.filter((text) => [top, fs.realpathSync(top)].some((name) => text.includes(name)));
+
+test("a subtitles run started in a folder and given every file by its whole path, under that folder, outside it and through a link to it, as the hosted API and makersmcp give them, gives the run CAPTIONS.md suggests, the files it names in words, the summary and the refusal that keeps the words fixed there from that folder, after ./ or ../, with npx and this version for its copy under node_modules, names no whole path of that folder or above it, gives captions.ass's fontsdir between the real folders, and the run made from there as written, its program swapped for this checkout's node and script, makes the same subtitle files from the fixed words.json in the same folder", { skip: process.platform === "win32" && "needs symbolic links and a POSIX shell" }, () => {
+  const { NPX, FROM_START, quote } = require("../skills/easycaptionkit/scripts/lib/report");
+  const { spawnSync } = require("node:child_process");
+  const top = path.join(dir, "from-start-subs");
+  const { start, places } = placesOf(top);
+  const script = kitUnder(path.join(top, "api"));
+  const env = startedBy();
+  for (const p of places) {
+    runFiles(p.files);
+    const at = (name) => path.join(p.files, name);
+    const F = p.from.files;
+    const O = p.from.out;
+    const first = [script, "subtitles", at("words.json"), ...(hasFfmpeg ? ["--video", at("clip.mp4")] : []), "--style", "line", "--brand", at("brand"), "--fonts", at("fonts"), "--out", p.out];
+    const r = spawnSync(process.execPath, first, { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(r.status, 0, `${p.label}: ${r.stderr}`);
+    const out = fs.realpathSync(p.out);
+    const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
+    const command = `${NPX} subtitles ${O}/words.json${hasFfmpeg ? ` --video ${F}/clip.mp4` : ""} --style line --brand ${F}/brand --fonts ${F}/fonts --out ${O}`;
+    assert.ok(md.includes(`edit its text there and run subtitles again with ${O}/words.json as the words file, the same ${hasFfmpeg ? "--video and " : ""}options and --out ${O}: \`${command}\`. ${FROM_START}\n`), `${p.label}: ${md}`);
+    assert.equal(md.split(FROM_START).length, 2, md);
+    assert.match(r.stdout, new RegExp(`^Wrote \\d+ captions? from words\\.json to ${escaped(O)}: captions\\.srt,`));
+    assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md for the details.`), r.stdout);
+    // captions.ass's fontsdir leads from the real out folder to the font files.
+    const row = /its font is a file of fonts\.css in `([^`]+)`/.exec(md);
+    assert.ok(row, md);
+    assert.equal(row[1], `../${path.basename(p.files)}/fonts/files`, p.label);
+    assert.equal(path.resolve(out, row[1]), fs.realpathSync(at("fonts/files")));
+    const written = ["CAPTIONS.md", "captions.json", "words.json", "captions.srt", "captions.vtt", "captions.ass"].map((name) => fs.readFileSync(path.join(out, name), "utf8"));
+    assert.deepEqual(namesAbove([...written, r.stdout, r.stderr], top), [], p.label);
+    // The run as CAPTIONS.md gives it, made from that folder by a shell with this checkout's node and script in the
+    // place of npx, after a word of words.json is fixed: the same subtitle files, with the fixed word, in the same
+    // folder, and no other folder.
+    const subtitles = ["captions.srt", "captions.vtt", "captions.ass"].map((name) => fs.readFileSync(path.join(out, name), "utf8"));
+    fixWord(path.join(out, "words.json"));
+    const there = fs.readdirSync(start).sort();
+    const made = spawnSync("sh", ["-c", `node ${quote(CLI)}${command.slice(NPX.length)}`], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(made.status, 0, `${p.label}: ${made.stderr}`);
+    assert.deepEqual(["captions.srt", "captions.vtt", "captions.ass"].map((name) => fs.readFileSync(path.join(out, name), "utf8")), subtitles.map(fixedText), p.label);
+    assert.deepEqual(fs.readdirSync(start).sort(), there);
+    // The first run again is refused, and the run that keeps the fix is given the same way.
+    const refused = spawnSync(process.execPath, first, { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(refused.stderr, `easycaptionkit: ${O}/words.json holds words fixed by hand, and this run would replace them with the words of words.json. To start again from words.json, move ${O}/words.json away. To keep the fixes, run subtitles again with ${O}/words.json as the words file, the same ${hasFfmpeg ? "--video and " : ""}options and --out ${O}: ${command}\n`);
+  }
+});
+
+test("a captioning run started in a folder and given every file by its whole path, under that folder, outside it and through a link to it, gives the flags CAPTIONS.md adds to fix a word, launch-film's check, the summary and the refusals that keep the words fixed there, a subtitles run's among them, from that folder, after ./ or ../, with npx and this version for its copy under node_modules, names no whole path of that folder or above it, and the flags added to the command as it was typed, made from there, fix the captions in the same folder", { skip: (!hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "needs symbolic links and a POSIX shell") }, function () {
+  const { NPX, FROM_START, quote } = require("../skills/easycaptionkit/scripts/lib/report");
+  const { spawnSync } = require("node:child_process");
+  const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
+  // libass draws the TrueType file of the font kit, where this ffmpeg has it; else Chrome.
+  const libass = / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
+  if (!libass && !findChrome()) return this.skip("needs libass or Chrome");
+  const top = path.join(dir, "from-start-caption");
+  const { start, places } = placesOf(top);
+  const script = kitUnder(path.join(top, "api"));
+  const env = startedBy();
+  for (const p of places.filter((x) => x.label !== "mixed")) {
+    runFiles(p.files);
+    const at = (name) => path.join(p.files, name);
+    const F = p.from.files;
+    const O = p.from.out;
+    const typed = [at("clip.mp4"), "--words", at("words.json"), "--style", "line", "--brand", at("brand"), "--fonts", at("fonts"), ...(libass ? ["--libass"] : []), "--out", p.out];
+    const r = spawnSync(process.execPath, [script, ...typed], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(r.status, 0, `${p.label}: ${r.stderr}`);
+    const out = fs.realpathSync(p.out);
+    const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
+    const flags = `--words ${O}/words.json --out ${O}`;
+    assert.ok(md.includes(`edit its text there and run the same command again with \`${flags}\`. ${FROM_START}\n`), `${p.label}: ${md}`);
+    assert.ok(md.includes(`- \`npx launch-film@latest check ${O}/captioned.mp4\` measures the result`), md);
+    assert.equal(md.split(FROM_START).length, 2, md);
+    assert.ok(r.stdout.startsWith(`Captioned clip.mp4 in ${O}\n`), r.stdout);
+    assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md, then look at sheet.png and safe-zones.png.`), r.stdout);
+    const written = ["CAPTIONS.md", "captions.json", "words.json", "captions.srt", "captions.vtt", "captions.ass"].map((name) => fs.readFileSync(path.join(out, name), "utf8"));
+    assert.deepEqual(namesAbove([...written, r.stdout, r.stderr], top), [], p.label);
+    // The command as it was typed, with this checkout's node and script and the flags after it, made from that folder
+    // after a word of words.json is fixed: the captions in the same folder have the fixed word.
+    fixWord(path.join(out, "words.json"));
+    const there = fs.readdirSync(start).sort();
+    const again = spawnSync("sh", ["-c", `node ${quote(CLI)} ${typed.map((a) => quote(a)).join(" ")} ${flags}`], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(again.status, 0, `${p.label}: ${again.stderr}`);
+    assert.match(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /we dame the/);
+    assert.deepEqual(fs.readdirSync(start).sort(), there);
+    // The first command again, and a subtitles run into the folder of the captioned video, are refused, each with the
+    // run that keeps the fix, its paths from that folder.
+    const refused = spawnSync(process.execPath, [script, ...typed], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.equal(refused.stderr, `easycaptionkit: ${O}/words.json holds words fixed by hand, and this run would replace them with the words of words.json. To start again from words.json, move ${O}/words.json away. To keep the fixes, run the same command with ${flags}\n`);
+    const subtitles = spawnSync(process.execPath, [script, "subtitles", at("words.json"), "--video", at("clip.mp4"), "--style", "line", "--out", p.out], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(subtitles.status, 1, subtitles.stderr);
+    assert.equal(subtitles.stderr, `easycaptionkit: ${O} holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out. To make them from the words fixed by hand there, run subtitles with ${O}/words.json as the words file, the same --video and options and --out ./easycaptionkit-subtitles-clip: ${NPX} subtitles ${O}/words.json --video ${F}/clip.mp4 --style line --out ./easycaptionkit-subtitles-clip\n`);
+  }
+});
+
+test("the paths of the runs a report gives, from the folder the run was started in, come out of a shell each as one word that reads as a path, after ./ or ../, also where a name has a space, a quote, a $ or a leading dash, in CAPTIONS.md and in the refusal that keeps the fixed words, and the run made as written goes into the same folder", { skip: process.platform === "win32" && "needs a POSIX shell" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const top = path.join(dir, "from-start-odd");
+  const start = path.join(top, "start");
+  const env = startedBy();
+  for (const [label, words, out, from] of [
+    ["under", path.join(start, "-it's $HOME x", "words.json"), path.join(start, "-out 'q' $x"), "./-out 'q' $x"],
+    ["outside", path.join(top, "-a b$c'd", "words.json"), path.join(top, "-o u$t' `id`"), "../-o u$t' `id`"],
+  ]) {
+    fs.mkdirSync(path.dirname(words), { recursive: true });
+    fs.mkdirSync(start, { recursive: true });
+    fs.writeFileSync(words, JSON.stringify({ words: evenWords("we made it again") }));
+    const r = run(["subtitles", words, "--out", out], { cwd: start, env });
+    assert.equal(r.status, 0, `${label}: ${r.stderr}`);
+    // The words of a command as sh splits it.
+    const split = (command) => {
+      const said = spawnSync("sh", ["-c", `printf '[%s]\\n' ${command}`], { cwd: start, encoding: "utf8" });
+      assert.equal(said.status, 0, said.stderr);
+      return [...said.stdout.matchAll(/^\[([^\]\n]*)\]$/gm)].map((m) => m[1]);
+    };
+    const program = split(programFrom(start));
+    const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
+    const command = /run subtitles again with .*: (`+) ?(.*?) ?\1\. /.exec(md);
+    assert.ok(command, md);
+    assert.deepEqual(split(command[2]), [...program, "subtitles", `${from}/words.json`, "--out", from], label);
+    assert.equal(fs.realpathSync(path.resolve(start, `${from}/words.json`)), fs.realpathSync(path.join(out, "words.json")));
+    // Made as written, from that folder, after a fix: the same folder.
+    fixWord(path.join(out, "words.json"));
+    const made = spawnSync("sh", ["-c", command[2]], { cwd: start, env, encoding: "utf8", timeout: 600_000 });
+    assert.equal(made.status, 0, `${label}: ${made.stderr}`);
+    assert.match(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /we dame it again/);
+    // The first run again is refused with the run that keeps the fix, given the same way.
+    const refused = run(["subtitles", words, "--out", out], { cwd: start, env });
+    assert.equal(refused.status, 1, refused.stderr);
+    const keep = /To keep the fixes, run subtitles again with .* --out .*?: (node .*)\n$/.exec(refused.stderr);
+    assert.ok(keep, refused.stderr);
+    assert.deepEqual(split(keep[1]), [...program, "subtitles", `${from}/words.json`, "--out", from], label);
+    assert.deepEqual(namesAbove([md, r.stdout, refused.stderr], top), [], label);
   }
 });
 
@@ -1220,8 +1466,8 @@ test("a subtitles run into a captioning folder whose words.json was fixed by han
   fs.writeFileSync(path.join(work, "words.json"), JSON.stringify({ words: evenWords("fixed by hand") }));
   const r = run(["subtitles", "words.json", "--style", "line", "--out", "easycaptionkit-reel"], { cwd: work });
   assert.equal(r.status, 1);
-  assert.equal(r.stderr, `easycaptionkit: easycaptionkit-reel holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out. To make them from the words fixed by hand there, run subtitles with easycaptionkit-reel/words.json as the words file, the same options and --out easycaptionkit-subtitles-words: ${PROGRAM} subtitles easycaptionkit-reel/words.json --style line --out easycaptionkit-subtitles-words\n`);
-  const given = shell(/ --out easycaptionkit-subtitles-words: (.* subtitles .*)\n$/.exec(r.stderr)[1], work);
+  assert.equal(r.stderr, `easycaptionkit: ./easycaptionkit-reel holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out. To make them from the words fixed by hand there, run subtitles with ./easycaptionkit-reel/words.json as the words file, the same options and --out ./easycaptionkit-subtitles-words: ${programFrom(work)} subtitles ./easycaptionkit-reel/words.json --style line --out ./easycaptionkit-subtitles-words\n`);
+  const given = shell(/ --out \.\/easycaptionkit-subtitles-words: (.* subtitles .*)\n$/.exec(r.stderr)[1], work);
   assert.equal(given.status, 0, given.stderr);
   assert.match(fs.readFileSync(path.join(work, "easycaptionkit-subtitles-words", "captions.srt"), "utf8"), /mended by hand/);
 });
@@ -1239,13 +1485,13 @@ test("a video is told from another by the file, not its path: the same video thr
   fs.renameSync(path.join(work, "a", "same.mp4"), path.join(work, "a", "demo-copy.mp4"));
   fs.renameSync(path.join(work, "easycaptionkit-subtitles-demo"), path.join(work, "easycaptionkit-subtitles-demo-copy"));
   const linked = at(["subtitles", "t.json", "--video", path.join("a", "demo-copy.mp4")]);
-  assert.match(linked.stdout, /to easycaptionkit-subtitles-demo-copy:/);
+  assert.match(linked.stdout, /to \.\/easycaptionkit-subtitles-demo-copy:/);
   assert.doesNotMatch(linked.stdout, /another/);
   fs.renameSync(path.join(work, "easycaptionkit-subtitles-demo-copy"), path.join(work, "easycaptionkit-subtitles-demo"));
   // Another demo.mp4, with the words.json of the first one's folder.
   const other = at(["subtitles", path.join("easycaptionkit-subtitles-demo", "words.json"), "--video", path.join("b", "demo.mp4")]);
   assert.equal(other.status, 0, other.stderr);
-  assert.match(other.stdout, /to easycaptionkit-subtitles-demo-2:/);
+  assert.match(other.stdout, /to \.\/easycaptionkit-subtitles-demo-2:/);
   assert.match(other.stdout, /easycaptionkit-subtitles-demo holds the captions of another demo\.mp4, so these are in easycaptionkit-subtitles-demo-2\./);
   // The first folder still holds the captions of the first video, 320 px wide.
   assert.equal(JSON.parse(fs.readFileSync(path.join(work, "easycaptionkit-subtitles-demo", "captions.json"), "utf8")).video.width, 320);
@@ -1261,22 +1507,22 @@ test("without --out, a second file by the same name goes to its own folder, and 
   const at = (args) => run(args, { cwd: work });
   const first = at(["subtitles", path.join("voiceoverfit-acme.com", "captions.srt")]);
   assert.equal(first.status, 0, first.stderr);
-  assert.match(first.stdout, /to easycaptionkit-subtitles-captions:/);
+  assert.match(first.stdout, /to \.\/easycaptionkit-subtitles-captions:/);
   const second = at(["subtitles", path.join("voiceoverfit-other.com", "captions.srt")]);
-  assert.match(second.stdout, /to easycaptionkit-subtitles-captions-2:/);
+  assert.match(second.stdout, /to \.\/easycaptionkit-subtitles-captions-2:/);
   assert.match(second.stdout, /easycaptionkit-subtitles-captions holds the captions of another captions\.srt, so these are in easycaptionkit-subtitles-captions-2/);
   assert.match(fs.readFileSync(path.join(work, "easycaptionkit-subtitles-captions", "captions.srt"), "utf8"), /acme\.com/);
   assert.match(fs.readFileSync(path.join(work, "easycaptionkit-subtitles-captions-2", "captions.srt"), "utf8"), /other\.com/);
   // The same file again goes back to its own folder, with no note.
   const again = at(["subtitles", path.join("voiceoverfit-acme.com", "captions.srt"), "--style", "line"]);
-  assert.match(again.stdout, /to easycaptionkit-subtitles-captions:/);
+  assert.match(again.stdout, /to \.\/easycaptionkit-subtitles-captions:/);
   assert.doesNotMatch(again.stdout, /holds the captions of another/);
   // captions.json says where the words came from, from the folder.
   const json = JSON.parse(fs.readFileSync(path.join(work, "easycaptionkit-subtitles-captions", "captions.json"), "utf8"));
   assert.equal(json.words.from, path.join("..", "voiceoverfit-acme.com", "captions.srt"));
   // Given as --out, the folder is used, and the summary says what was replaced.
   const over = at(["subtitles", path.join("voiceoverfit-other.com", "captions.srt"), "--out", "easycaptionkit-subtitles-captions"]);
-  assert.match(over.stdout, /easycaptionkit-subtitles-captions held the files an earlier run made from voiceoverfit-acme\.com.captions\.srt, and this run replaced them/);
+  assert.match(over.stdout, /Note {6}\.\/easycaptionkit-subtitles-captions held the files an earlier run made from \.\/voiceoverfit-acme\.com.captions\.srt, and this run replaced them/);
 });
 
 test("the earlier files a run could not put back go back with the next run, or stop it when their names are taken", () => {
@@ -1830,9 +2076,11 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // The rows the captions reach, against the safe space; not the band of the pictures.
   assert.match(section(md, "## Where the captions sit", "| Place"), /At the bottom of the space Instagram Reels leaves free, centered, 227 px in from each side\. Drawn, they reach from y 1066 to 1248 of the 1920 px picture, outline and shadow included, and the safe space runs from y 269 to 1248\./);
   assert.doesNotMatch(md, /band/);
-  // Both commands run from the folder the run was made in.
-  assert.match(md, /run the same command again with `--words 'my out\/words\.json' --out 'my out'`\./);
-  assert.match(md, /`npx launch-film@latest check 'my out\/captioned\.mp4'`/);
+  // Both commands run from the folder the run was started in, their paths given from there, as the file says once.
+  const { FROM_START } = require("../skills/easycaptionkit/scripts/lib/report");
+  assert.ok(md.includes(`run the same command again with \`--words './my out/words.json' --out './my out'\`. ${FROM_START}\n`), md);
+  assert.match(md, /`npx launch-film@latest check '\.\/my out\/captioned\.mp4'`/);
+  assert.equal(md.split(FROM_START).length, 2, md);
   // libass, by name: it cannot say what drew.
   const byName = section(captionsMarkdown(facts({ drawnWith: "libass", look: { ...look, family: "Geist", from: "machine" }, fontsDrawn: [], reach: null })), "## Look", "## Where");
   assert.match(byName, /- Font: Geist 700, asked for by name\. libass draws with what this machine gives for that name and does not say which font that is\.\n/);
@@ -1882,7 +2130,8 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   assert.match(subs, /At the bottom of the space TikTok leaves free, /);
   // Where the run says nothing of how it was started, the command is npx's, with this version.
   const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
-  assert.ok(subs.includes(`edit its text there and run subtitles again with 'my out/words.json' as the words file, the same options and --out 'my out': \`${NPX} subtitles 'my out/words.json' --for tiktok --style line --out 'my out'\`.`), subs);
+  assert.ok(subs.includes(`edit its text there and run subtitles again with './my out/words.json' as the words file, the same options and --out './my out': \`${NPX} subtitles './my out/words.json' --for tiktok --style line --out './my out'\`. ${FROM_START}\n`), subs);
+  assert.equal(subs.split(FROM_START).length, 2, subs);
 });
 
 test("CAPTIONS.md and the summary say what libass drew with: what fontconfig gives for a name, or that libass does not say, a dark lit word in a thick border, and with no first font from Chrome none named as the first", () => {
@@ -2039,7 +2288,7 @@ test("words with times of their own but for a few the file gives none, as Whispe
   assert.equal(json.words.filter((w) => w.spread).length, 0);
   // byWord keeps its 90%.
   assert.equal(JSON.parse(fs.readFileSync(path.join(work, "subs", "captions.json"), "utf8")).words.byWord, false);
-  const command = /run subtitles again with \S+ as the words file, the same options and --out \S+: `(.*)`\.\n/.exec(md());
+  const command = /run subtitles again with \S+ as the words file, the same options and --out \S+: `(.*)`\. /.exec(md());
   assert.ok(command, md());
   const again = shell(command[1], work);
   assert.equal(again.status, 0, again.stderr);
