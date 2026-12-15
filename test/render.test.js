@@ -1897,7 +1897,7 @@ test("a file written in the folder by one of the kit's names while the encode ru
   fs.writeFileSync(fake, `#!/bin/sh\nfor a in "$@"; do\n  if [ "$a" = "-filter_complex" ]; then printf 'my own sheet' > "$RACE_DIR/sheet.png"; printf 'my notes' > "$RACE_DIR/CAPTIONS.md"; fi\ndone\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
   const r = h.run([video, "--words", words, "--style", "line", "--out", folder], { env: { ...process.env, FFMPEG_PATH: fake, RACE_DIR: folder } });
   assert.equal(r.status, 1, r.stdout);
-  assert.match(r.stderr, /sheet\.png and CAPTIONS\.md changed in .*race-run while this run was going, so the run left the folder as it was\. Its files are in .*race-run.easycaptionkit-new: move them where you want them, or run again/);
+  assert.match(r.stderr, /sheet\.png and CAPTIONS\.md changed in .*race-run while this run was going, so the run left the folder as it was\. Its files are in `\.[^`]*race-run\/easycaptionkit-new`: move them where you want them, or run again/);
   assert.equal(fs.readFileSync(path.join(folder, "sheet.png"), "utf8"), "my own sheet");
   assert.equal(fs.readFileSync(path.join(folder, "CAPTIONS.md"), "utf8"), "my notes");
   assert.deepEqual(files(path.join(folder, "easycaptionkit-new")), ["CAPTIONS.md", "captioned.mp4", "captions.ass", "captions.json", "captions.srt", "captions.vtt", "safe-zones.png", "sheet.png", "words.json"]);
@@ -2090,12 +2090,14 @@ test("subtitles only: the files from the words, for a video's size, the video un
   const kit = h.fontKit("fonts-for-ass", { family: "Kitface" });
   const kitted = out("subs-kit");
   caption(["subtitles", words, "--video", video, "--fonts", kit, "--out", kitted]);
-  const row = /\n\| captions\.ass \| .*; its font is a file of fonts\.css in `([^`]+)`, the folder `([^`]+)` run in this folder gives the filter as its fontsdir, and a player needs the font installed \|\n/.exec(fs.readFileSync(path.join(kitted, "CAPTIONS.md"), "utf8"));
+  // The filter names the folder by a tag, and the folder is named in words beside it, so no folder's name stands in
+  // an ffmpeg command one copies; the filter with that folder in the tag's place burns captions.ass there.
+  const row = /\n\| captions\.ass \| .*; its font is a file of fonts\.css in `([^`]+)` from this folder, the folder ffmpeg's ass filter takes as its fontsdir, as `([^`]+)` run in this folder does, and a player needs the font installed \|\n/.exec(fs.readFileSync(path.join(kitted, "CAPTIONS.md"), "utf8"));
   assert.ok(row, fs.readFileSync(path.join(kitted, "CAPTIONS.md"), "utf8"));
   assert.equal(path.resolve(kitted, row[1]), path.join(kit, "files"));
-  assert.equal(row[2], `ass=captions.ass:fontsdir=${row[1]}:shaping=complex`);
+  assert.equal(row[2], "ass=captions.ass:fontsdir=<that folder>:shaping=complex");
   if (/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) {
-    const burned = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-vf", row[2], "-ss", "1", "-frames:v", "1", "self.png"], { cwd: kitted, encoding: "utf8" });
+    const burned = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-i", video, "-vf", row[2].replace("<that folder>", row[1]), "-ss", "1", "-frames:v", "1", "self.png"], { cwd: kitted, encoding: "utf8" });
     assert.equal(burned.status, 0, burned.stderr);
   }
 });
@@ -2279,12 +2281,15 @@ test("a silent demo captioned from easyscreenshotkit's steps.json, in the word s
   const firstRead = /^\d+ words from words\.json \(a words\.json from easycaptionkit, first read from easyscreenshotkit's steps\.json\), each step's words/m;
   assert.match(told(out("steps-subtitles")), firstRead);
   assert.match(told(out("steps-subtitles")), /^words\.json has them as read\. To change a word of a step, edit its text there/m);
-  // The command that folder's CAPTIONS.md gives, run as given from the folder the run was started in, these tests' own,
-  // where its paths are from, still says where the steps' words first came from, where it said they were first read
-  // from words.json, the file of the other folder.
-  const command = /^words\.json has them as read\. To change a word of a step, edit its text there and run subtitles again with .*: `(.*)`\. The paths in the commands this file gives are from the folder this run was started in, so run them from there\.$/m.exec(told(out("steps-subtitles")));
-  assert.ok(command, told(out("steps-subtitles")));
-  const shell = spawnSync(command[1], { shell: true, encoding: "utf8", timeout: 600_000, env: { ...process.env, PATH: `${path.dirname(process.execPath)}${path.delimiter}${process.env.PATH}` } });
+  // The run that folder's CAPTIONS.md gives, made as a reader makes it from the folder the run was started in, these
+  // tests' own, where its paths are from, still says where the steps' words first came from, where it said they were
+  // first read from words.json, the file of the other folder.
+  const told2 = told(out("steps-subtitles"));
+  const after = "To change a word of a step, edit its text there and make the subtitles again from it: `";
+  assert.ok(told2.includes(after), told2);
+  const job = path.join(h.dir, "steps-again.json");
+  fs.writeFileSync(job, /^(\{[^`]*\})`/.exec(told2.slice(told2.indexOf(after) + after.length))[1]);
+  const shell = spawnSync(process.execPath, [h.CLI, "--params-once", job], { encoding: "utf8", timeout: 600_000 });
   assert.equal(shell.status, 0, shell.stderr);
   assert.match(told(out("steps-subtitles")), firstRead);
   assert.equal(from(out("steps-subtitles")), "easyscreenshotkit's steps.json");

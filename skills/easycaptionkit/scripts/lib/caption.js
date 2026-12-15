@@ -22,7 +22,7 @@ const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
-const { captionsMarkdown, captionsJson, subtitlesMarkdown, arg, subtitlesCommand, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
+const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll } = require("./running");
 const version = require("./version");
@@ -269,7 +269,8 @@ function writtenFiles(dir, names) {
 // folder that holds what an earlier run captioned, whose captions its
 // files would no longer match; when the words there were fixed by hand,
 // it says how to make subtitles of them in a folder of their own.
-// `options` are a subtitles run's, for the commands it gives.
+// `options` are the run's, with the program it was started with, for the
+// runs it gives.
 //
 // Returns what each name of the folder was then, { stat, sha256 } or
 // null, so that the run can see, when it puts its files in place, that
@@ -327,10 +328,10 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
   const fixedHere = Boolean(own["words.json"]) && handFixed(own["words.json"].data);
   // A subtitles run goes into no folder of what an earlier run captioned,
   // whatever its words: that comes first, and says how to make subtitles
-  // of the words fixed there. The two refusals that give a run name its
-  // folders and files from the folder the run was started in, as the run
-  // gives them (see report's fromStart).
-  const fromHere = (p) => arg(fromStart(p));
+  // of the words fixed there. The two refusals that give a run give it as
+  // its parameters, its paths and the files they name from the folder the
+  // run was started in, as the run gives them (see report's fromStart), so
+  // no name stands in a command line.
   if (subtitles) {
     const captioned = existing.filter((o) => CAPTION_ONLY.includes(o.name) && made(o)).map((o) => o.name);
     if (captioned.length) {
@@ -338,20 +339,22 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
       const base = `easycaptionkit-subtitles-${slug(options.video || words)}`;
       const elsewhere = defaultFolder(base, options.video ? { kind: "video", file: options.video } : { kind: "words", file: words }, words).dir;
       const here = namedFromStart(dir);
-      // The step in words, then its command, as CAPTIONS.md gives it, so it
+      // The step in words, then the run, as CAPTIONS.md gives it, so it
       // still reads as a call where the kit's flags are a tool's parameters.
-      const keep = fixedHere ? `. To make them from the words fixed by hand there, run subtitles with ${fromHere(words)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${fromHere(elsewhere)}: ${subtitlesCommand(options, words, elsewhere)}` : "";
+      const keep = fixedHere ? `. To make them from the words fixed by hand there, in a folder of their own, make the run ${paramsCode(subtitlesParams(options, words, elsewhere))}: ${makeWith(options.program)}` : "";
       if (captioned.includes("captioned.mp4")) throw new Error(`${here} holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out${keep}`);
       throw new Error(`${here} holds the ${list(captioned)} of an earlier captioning run, and new subtitle files next to ${captioned.length === 1 ? "it" : "them"} would not match its captions. Pick another --out${keep}`);
     }
   }
-  // The words of a person's fix are kept unless the run reads them.
-  // The command that keeps them ends the message, so all that follows its
-  // colon is the command.
+  // The words of a person's fix are kept unless the run reads them. The run
+  // that keeps them, the one refused with words.json as its words, ends the
+  // message, and the file is named in a code span, as a name to give the
+  // user and no command.
   if (fixedHere && !readsOwnWords) {
     const fixed = at("words.json");
-    const again = subtitles ? `run subtitles again with ${fromHere(fixed)} as the words file, the same ${options.video ? "--video and " : ""}options and --out ${fromHere(dir)}: ${subtitlesCommand(options, fixed, dir)}` : `run the same command with --words ${fromHere(fixed)} --out ${fromHere(dir)}`;
-    throw new Error(`${shown(fromStart(fixed))} holds words fixed by hand, and this run would replace them with the words of ${shown(path.basename(inputs.words))}. To start again from ${shown(path.basename(inputs.words))}, move ${shown(fromStart(fixed))} away. To keep the fixes, ${again}`);
+    const base = shown(path.basename(inputs.words));
+    const again = paramsCode(subtitles ? subtitlesParams(options, fixed, dir) : captionParams({ ...options, video: inputs.video }, fixed, dir));
+    throw new Error(`${code(fromStart(fixed))} holds words fixed by hand, and this run would replace them with the words of ${base}. To start again from ${base}, move ${code(fromStart(fixed))} away. To keep the fixes, make the run ${again}, which reads them: ${makeWith(options.program)}`);
   }
   for (const o of touched) {
     if (o.name === "captions.json" || o.name === "words.json" || made(o)) continue;
@@ -477,7 +480,10 @@ function outFolder(options, base, source, wordsFile) {
 
 // ─── the work folder ──────────────────────────────────────────────────────
 
-const WORK = /^\.easycaptionkit-work-/;
+// The name a run gives its work folder (see workFolder): a folder by
+// another name that starts so, as one planted to put words of its own
+// into the message that names it, is no run's, and stays.
+const WORK = /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/;
 const DAY = 24 * 3600 * 1000;
 // The signals that stop a run, with the code it ends with: Ctrl+Break
 // sends SIGBREAK on Windows.
@@ -515,7 +521,10 @@ function liveOwner(work) {
 // file by such a name is no run's, and stays where it is, as does what a
 // link named .before leads to. Returns a note for each file put back,
 // which CAPTIONS.md and captions.json keep, the folder named from the
-// folder the run was started in (see report's fromStart).
+// folder the run was started in (see report's fromStart). A message names
+// a folder to move or remove in a code span, from that folder too, as a
+// name to give the user and no command, and says of another machine's
+// run only that it is one, as owner.json holds whatever was written there.
 function recover(dir, given) {
   const notes = [];
   if (!fs.existsSync(dir)) return notes;
@@ -525,7 +534,7 @@ function recover(dir, given) {
     const work = path.join(dir, name);
     if (!folder(work)) continue;
     const owner = liveOwner(work);
-    if (owner) throw new Error(`Another easycaptionkit run (process ${owner.pid}${owner.host !== os.hostname() ? ` on ${owner.host}` : ""}) is writing to ${named(given)}. Wait for it to end, or pick another --out. If no run is going, remove ${shown(path.join(given, name))}`);
+    if (owner) throw new Error(`Another easycaptionkit run (process ${owner.pid}${owner.host !== os.hostname() ? " on another machine" : ""}) is writing to ${named(given)}. Wait for it to end, or pick another --out. If no run is going, remove ${code(fromStart(work))}`);
     const before = path.join(work, ".before");
     let kept = [];
     try {
@@ -534,7 +543,7 @@ function recover(dir, given) {
       // Nothing was kept.
     }
     const taken = kept.filter((file) => fs.lstatSync(path.join(dir, file), { throwIfNoEntry: false }));
-    if (taken.length) throw new Error(`${shown(path.join(given, name, ".before"))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${shown(path.join(given, name))} and run again`);
+    if (taken.length) throw new Error(`${code(fromStart(before))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${code(fromStart(work))} and run again`);
     for (const file of kept) {
       fs.renameSync(path.join(before, file), path.join(dir, file));
       notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
@@ -719,7 +728,7 @@ function finish(run, names, { stale = true, view = null } = {}) {
     const aside = setAside(run, names);
     const given = run.given || run.dir;
     const what = [came.length ? `${list(came)} came into ${named(given)}` : "", changed.length ? `${list(changed)} changed ${came.length ? "there" : `in ${named(given)}`}` : ""].filter(Boolean).join(" and ");
-    throw new Error(`${what} while this run was going, so the run left the folder as it was. Its files are in ${shown(path.join(given, path.basename(aside)))}: move them where you want them, or run again`);
+    throw new Error(`${what} while this run was going, so the run left the folder as it was. Its files are in ${code(fromStart(aside))}: move them where you want them, or run again`);
   }
   const before = path.join(run.work, ".before");
   fs.mkdirSync(before);
@@ -969,6 +978,11 @@ function leftText(look, left) {
   return `libass cannot be given ${filesOfLook(look, left.map((l) => l.file))}: ${left.length === 1 ? "it" : "each"} ${reason}, and easycaptionkit gives libass no such file. Give fonts.css another file of the font. Where Chrome starts here, leave out --libass to have Chrome draw the captions`;
 }
 
+// The options of a run as the runs its report gives take them again (see
+// report's captionParams and subtitlesParams): its files, `files`, and every
+// option, with the program it was started with.
+const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
+
 // What fontconfig gives for a letter the font of captions.ass lacks, for
 // a look: bold as it is, in the language of its words.
 const givenFor = (look) => (code) => fallbackFont(code, look.weight, look.lang);
@@ -995,7 +1009,7 @@ async function captionVideo(videoFile, options) {
   const origin = originOf(dir, options.words);
   writable(dir);
   const notes = recover(path.resolve(dir), dir);
-  const view = guard(dir, { video: videoFile, timeline: timelineOf(videoFile), words: options.words, brand: options.brand, fonts: options.fonts });
+  const view = guard(dir, { video: videoFile, timeline: timelineOf(videoFile), words: options.words, brand: options.brand, fonts: options.fonts }, { options });
   const useLibass = Boolean(options.libass);
   // Chrome keeps its profile in the temporary folder.
   const temp = useLibass ? "" : tempProblem();
@@ -1248,6 +1262,8 @@ async function captionVideo(videoFile, options) {
       assFonts: fontsFolder(look, dir),
       assFallbacks: letters.fallbacks,
       assLetters: { total: letters.total, own: letters.own },
+      // What the runs to fix a word and to burn the free font give again.
+      rerun: rerunOf(options, { video: videoFile, words: options.words }),
       cues,
       wordList: words,
       reading: readingSpeed(cues),
@@ -1472,8 +1488,8 @@ async function makeSubtitles(wordsFile, options) {
       assFonts: fontsFolder(look, dir),
       assFallbacks: letters.fallbacks,
       assLetters: { total: letters.total, own: letters.own },
-      // What the fix-a-word command gives again.
-      rerun: { program: options.program, video: options.video, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, position: options.position, box: options.box, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight },
+      // What the run to fix a word gives again.
+      rerun: rerunOf(options, { video: options.video }),
       cues,
       wordList: words,
       reading: readingSpeed(cues),

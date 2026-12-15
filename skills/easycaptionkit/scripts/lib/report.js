@@ -111,7 +111,9 @@ const terminal = (text) => String(text).replace(TERMINAL, "?");
 // doubled as PowerShell reads it. Git Bash reads a doubled quote
 // otherwise, so a name that also holds one does not reach it whole, but
 // nothing in it runs. cmd takes no single quotes: there such a name is
-// typed in double quotes, as the README says.
+// typed in double quotes. Since 0.2.0 a run the kit gives carries every
+// value in its parameters, and only the path of the script a run starts
+// with, a skill's or a checkout's, is quoted so (see programOf).
 const quote = (value, platform = process.platform) => {
   const text = String(value);
   if (platform === "win32") {
@@ -203,9 +205,6 @@ function fromStart(file) {
 // there (see fromStart).
 const namedFromStart = (dir) => (fromStart(dir) === "." ? "this folder" : shown(fromStart(dir)));
 
-// Said once where CAPTIONS.md gives a command: where its paths are from.
-const FROM_START = "The paths in the commands this file gives are from the folder this run was started in, so run them from there.";
-
 // Text as a Markdown code span: fenced by one backtick more than the
 // longest run of them in it, so a ` in a path does not end it, and copied
 // whole, nothing of the sentence around it comes with it.
@@ -263,28 +262,76 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
   return `node ${arg(fromStart(script))}`;
 }
 
-// The subtitles command that makes a run again from the words of `words`
-// into `out`: with its video and every option of the run that is not its
-// default, each path given from the folder the run was started in (see
-// fromStart), so it runs from there. `options` are the run's: { program,
-// video, places, style, lines, maxChars, size, position, box, brand,
-// fonts, font, highlight }, program from programOf, as npx runs this
-// version where it is not given.
-function subtitlesCommand(options, words, out) {
+// The runs a report or a refusal gives are their parameters, the JSON
+// object `easycaptionkit --params-once <file>` reads, written on one line
+// in a code span, with the paths of the files the kit found given from the
+// folder the run was started in (see fromStart). Every character JSON
+// leaves as it is that would end the span or act on what shows it, a
+// backtick, a control character, a line or paragraph separator and one
+// that turns text around or hides in it, is written as its \u escape,
+// which JSON reads as that character, so a path keeps whatever its name
+// holds and no name an input gave stands in a command line: the commands
+// 0.1.7 gave named each file in quotes, which cmd does not take, so a
+// video named a$&calc&.mp4 would have started calc there (kit lessons
+// 3.19), and an assistant typed them into its shell. voiceoverfit's
+// report.js writes its runs so.
+const ESCAPED = /[`\p{Cc}\u{2028}\u{2029}\u{061c}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/gu;
+const paramsJson = (object) => JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""));
+const paramsCode = (object) => `\`${paramsJson(object)}\``;
+
+// How a reader makes such a run: the program as the run was started (see
+// programOf) with --params-once and the file the reader writes, a command
+// that names no input.
+const runWith = (program) => code(`${program || NPX} --params-once <that file>`);
+// Said once where CAPTIONS.md gives a run, and in a refusal that gives one.
+const runsLine = (program) => `Each run given here is written as its parameters, a JSON object: write it to a new file and run ${runWith(program)} from the folder this run was started in, which reads that file and removes it before any other work. The paths in it are given from that folder.`;
+const makeWith = (program) => `write them to a new file and run ${runWith(program)} from the folder this run was started in, as their paths are given from there`;
+
+// launch-film's check of the captioned video, as launch-film 0.4.0 takes
+// it: its parameters, which a reader writes to a new file, and npx with
+// that version, so the run is the one this release was made for (kit
+// lessons 9.2). The version is said here alone; SKILL.md and the README
+// give the same, as a test holds.
+const LAUNCH_FILM = "launch-film@0.4.0";
+const checkLine = (film) => `launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: fromStart(film) })} to a new file and run ${code(`npx -y ${LAUNCH_FILM} --params-once <that file>`)} from the folder this run was started in.`;
+
+// The options of a run as its parameters, with `more` in their place: the
+// run's own (`o`, as the command line or the parameters gave them, with
+// the files they named), every path given from the folder the run was
+// started in (see fromStart), the places as text with commas, and each
+// other option only where it is not its default. `o`: { video, words,
+// places, style, lines, maxChars, size, position, box, libass, brand,
+// fonts, font, highlight }.
+function optionsParams(o, { subtitles = false } = {}) {
+  const p = {};
+  if (o.places && o.places.length) p.for = o.places.join(",");
+  if (o.style && o.style !== "karaoke") p.style = o.style;
+  if (o.lines !== undefined && o.lines !== 2) p.lines = o.lines;
+  if (o.maxChars !== undefined && !(subtitles && o.maxChars === 42)) p["max-chars"] = o.maxChars;
+  if (o.size !== undefined && o.size !== (o.style === "word" ? 9.5 : 6.5)) p.size = o.size;
+  if (o.position && o.position !== "bottom") p.position = o.position;
+  if (o.box) p.box = true;
+  if (!subtitles && o.libass) p.libass = true;
+  if (o.brand) p.brand = fromStart(o.brand);
+  if (o.fonts) p.fonts = fromStart(o.fonts);
+  if (o.font) p.font = o.font;
+  if (o.highlight) p.highlight = o.highlight;
+  return p;
+}
+
+// The subtitles run that makes the files again from the words of `words`
+// into `out`, with the run's video and options.
+function subtitlesParams(options, words, out) {
   const o = options || {};
-  const parts = [o.program || NPX, "subtitles", arg(fromStart(words))];
-  if (o.video) parts.push("--video", arg(fromStart(o.video)));
-  if (o.places && o.places.length) parts.push("--for", quote(o.places.join(",")));
-  if (o.style && o.style !== "karaoke") parts.push("--style", o.style);
-  if (o.lines !== undefined && o.lines !== 2) parts.push("--lines", String(o.lines));
-  if (o.maxChars !== undefined && o.maxChars !== 42) parts.push("--max-chars", String(o.maxChars));
-  if (o.size !== undefined && o.size !== (o.style === "word" ? 9.5 : 6.5)) parts.push("--size", String(o.size));
-  if (o.position && o.position !== "bottom") parts.push("--position", o.position);
-  if (o.box) parts.push("--box");
-  for (const [flag, value] of [["--brand", o.brand], ["--fonts", o.fonts]]) if (value) parts.push(flag, arg(fromStart(value)));
-  for (const [flag, value] of [["--font", o.font], ["--highlight", o.highlight]]) if (value) parts.push(flag, quote(value));
-  parts.push("--out", arg(fromStart(out)));
-  return parts.join(" ");
+  return { command: "subtitles", words: fromStart(words), ...(o.video ? { video: fromStart(o.video) } : {}), ...optionsParams(o, { subtitles: true }), out: fromStart(out) };
+}
+
+// The captioning run that makes the video again with the words of `words`
+// into `out`, with the run's video and options and `more` over them, as a
+// font in the place of the run's.
+function captionParams(options, words, out, more = {}) {
+  const o = { ...(options || {}), ...more };
+  return { ...(o.video ? { video: fromStart(o.video) } : {}), ...(words ? { words: fromStart(words) } : {}), ...optionsParams(o), out: fromStart(out) };
 }
 
 // The font captions.ass names, for the subtitles report: { name, more },
@@ -313,13 +360,15 @@ function assFontText(f) {
 function fontsWhere(f) {
   if (!f.assFonts) return "";
   const cell = (text) => code(shown(text)).replace(/\|/g, "\\|");
-  // A folder of plain letters goes into the filter as it is.
-  const filter = `ass=captions.ass:fontsdir=${/^[\w./@%+=-]+$/.test(f.assFonts) ? f.assFonts : "<that folder>"}:shaping=complex`;
+  // The filter names the folder by a tag alone, and the folder is named in
+  // words beside it, so no folder's name stands in an ffmpeg command one
+  // copies, where 0.1.7 put a folder of plain letters into the filter.
+  const filter = "ass=captions.ass:fontsdir=<that folder>:shaping=complex";
   const hidden = facesAt(f.look).some((x) => path.basename(x.file).startsWith("."));
   // Where Chrome drew the captions, libass's letters are thinner than its,
   // and a subtitles run says so where it says what captions.ass draws.
   const thin = !f.subtitlesOnly && f.drawnWith !== "libass" ? thinner(f, "in captioned.mp4", cell) : "";
-  return `; its font is a file of fonts.css in ${cell(f.assFonts)}${hidden ? "" : `, the folder ${cell(filter)} run in this folder gives the filter as its fontsdir`}, and a player needs the font installed${thin ? `. ${thin.replace(/\.$/, "")}` : ""}`;
+  return `; its font is a file of fonts.css in ${cell(f.assFonts)} from this folder${hidden ? "" : `, the folder ffmpeg's ass filter takes as its fontsdir, as ${cell(filter)} run in this folder does`}, and a player needs the font installed${thin ? `. ${thin.replace(/\.$/, "")}` : ""}`;
 }
 
 // That libass draws a variable font file of fonts.css at its default
@@ -575,7 +624,7 @@ function licenseSection(f) {
   if (l.from) lines.push(`- The file came from ${l.from}`);
   if (l.status !== "open") {
     lines.push("", `Captions burned into a video carry the font's letters into every copy of it, and whether that use is allowed is up to ${l.family}'s license and the license the site holds, not easycaptionkit.`);
-    if (l.free) lines.push(`easyfontkit found ${l.free.family} (${l.free.from}, ${l.free.license}) as the closest free font. To burn it instead, install it on this machine and run again with ${code(`--font ${quote(l.free.family)}`)}.`);
+    if (l.free) lines.push(`easyfontkit found ${l.free.family} (${l.free.from}, ${l.free.license}) as the closest free font. To burn it instead, install it on this machine and make the video again with it as the font: ${paramsCode(captionParams(f.rerun, (f.rerun || {}).words, f.out || ".", { font: l.free.family }))}.`);
   }
   return lines;
 }
@@ -634,17 +683,13 @@ function wordsSection(f) {
   lines.push(`${plural(w.count, "word", "words")} from ${shown(w.file)} (${w.about}${first}), ${how}.`);
   const out = f.out || ".";
   const words = path.join(out, "words.json");
-  // subtitles takes the words file as its argument, not --words, and the
-  // command is given whole, with the video and the options of the run. It
-  // is said in words first, so it still reads as a call to make where the
-  // kit runs as a tool and its flags are the tool's parameters. A
-  // captioning run gives the flags to add to its command. Both are code,
-  // so the sentence's full stop is no part of what is copied, and their
-  // paths are from the folder the run was started in, which is said once.
-  const video = f.rerun && f.rerun.video ? "--video and " : "";
-  const fromHere = (p) => arg(fromStart(p));
-  const again = f.subtitlesOnly ? `run subtitles again with ${fromHere(words)} as the words file, the same ${video}options and --out ${fromHere(out)}: ${code(subtitlesCommand(f.rerun, words, out))}` : `run the same command again with ${code(`--words ${fromHere(words)} --out ${fromHere(out)}`)}`;
-  lines.push("", `words.json has them as read. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}. ${FROM_START}`);
+  // The run that reads them is given whole, with the video and the options
+  // of the run, as its parameters, said in words first, so it still reads
+  // as a call to make where the kit runs as a tool. It is code, so the
+  // sentence's full stop is no part of what is copied, and its paths are
+  // from the folder the run was started in, which is said once.
+  const again = f.subtitlesOnly ? `make the subtitles again from it: ${paramsCode(subtitlesParams(f.rerun, words, out))}` : `make the video again from it: ${paramsCode(captionParams(f.rerun, words, out))}`;
+  lines.push("", `words.json has them as read. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}. ${runsLine(f.rerun && f.rerun.program)}`);
   return lines;
 }
 
@@ -689,7 +734,7 @@ function captionsMarkdown(f) {
   if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${shown(n)}`));
   lines.push("", "## Next", "");
   lines.push(`- Look at sheet.png: ${f.sheet === f.cues.length ? "each caption on its frame" : `${f.sheet} of the ${f.cues.length} captions on their frames, spread over the video; captions.json has the time of every caption`}. Then safe-zones.png.`);
-  lines.push(`- ${code(`npx launch-film@latest check ${arg(fromStart(path.join(f.out || ".", "captioned.mp4")))}`)} measures the result: size, frame rate, length, black and still stretches, loudness and peaks.`);
+  lines.push(`- ${checkLine(path.join(f.out || ".", "captioned.mp4"))}`);
   return oneLineEach(lines);
 }
 
@@ -807,4 +852,4 @@ function captionsJson(f) {
   };
 }
 
-module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, FROM_START, subtitlesCommand, programOf, NPX, shown, toJson, terminal, soundText };
+module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, paramsJson, paramsCode, runWith, runsLine, makeWith, checkLine, LAUNCH_FILM, subtitlesParams, captionParams, programOf, NPX, shown, toJson, terminal, soundText };
