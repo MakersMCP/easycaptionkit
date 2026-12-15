@@ -2300,3 +2300,42 @@ test("a silent demo captioned from easyscreenshotkit's steps.json, in the word s
     assert.match(told(out("steps-moved")), firstRead);
   }
 });
+
+// The pixels of a picture within `tolerance` of a color, summed over red, green and blue.
+function pixelsNear(file, [r, g, b], tolerance = 24) {
+  const px = spawnSync("ffmpeg", ["-hide_banner", "-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 28 }).stdout;
+  let n = 0;
+  for (let i = 0; i + 2 < px.length; i += 3) if (Math.abs(px[i] - r) + Math.abs(px[i + 1] - g) + Math.abs(px[i + 2] - b) < tolerance) n++;
+  return n;
+}
+
+test("the pages that lay out safe-zones.png and sheet.png name each frame by its file: URL escaped as an attribute's text, so an out folder whose name holds character references, as x&sol;&period;&period;&sol;, has Chrome draw the run's own frames and no picture from outside the run's folder, on a phone's panel, on a frame's panel and on the sheet (ECK-16 of the injection audit)", { skip }, () => {
+  const { pathToFileURL } = require("node:url");
+  const { frameSrc } = require("../skills/easycaptionkit/scripts/lib/draw");
+  // Every & of the URL is written &amp;, so no character reference is left to decode.
+  const odd = path.join(h.dir, "a&sol;&period;&period;&sol;b&num;\"<x>;", "zone-frame.png");
+  const src = frameSrc(odd);
+  assert.doesNotMatch(src.replace(/&(?:amp|lt|gt|quot);/g, ""), /[&<>"]/);
+  assert.equal(src.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), pathToFileURL(odd).href);
+  // A picture outside the run's folder, of a color no frame has, which the folder's name leads to once its
+  // references are read: out/<place>/SKP/../../secret/target.png is out/secret/target.png.
+  const job = out("eck16");
+  const target = path.join(job, "out", "secret", "target.png");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0xC921B1:s=200x200", "-frames:v", "1", target]);
+  const magenta = [0xc9, 0x21, 0xb1];
+  const words = h.write("eck16-words.json", { words: h.evenWords("only my own frames", { start: 0.2 }) });
+  const name = "SKP&sol;&period;&period;&sol;&period;&period;&sol;secret&sol;target.png&num;";
+  for (const [label, width, height, place] of [["phone", 360, 640, "tiktok"], ["frame", 640, 360, "youtube"]]) {
+    const video = path.join(job, `${label}.mp4`);
+    h.ffmpeg(["-f", "lavfi", "-i", `color=c=0x204080:s=${width}x${height}:r=30:d=2`, "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-c:a", "aac", "-shortest", video]);
+    const folder = path.join(job, "out", label, name);
+    caption([video, "--words", words, "--for", place, "--out", folder]);
+    for (const picture of ["safe-zones.png", "sheet.png"]) {
+      const file = path.join(folder, picture);
+      assert.equal(pixelsNear(file, magenta), 0, `${label}: ${picture} shows the picture outside the folder`);
+      // And the run's own frames, the video's blue.
+      assert.ok(pixelsNear(file, [0x20, 0x40, 0x80], 40) > 1000, `${label}: ${picture} shows no frame of the video`);
+    }
+  }
+});

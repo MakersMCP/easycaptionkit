@@ -14,6 +14,14 @@ const { writeApng } = require("./apng");
 const { clock } = require("./report");
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
+// A frame as the pages that lay the pictures out name it in an img's src:
+// its file: URL, escaped as an attribute's text. The URL keeps a & and a ;
+// of the out folder's name, which a page reads as a character reference,
+// so a folder named x&sol;&period;&period;&sol;secret.png&num; had Chrome
+// draw a picture from outside the run's folder in the place of the frames
+// (ECK-16 of the injection audit).
+const frameSrc = (file) => esc(pathToFileURL(file).href);
+
 // The cues the sheet shows: all of them up to `most`, else spread evenly.
 function sheetCues(cues, most = 24) {
   if (cues.length <= most) return cues;
@@ -125,8 +133,9 @@ function uiShapes(kind, box) {
 }
 
 // One panel: the frame where the app shows it, the app's buttons over it,
-// the margins tinted and the space the captions may use outlined.
-function panel(zone, frame, video, height) {
+// the margins tinted and the space the captions may use outlined. `src` is
+// the frame as frameSrc writes it.
+function panel(zone, src, video, height) {
   if (zone.screen) {
     const s = height / zone.screen.height;
     const w = zone.screen.width * s;
@@ -138,7 +147,7 @@ function panel(zone, frame, video, height) {
     return {
       width: w,
       html: `<div class="phone" style="width:${w}px;height:${height}px">
-        <img src="${frame}" style="left:${v.x * s}px;top:${v.y * s}px;width:${v.width * s}px;height:${v.height * s}px">
+        <img src="${src}" style="left:${v.x * s}px;top:${v.y * s}px;width:${v.width * s}px;height:${v.height * s}px">
         ${uiShapes(zone.ui, box)}
         <div class="margin" style="left:0;top:0;width:${w}px;height:${m.top * s}px"></div>
         <div class="margin" style="left:0;top:${height - m.bottom * s}px;width:${w}px;height:${m.bottom * s}px"></div>
@@ -157,7 +166,7 @@ function panel(zone, frame, video, height) {
   return {
     width: w,
     html: `<div class="frame" style="width:${w}px;height:${h}px;margin-top:${(height - h) / 2}px">
-      <img src="${frame}" style="left:0;top:0;width:${w}px;height:${h}px">
+      <img src="${src}" style="left:0;top:0;width:${w}px;height:${h}px">
       ${uiShapes(zone.ui, box)}
       <div class="margin" style="left:0;top:0;width:${w}px;height:${m.top * scale}px"></div>
       <div class="margin" style="left:0;top:${h - m.bottom * scale}px;width:${w}px;height:${m.bottom * scale}px"></div>
@@ -223,9 +232,9 @@ async function screenshotPage(html, file, dir, { width = 1600, height = 900 } = 
 // would convert its colors by.
 async function safeZonesPng({ bins, video, output, zones, cue, times = [], file, dir, frameTags = {} }) {
   const frame = await frameAt(bins, output, shotOf(cue, times).seek, path.join(dir, "zone-frame.png"), { width: Math.min(1080, video.width), ...frameTags });
-  const url = pathToFileURL(frame).href;
+  const src = frameSrc(frame);
   const cells = zones.map((zone) => {
-    const p = panel(zone, url, video, 640);
+    const p = panel(zone, src, video, 640);
     return `<div class="cell" style="width:${Math.max(p.width, 300)}px">${p.html}
       <h2>${esc(zone.name)}</h2><p>${esc(marginsText(zone))}</p><p>From ${esc(zone.source)}, read ${esc(zone.read)}.</p>${zone.note ? `<p>${esc(zone.note)}</p>` : ""}</div>`;
   });
@@ -244,7 +253,7 @@ async function sheetPng({ bins, video, output, cues, times = [], file, dir, fram
   const thumb = video.width >= video.height ? 400 : 240;
   const frames = await inPool(picked, (cue, i) => frameAt(bins, output, shots[i].seek, path.join(dir, `sheet-${String(i + 1).padStart(3, "0")}.png`), { width: thumb, ...frameTags }));
   const columns = video.width >= video.height ? 4 : 6;
-  const cells = picked.map((cue, i) => `<div class="shot"><img src="${pathToFileURL(frames[i]).href}" width="${thumb}"><b>${cue.n} · ${clock(shots[i].time)}</b></div>`);
+  const cells = picked.map((cue, i) => `<div class="shot"><img src="${frameSrc(frames[i])}" width="${thumb}"><b>${cue.n} · ${clock(shots[i].time)}</b></div>`);
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body>
     <div class="root sheet" style="display:inline-grid;grid-template-columns:repeat(${Math.min(columns, picked.length)}, ${thumb}px)">${cells.join("")}</div></body></html>`;
   await screenshotPage(html, file, dir);
@@ -288,4 +297,4 @@ async function plainPictures({ bins, video, output, cues, times = [], zones, cue
   return picked.length;
 }
 
-module.exports = { safeZonesPng, sheetPng, plainPictures, sheetCues, momentOf, shotOf, marginsText, uiRects, UI };
+module.exports = { frameSrc, safeZonesPng, sheetPng, plainPictures, sheetCues, momentOf, shotOf, marginsText, uiRects, UI };
