@@ -6,7 +6,7 @@ const version = require("./lib/version");
 const { PLACES, PLACE_NAMES } = require("./lib/places");
 const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, terminal, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
-const { spellingAt, paramsForm, readParams, cut, cutJson } = require("./lib/params");
+const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -71,10 +71,11 @@ checks the values of the other options and leaves them out.
 
 The options can come as one JSON object instead, alone on the command
 line: --params - reads it from stdin, --params-once <file> reads it from
-a file and removes the file before any other work, and --params <file>
-reads it and keeps the file. Such a file is read only as a regular file,
-not a link, owned by the user who runs easycaptionkit, which is not
-checked on Windows. Its members are command (caption, subtitles or
+a file and removes the file once it takes them, before any other work,
+leaving a file it refuses as it was, and --params <file> reads it and
+keeps the file. Such a file is read only as a regular file, not a link,
+owned by the user who runs easycaptionkit, which is not checked on
+Windows. Its members are command (caption, subtitles or
 styles; a caption when left out), video, words and each option by its
 flag's name without the two dashes, as {"video": "demo.mp4", "words":
 "transcript.json", "for": "tiktok,reels", "lines": 1, "box": true}: for
@@ -474,34 +475,47 @@ function summary({ dir, facts: f }) {
 }
 
 async function main() {
-  // Whatever reads the output can go away while the run goes on, as head
-  // does once it has its lines: what is written after that is lost, and
-  // the run still ends as it would, its files in place.
+  // First, before any write: when a write to stdout or stderr fails, as
+  // when whatever reads it went away (EPIPE: a pipe into head or true), a
+  // terminal was closed (EIO) or the disk is full (ENOSPC, /dev/full), the
+  // run goes on quietly to its end, its files in place, and ends with its
+  // own exit code, instead of failing half way in Node's trace of an
+  // unhandled error. Touching both streams also makes a pipe's descriptor
+  // not wait, as writeAll() needs to give up on a reader that never reads
+  // (lib/params.js).
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
   const argv = process.argv.slice(2);
   let options;
+  let form = null;
   // Asked for JSON by --json before any --, or by json in the parameters.
   let json = (argv.includes("--") ? argv.slice(0, argv.indexOf("--")) : argv).includes("--json");
   // A run made with one of the parameters' spellings, which a program or an
   // assistant writes: its refusals come without the usage of the flags.
   const params = spellingAt(argv, VALUED) >= 0;
   try {
-    // The parameters as one JSON object, read before any other work: a
-    // --params-once file is gone before any program starts.
-    const form = paramsForm(argv, VALUED);
+    // The parameters as one JSON object, read and taken before any other
+    // work: readObject and build check their values' forms and open
+    // nothing, and a --params-once file goes once they are taken, before
+    // any file, folder or program is looked at, and stays, as the refusal
+    // says, where the kit refuses them (lib/params.js takeParams()).
+    form = paramsForm(argv, VALUED);
     if (form) {
-      const object = await readParams(form);
-      json = object.json === true;
-      options = build(readObject(object));
+      options = await takeParams(form, (object) => {
+        json = object.json === true;
+        return build(readObject(object));
+      });
     } else options = parse(argv);
   } catch (err) {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure. The usage of the flags follows on
     // stderr after a run made with flags, for the person who typed them,
-    // and not after one made with the parameters.
+    // and not after one made with the parameters. The process ends once
+    // both are written, so a reader that reads slowly gets all of a
+    // refusal, where an exit here cut stdout at 64 KiB.
     if (json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
     process.stderr.write(params ? `easycaptionkit: ${terminal(shown(err.message))}\n` : `easycaptionkit: ${terminal(shown(err.message))}\n\n${USAGE}\n`);
-    process.exit(2);
+    process.exitCode = 2;
+    return;
   }
   if (options.help) return void process.stdout.write(`${USAGE}\n`);
   if (options.version) return void process.stdout.write(`${version}\n`);
@@ -509,10 +523,15 @@ async function main() {
   // A call the kit refuses, or a run that fails, says why with code 1, as
   // JSON on stdout too with --json, which writes every character that acts
   // on a terminal as an escape; the terminal gets the message on one line.
+  // A --params-once file was removed once its parameters were taken, and
+  // the message says so (lib/params.js removedWords()). The process ends
+  // once the words are written, as a reader that reads slowly gets all of
+  // them.
   const refuse = (err) => {
-    if (options.json) process.stdout.write(toJson({ ok: false, error: err.message }) + "\n");
-    process.stderr.write(`easycaptionkit: ${terminal(shown(err.message))}\n`);
-    process.exit(1);
+    const message = removedWords(err.message, form);
+    if (options.json) process.stdout.write(toJson({ ok: false, error: message }) + "\n");
+    process.stderr.write(`easycaptionkit: ${terminal(shown(message))}\n`);
+    process.exitCode = 1;
   };
   if (options.dryRun) {
     try {
@@ -522,6 +541,9 @@ async function main() {
     }
   }
   const log = options.json ? () => {} : (line) => process.stderr.write(`${terminal(line)}\n`);
+  // The kit's own listeners for SIGINT, SIGTERM and SIGHUP come once the
+  // parameters are taken, as takeParams() holds those signals across the
+  // removal of a --params-once file.
   const { captionVideo, makeSubtitles, stopOnSignals, stopped, began } = require("./lib/caption");
   stopOnSignals({ json: options.json });
   try {
@@ -543,6 +565,8 @@ async function main() {
   }
 }
 
-if (require.main === module) main();
+// The process ends once main's last words are written, or 10 s after the
+// reader last took any of them (lib/params.js endInTime()).
+if (require.main === module) main().finally(() => require("./lib/params").endInTime());
 
 module.exports = { parse, readArgv, readObject, build, summary, dryRun, stylesText, USAGE };

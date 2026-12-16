@@ -584,9 +584,13 @@ const watching = new Map();
 let asJson = false;
 
 // Written at once: a pipe can be asynchronous, and the process ends next.
+// Written whole at once, as a signal ends the process next: a pipe a
+// reader reads slowly refuses a write when it is full, and writeAll writes
+// on until all of it went (lib/params.js). An error but EAGAIN, as when
+// nobody reads any more, ends the writing.
 function say(fd, text) {
   try {
-    fs.writeSync(fd, text);
+    require("./params").writeAll(fd, text);
   } catch {
     // Nobody is reading.
   }
