@@ -217,6 +217,24 @@ test("a video, words, a brand or fonts given as an address is refused before any
     assert.equal(json.status, 1, json.stdout);
     assert.deepEqual(JSON.parse(json.stdout), { ok: false, error: said(name) });
   }
+  // With more than one address, the dry run names the one the run names, the words first for subtitles and the video
+  // first for a caption, given with flags or as parameters, so a call it passes is one the run passes.
+  const { runParams } = require("./helpers");
+  for (const [args, params, named] of [
+    [["subtitles", "https://example.com/t.json", "--video", "https://example.com/film.mp4", "--brand", "https://acme.com"], { command: "subtitles", words: "https://example.com/t.json", video: "https://example.com/film.mp4", brand: "https://acme.com" }, download("https://example.com/t.json")],
+    [["subtitles", words, "--video", "https://example.com/film.mp4", "--fonts", "https://acme.com"], { command: "subtitles", words, video: "https://example.com/film.mp4", fonts: "https://acme.com" }, download("https://example.com/film.mp4")],
+    [["https://example.com/demo.mp4", "--words", "https://example.com/t.json", "--brand", "https://acme.com"], { video: "https://example.com/demo.mp4", words: "https://example.com/t.json", brand: "https://acme.com" }, download("https://example.com/demo.mp4")],
+    [[__filename, "--words", words, "--brand", "https://acme.com", "--fonts", "https://acme.com/fonts.css"], { video: __filename, words, brand: "https://acme.com", fonts: "https://acme.com/fonts.css" }, brand("https://acme.com")],
+  ]) {
+    const real = run([...args, "--out", out]);
+    assert.equal(real.status, 1, real.stderr);
+    assert.equal(real.stderr, `easycaptionkit: ${named}\n`);
+    for (const dry of [run([...args, "--out", out, "--dry-run"]), runParams({ ...params, out, "dry-run": true })]) {
+      assert.equal(dry.status, 1, dry.stdout);
+      assert.equal(dry.stderr, real.stderr);
+      assert.equal(dry.stdout, "");
+    }
+  }
   // Without --out, the dry run goes no further than the address either.
   const plain = run(["https://example.com/v.mp4", "--words", "https://x.y/w.json", "--dry-run"]);
   assert.equal(plain.status, 1);
