@@ -75,6 +75,10 @@ test("Claude Code's plugin manifest and Gemini CLI's extension manifest name the
   assert.deepEqual(Object.keys(gemini), ["name", "version", "description"]);
   assert.equal(gemini.name, pkg.name);
   assert.equal(gemini.description, claude.description);
+  // The README installs the plugin from its marketplace in each tool, both steps: Claude Code's, in the app and from
+  // the shell, Codex's and Copilot CLI's.
+  const readme = fs.readFileSync(path.resolve(__dirname, "../README.md"), "utf8");
+  for (const block of ["/plugin marketplace add MakersMCP/easycaptionkit\n/plugin install easycaptionkit@easycaptionkit\n", "```bash\nclaude plugin marketplace add MakersMCP/easycaptionkit\nclaude plugin install easycaptionkit@easycaptionkit\n```", "```bash\ncodex plugin marketplace add MakersMCP/easycaptionkit\ncodex plugin add easycaptionkit@easycaptionkit\n```", "```bash\ncopilot plugin marketplace add MakersMCP/easycaptionkit\ncopilot plugin install easycaptionkit@easycaptionkit\n```"]) assert.ok(readme.includes(block), block);
 });
 
 test("the Agent Plugins manifest keeps to its closed schema", () => {

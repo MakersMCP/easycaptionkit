@@ -86,6 +86,7 @@ In Codex, add the repo as a plugin marketplace and install easycaptionkit from i
 
 ```bash
 codex plugin marketplace add MakersMCP/easycaptionkit
+codex plugin add easycaptionkit@easycaptionkit
 ```
 
 In GitHub Copilot CLI it takes the same two steps:
