@@ -185,7 +185,8 @@ test("captions.ass, captions.vtt and captions.srt hold no control character or c
   // A Latin font, and for the Cyrillic letter a font this machine has, named with the set, as a machine's font can be.
   const cyrillic = spawnSync("fc-match", ["-f", "%{file}", "DejaVu Sans:charset=416"], { encoding: "utf8" }).stdout;
   const look = { family: `Fam ${H2}`, from: "machine", weight: 700, faces: [], textColor: "#ffffff", highlight: "#ffd23f", highlightMode: "text", highlightInk: "#ffd23f", box: false, tool: "easycaptionkit test" };
-  const give = (code) => (code === 0x416 ? { family: `Mach ${H}`, style: "Book", file: cyrillic, index: 0, outline: true } : null);
+  // Named with C1 and U+202E alone, which a tag took before, as it refused C0 and DEL alone.
+  const give = (code) => (code === 0x416 ? { family: `Mach ${H2}`, style: "Book", file: cyrillic, index: 0, outline: true } : null);
   const font = assFont(look, { family: "Inter", file: path.join(h.FIXTURES, "inter-latin-400.ttf"), index: 0 }, { fallback: give });
   const text = ass(cues, words, { states: states(cues, words, "line"), style: "line", look, place, font, title: `clip ${H}.mp4` });
   assert.equal(rawIn(text), "");
