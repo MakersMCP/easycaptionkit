@@ -458,9 +458,18 @@ function askedConfig({ family, weight, charset, lang }, include = process.env.FO
 // configuration in `folder`: { family, style, file, index, outline },
 // outline false for a font of pictures only, such as a color emoji font.
 // Null without a folder, without fc-match, for a name no XML file holds,
-// or when it gives no file.
+// or when it gives no file. Null too under a FONTCONFIG_SYSROOT other than
+// /, where fontconfig looks for every configuration file inside the
+// sysroot, so it finds not the kit's in the work folder and answers from
+// its own built in one, DejaVu Sans for every family and letter, a font
+// libass, which reads the sysroot's configuration, does not draw with
+// (the verify of 0.2.0); and with FONTCONFIG_FILE set to nothing, which
+// loads no configuration, so fc-match gave no answer in 0.1.7 and fc-list
+// lists no font: fontconfig is not asked then.
 function fcMatch(query, { folder = "" } = {}) {
   if (!folder || !XML_TEXT.test(String(query.family))) return null;
+  if (process.env.FONTCONFIG_SYSROOT !== undefined && process.env.FONTCONFIG_SYSROOT !== "/") return null;
+  if (process.env.FONTCONFIG_FILE === "") return null;
   const include = process.env.FONTCONFIG_FILE || "fonts.conf";
   if (!XML_TEXT.test(include)) return null;
   let r;

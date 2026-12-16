@@ -148,6 +148,54 @@ test("the configuration names the font XML escaped, then the letter and the lang
   assert.equal(ran, false);
 });
 
+test("under a FONTCONFIG_SYSROOT other than /, where fontconfig looks for the kit's configuration inside the sysroot and answers from its own built in one, and with FONTCONFIG_FILE set to nothing, which loads no configuration, fc-match is not asked and no font is named, as 0.1.7 named none for an empty FONTCONFIG_FILE", { skip: (process.platform !== "linux" && "fc-match is asked on Linux alone") }, (t) => {
+  const restore = Object.fromEntries(["FONTCONFIG_SYSROOT", "FONTCONFIG_FILE", "PATH", "XDG_CACHE_HOME"].map((name) => [name, process.env[name]]));
+  const set = (env) => {
+    for (const [name, value] of Object.entries(restore)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    for (const [name, value] of Object.entries(env)) process.env[name] = value;
+  };
+  try {
+    // A sysroot with a font of this machine in its /usr/share/fonts: fontconfig's built in configuration finds it
+    // there, so the kit's configuration, not found, gave that font for every family and letter.
+    const file = hasFontconfig ? spawnSync("fc-match", ["-f", "%{file}", "DejaVu Sans"], { encoding: "utf8" }).stdout : "";
+    if (file && path.isAbsolute(file)) {
+      const root = folder();
+      fs.mkdirSync(path.join(root, "usr", "share", "fonts"), { recursive: true });
+      fs.copyFileSync(file, path.join(root, "usr", "share", "fonts", path.basename(file)));
+      // fontconfig keeps what it read of the sysroot in a cache of its own, not the user's.
+      set({ FONTCONFIG_SYSROOT: root, XDG_CACHE_HOME: path.join(root, "cache") });
+      for (const query of [{ family: "Arial", weight: 200 }, { family: "sans-serif", weight: 200, charset: 0x5d0, lang: "ja" }]) assert.equal(look.fcMatch(query, { folder: folder() }), null, JSON.stringify(query));
+      assert.equal(look.machineFont("Arial", 700, { folder: folder() }), null);
+      assert.equal(look.fallbackFont(0x5d0, 700, "ja", { folder: folder() }), null);
+    } else t.diagnostic("no DejaVu Sans on this machine: the sysroot is asked of a stand-in alone");
+    // A stand-in first on PATH, which notes each time it runs: not run under a sysroot or an empty FONTCONFIG_FILE,
+    // and run under the sysroot / and with FONTCONFIG_FILE unset, as fontconfig reads the kit's configuration there.
+    const bin = folder();
+    const calls = path.join(bin, "calls");
+    fs.writeFileSync(path.join(bin, "fc-match"), `#!/bin/sh\necho run >> ${sq(calls)}\nprintf '%s' 'Liberation Sans\tBold\t/usr/share/fonts/LiberationSans-Bold.ttf\t0\tTrue'\n`, { mode: 0o755 });
+    const runs = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0);
+    const PATH = `${bin}${path.delimiter}${restore.PATH}`;
+    for (const env of [{ FONTCONFIG_SYSROOT: "/srv/root" }, { FONTCONFIG_SYSROOT: "" }, { FONTCONFIG_SYSROOT: "relative" }, { FONTCONFIG_FILE: "" }, { FONTCONFIG_FILE: "", FONTCONFIG_SYSROOT: "/" }]) {
+      set({ ...env, PATH });
+      assert.equal(look.fcMatch({ family: "Arial", weight: 200 }, { folder: folder() }), null, JSON.stringify(env));
+      assert.equal(runs(), 0, JSON.stringify(env));
+    }
+    for (const env of [{ FONTCONFIG_SYSROOT: "/" }, {}]) {
+      set({ ...env, PATH });
+      if (!("FONTCONFIG_SYSROOT" in env)) delete process.env.FONTCONFIG_SYSROOT;
+      delete process.env.FONTCONFIG_FILE;
+      const before = runs();
+      assert.equal(look.fcMatch({ family: "Arial", weight: 200 }, { folder: folder() }).family, "Liberation Sans", JSON.stringify(env));
+      assert.equal(runs(), before + 1, JSON.stringify(env));
+    }
+  } finally {
+    set({});
+  }
+});
+
 test("fc-match and fc-list are given no font's name: fc-list its format alone, and fc-match the kit's own family alone, run in the work folder with FONTCONFIG_FILE at the configuration there by /proc/self/cwd, so neither the name nor the folder's path is on their command lines or in their environment", { skip: (process.platform !== "linux" && "fc-match and fc-list are asked on Linux alone") }, () => {
   // Stand-ins first on PATH, which write what they were given, then answer as fontconfig would.
   const bin = folder();
