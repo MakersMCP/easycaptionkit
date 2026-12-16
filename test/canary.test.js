@@ -33,8 +33,15 @@ const PRELOAD = path.join(__dirname, "fixtures", "canary-spawns.js");
 // ffmpeg or ffprobe. A process that holds it is named by its pid, its
 // program and the argument or the variable that holds it, never by their
 // text, which would carry the machine's own variables into a test's log.
-function watcher(canary) {
+// The watcher counts the times it read /proc through, and notes whether it
+// met the kit's own process, one of `scripts` run by node, and Chrome's,
+// each with `marker` in its environment, as the runs of this test have it
+// and no other process: a watcher that reads nothing, or too seldom to
+// meet them, fails the test rather than passing it with nothing seen.
+function watcher(canary, { marker, scripts }) {
   const seen = [];
+  const met = new Set();
+  let scans = 0;
   const look = () => {
     let pids = [];
     try {
@@ -56,18 +63,23 @@ function watcher(canary) {
         // Another user's.
       }
       const program = path.basename(cmdline[0]);
+      if (environ.split("\0").includes(marker)) {
+        if (cmdline.some((a) => scripts.includes(a))) met.add("kit");
+        if (/chrom/i.test(program)) met.add("Chrome");
+      }
       for (const variable of environ.split("\0")) if (variable.includes(canary)) seen.push(`${pid} ${program}: variable ${variable.split("=")[0]}`);
       if (!cmdline.some((a) => a.includes(canary))) continue;
       const tolerated = /^ff(mpeg|probe)$/.test(program) && cmdline.every((a) => !a.includes(canary) || path.isAbsolute(a));
       if (!tolerated) cmdline.forEach((a, i) => a.includes(canary) && seen.push(`${pid} ${program}: argument ${i}`));
     }
+    scans += 1;
   };
   look();
   const timer = setInterval(look, 50);
   return () => {
     clearInterval(timer);
     look();
-    return seen;
+    return { seen, scans, met: [...met].sort() };
   };
 }
 
@@ -133,9 +145,10 @@ test("the canary of I9: captioning with Chrome and with libass, subtitles with a
     ["--params -, styles", h.CLI, ["--params", "-"], { input: JSON.stringify({ command: "styles", json: true }) }],
     ["--params -, a dry run of every value", h.CLI, ["--params", "-"], { input: JSON.stringify({ video, words, brand, fonts, font, out: at("out CANARY dry"), "dry-run": true, json: true }) }],
   ];
-  const stop = watcher(canary);
+  const stop = watcher(canary, { marker: `CANARY_SPAWNS=${spawns}`, scripts: [h.CLI, path.join(skill, "scripts", "easycaptionkit.js")] });
+  const began = Date.now();
   const done = [];
-  let seen;
+  let watched;
   try {
     for (const [label, script, argv, given] of runs) {
       const once = given.object ? job(`once-${done.length}`, given.object) : "";
@@ -148,9 +161,14 @@ test("the canary of I9: captioning with Chrome and with libass, subtitles with a
       done.push(label);
     }
   } finally {
-    seen = stop();
+    watched = stop();
   }
-  assert.deepEqual(seen, []);
+  assert.deepEqual(watched.seen, []);
+  // The watcher read /proc through many times while the runs went, and met the kit's processes and Chrome's.
+  const seconds = (Date.now() - began) / 1000;
+  t.diagnostic(`/proc read through ${watched.scans} times in ${seconds.toFixed(1)} s; met ${watched.met.join(" and ")}`);
+  assert.ok(watched.scans >= 20, `/proc read ${watched.scans} times in ${seconds.toFixed(1)} s`);
+  assert.deepEqual(watched.met, ["Chrome", "kit"]);
   // No program the runs started held it, of ffmpeg, ffprobe, Chrome, fc-match and fc-list, and each --params-once
   // file was gone when the first started.
   const started = fs.readFileSync(spawns, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
