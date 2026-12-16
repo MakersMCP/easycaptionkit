@@ -673,6 +673,16 @@ test("-- ends the options on the command line: every word after it is a file, a 
   assert.equal(before.status, 2);
   assert.equal(first(before.stderr), "easycaptionkit: Unknown option: -x.mp4");
   assert.equal(kit(["styles", "--json"]).status, 0);
+  // The command is the first word that is neither an option nor an option's value, after a flag and its value too,
+  // and after a file it is one more file, as the README says.
+  const late = kit(["--for", "tiktok", "--json", "subtitles", "talk.json", "--dry-run"]);
+  assert.equal(late.status, 0, late.stderr);
+  assert.deepEqual([JSON.parse(late.stdout).command, JSON.parse(late.stdout).words], ["subtitles", "talk.json"]);
+  const after = kit(["a.mp4", "subtitles", "--words", "w.json", "--dry-run"]);
+  assert.equal(after.status, 2);
+  assert.equal(first(after.stderr), "easycaptionkit: Give one video, for example: easycaptionkit demo.mp4 --words transcript.json");
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
+  assert.ok(readme.includes("Before it, a name that starts with a dash is refused as an option easycaptionkit does not know, and the first word that is neither an option nor an option's value is the command when it is `subtitles` or `styles`, so `--for tiktok subtitles talk.json` makes subtitles too, while after a file it is one more file."));
   // A value that is -- is a value, and ends nothing.
   const value = kit(["a.mp4", "--words", "w.json", "--out", "--", "--dry-run", "--json"]);
   assert.equal(value.status, 0, value.stderr);
