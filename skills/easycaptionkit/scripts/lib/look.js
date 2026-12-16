@@ -240,7 +240,180 @@ function brandYml(text) {
 
 // ─── fonts.css ────────────────────────────────────────────────────────────
 
+// A name of the kit's own lists of families, its quotes off.
 const unquote = (text) => String(text || "").trim().replace(/^["']|["']$/g, "").trim();
+
+// fonts.css read as CSS reads it (CSS Syntax 3, as far as a fonts.css
+// goes): its comments out, and its blocks, each with its declarations,
+// split at a ; or a } that stands in no string, no url() and no comment;
+// a string's escapes, an unquoted url's and a name's decoded, a hex escape
+// with the white space after it. So a family written as "Brand; Sans" or
+// Brand\\;Sans, and a file named in url("files/a(1).woff2") or
+// url(files/a\\(1\\).woff2), are read as a browser reads them, where every ;
+// ended a declaration and a url() held no bracket. One pass from the start
+// to the end, so a file that never closes a string, a url() or a block is
+// read once.
+
+// The character a backslash escape gives, the backslash at `i - 1`:
+// [character, index after the escape].
+function cssEscape(text, i) {
+  const hex = /^[0-9a-fA-F]{1,6}/.exec(text.slice(i, i + 6));
+  if (hex) {
+    let end = i + hex[0].length;
+    if (text[end] === "\r" && text[end + 1] === "\n") end += 2;
+    else if (/^[ \t\n\f\r]$/.test(text[end] || "")) end += 1;
+    const cp = parseInt(hex[0], 16);
+    return [cp === 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff) ? "\u{fffd}" : String.fromCodePoint(cp), end];
+  }
+  if (i >= text.length) return ["", i];
+  const c = String.fromCodePoint(text.codePointAt(i));
+  return [c, i + c.length];
+}
+
+// The string that opens with the quote at `i`: [its text, escapes decoded,
+// index after its closing quote]. A line break no backslash takes ends it,
+// as it ends a string in CSS, and so does the end of the text.
+function cssString(text, i) {
+  const quote = text[i];
+  let out = "";
+  let at = i + 1;
+  while (at < text.length) {
+    const c = text[at];
+    if (c === quote) return [out, at + 1];
+    if (c === "\n") return [out, at];
+    if (c === "\\") {
+      if (text[at + 1] === "\n") at += 2;
+      else {
+        const [ch, next] = cssEscape(text, at + 1);
+        out += ch;
+        at = next;
+      }
+      continue;
+    }
+    out += c;
+    at++;
+  }
+  return [out, at];
+}
+
+// The url() whose bracket opens before `i`: [the address, index after its
+// closing bracket]: a string in it, or the text up to the bracket with
+// its escapes decoded and the white space around it out.
+function cssUrl(text, i) {
+  let at = i;
+  while (/^[ \t\n\f\r]$/.test(text[at] || "")) at++;
+  if (text[at] === "\"" || text[at] === "\x27") {
+    const [value, next] = cssString(text, at);
+    at = next;
+    while (at < text.length && text[at] !== ")") at++;
+    return [value, Math.min(at + 1, text.length)];
+  }
+  let out = "";
+  while (at < text.length && text[at] !== ")") {
+    if (text[at] === "\\") {
+      const [ch, next] = cssEscape(text, at + 1);
+      out += ch;
+      at = next;
+    } else out += text[at++];
+  }
+  return [out.trim(), Math.min(at + 1, text.length)];
+}
+
+// The tokens of a value: each string, url() and name, decoded, and each
+// comma, as { kind: "string" | "url" | "name" | ",", text }.
+function cssTokens(value) {
+  const tokens = [];
+  let name = "";
+  const endName = () => {
+    if (name) tokens.push({ kind: "name", text: name });
+    name = "";
+  };
+  for (let at = 0; at < value.length; ) {
+    const c = value[at];
+    if (c === "\"" || c === "\x27") {
+      endName();
+      const [text, next] = cssString(value, at);
+      tokens.push({ kind: "string", text });
+      at = next;
+    } else if (/^url\(/i.test(value.slice(at, at + 4)) && !name) {
+      const [text, next] = cssUrl(value, at + 4);
+      tokens.push({ kind: "url", text });
+      at = next;
+    } else if (c === "\\") {
+      const [ch, next] = cssEscape(value, at + 1);
+      name += ch;
+      at = next;
+    } else if (c === ",") {
+      endName();
+      tokens.push({ kind: ",", text: "," });
+      at++;
+    } else if (/^[ \t\n\f\r]$/.test(c)) {
+      endName();
+      at++;
+    } else {
+      name += c;
+      at++;
+    }
+  }
+  endName();
+  return tokens;
+}
+
+// A family as a value names it: a string, or names one after another,
+// which CSS takes with a space between them. "" for anything else.
+function cssFamily(tokens) {
+  if (tokens.length === 1 && tokens[0].kind === "string") return tokens[0].text.trim();
+  if (tokens.length && tokens.every((t) => t.kind === "name")) return tokens.map((t) => t.text).join(" ");
+  return "";
+}
+
+// The blocks of a stylesheet, [{ prelude, declarations: Map }], the
+// prelude what stands before the block's {, and each declaration's value
+// by its name in lower case, the last of a name as CSS keeps it.
+function cssBlocks(css) {
+  const blocks = [];
+  const open = [];
+  let text = "";
+  const declare = () => {
+    const block = open[open.length - 1];
+    const colon = text.indexOf(":");
+    if (block && colon > 0) block.declarations.set(text.slice(0, colon).trim().toLowerCase(), text.slice(colon + 1).trim());
+    text = "";
+  };
+  for (let at = 0; at < css.length; ) {
+    const c = css[at];
+    if (c === "/" && css[at + 1] === "*") {
+      const close = css.indexOf("*/", at + 2);
+      at = close < 0 ? css.length : close + 2;
+    } else if (c === "\"" || c === "\x27") {
+      const next = cssString(css, at)[1];
+      text += css.slice(at, next);
+      at = next;
+    } else if (/^url\(/i.test(css.slice(at, at + 4)) && !/[\w-]/.test(css[at - 1] || "")) {
+      const next = cssUrl(css, at + 4)[1];
+      text += css.slice(at, next);
+      at = next;
+    } else if (c === "\\") {
+      text += css.slice(at, at + 2);
+      at += 2;
+    } else if (c === "{") {
+      open.push({ prelude: text.trim(), declarations: new Map() });
+      text = "";
+      at++;
+    } else if (c === "}") {
+      declare();
+      if (open.length) blocks.push(open.pop());
+      at++;
+    } else if (c === ";") {
+      declare();
+      at++;
+    } else {
+      text += c;
+      at++;
+    }
+  }
+  return blocks;
+}
 
 function weightRange(value) {
   const text = String(value || "400").trim().toLowerCase();
@@ -282,23 +455,6 @@ function inKit(dir, given) {
   return fs.statSync(at).isFile() ? { file: full, name } : { file: "", name };
 }
 
-// CSS without its comments: each goes to its first */, or to the end of
-// the text when it never closes, as CSS reads it. Each is looked for from
-// where the one before ended, so a file of many that never close is read
-// once, not again from each.
-function withoutComments(css) {
-  let out = "";
-  let at = 0;
-  for (;;) {
-    const open = css.indexOf("/*", at);
-    if (open < 0) return out + css.slice(at);
-    out += css.slice(at, open);
-    const close = css.indexOf("*/", open + 2);
-    if (close < 0) return out;
-    at = close + 2;
-  }
-}
-
 // easyfontkit's fonts.css: each @font-face with its file in the kit's
 // folder, and the family each role (--font-heading, --font-body ...)
 // starts with.
@@ -316,24 +472,21 @@ function readFontsCss(given) {
   } catch (err) {
     throw new Error(err.code === "ENOENT" ? `Cannot read ${file}: no such file` : err.code === "ENOTFILE" || /too big/.test(err.message) ? err.message : `Cannot read ${file}: ${err.message}`);
   }
-  css = withoutComments(css);
+  const blocks = cssBlocks(css);
   const dir = path.dirname(path.resolve(file));
   const faces = [];
   const missing = [];
   const outside = new Set();
   const odd = new Set();
-  // A block holds no other brace, and a url() no other bracket, so a file
-  // of many that never close is looked at once, not again from each.
-  for (const block of css.matchAll(/@font-face\s*\{([^{}]*)\}/gi)) {
-    const body = block[1];
-    const prop = (name) => (new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;]+)`, "i").exec(body) || [])[1];
-    const family = unquote(prop("font-family"));
+  for (const block of blocks.filter((b) => /^@font-face$/i.test(b.prelude))) {
+    const prop = (name) => block.declarations.get(name);
+    const family = cssFamily(cssTokens(prop("font-family") || ""));
     if (!family) continue;
     if (!fontName(family)) {
       odd.add(family);
       continue;
     }
-    const urls = [...String(prop("src") || "").matchAll(/url\(([^()]*)\)/gi)].map((m) => unquote(m[1])).filter(Boolean);
+    const urls = cssTokens(prop("src") || "").filter((t) => t.kind === "url" && t.text).map((t) => t.text);
     // Only files on this disk, the kit's own: the captions are drawn
     // offline.
     const local = [];
@@ -359,14 +512,17 @@ function readFontsCss(given) {
       unicodeRange: RANGE.test(range) ? range : "",
     });
   }
-  // Each declaration on its own, so a role whose value never ends is read
-  // to the end of its rule once.
+  // The family each role starts with, from the first block that names it.
   const roles = {};
-  for (const declaration of css.split(/[;{}]/)) {
-    const m = /^\s*--font-(heading|body|button|code)\s*:(.*)$/is.exec(declaration);
-    if (!m) continue;
-    const firstFamily = unquote(m[2].split(",")[0]);
-    if (firstFamily && fontName(firstFamily) && !roles[m[1].toLowerCase()]) roles[m[1].toLowerCase()] = firstFamily;
+  for (const block of blocks) {
+    for (const [name, value] of block.declarations) {
+      const m = /^--font-(heading|body|button|code)$/.exec(name);
+      if (!m || roles[m[1]]) continue;
+      const tokens = cssTokens(value);
+      const comma = tokens.findIndex((t) => t.kind === ",");
+      const firstFamily = cssFamily(comma < 0 ? tokens : tokens.slice(0, comma));
+      if (firstFamily && fontName(firstFamily)) roles[m[1]] = firstFamily;
+    }
   }
   // fonts.json next to it says how each family is licensed. One that is no
   // file is passed over, as one that is not JSON is.

@@ -202,6 +202,34 @@ test("a fonts.json whose list of families holds something other than a family pa
   assert.equal(chooseLook({ fonts: kit }).license, null);
 });
 
+test("fonts.css is read as CSS reads it: a family written as a string with a ; in it, or as names with escapes, a file named with brackets in a url() quoted or escaped, a ; in a quoted url, a comment that holds quotes, a ; and a brace, and the roles that start with such a family, where every ; ended a declaration and a url() held no bracket", () => {
+  const { FIXTURES } = require("./helpers");
+  const { readFontsCss } = require("../skills/easycaptionkit/scripts/lib/look");
+  const kit = path.join(dir, "css-as-css");
+  fs.mkdirSync(path.join(kit, "files"), { recursive: true });
+  for (const name of ["brand(1).woff2", "brand(2).woff2", "q;3.woff2", "inter.woff2"]) fs.copyFileSync(path.join(FIXTURES, "inter-latin-400.woff2"), path.join(kit, "files", name));
+  fs.writeFileSync(
+    path.join(kit, "fonts.css"),
+    [
+      '/* fonts of a site, with "quotes", a ; and a } */',
+      '@font-face { font-family: "Brand; Sans"; src: url("files/brand(1).woff2") format("woff2"); font-weight: 700; }',
+      "@font-face { font-family: Brand\\;Two; src: url(files/brand\\(2\\).woff2); }",
+      "@font-face { font-family: 'Quote\\'s'; src: url( 'files/q;3.woff2' ); }",
+      // A hex escape takes the white space after it.
+      '@font-face { font-family: "Br\\61 nd"; src: url("files/inter.woff2"); }',
+      ':root { --font-heading: "Brand; Sans", sans-serif; --font-body: Brand\\;Two, sans-serif; }',
+    ].join("\n"),
+  );
+  const css = readFontsCss(kit);
+  assert.deepEqual(css.faces.map((x) => [x.family, path.basename(x.file), x.weight]), [["Brand; Sans", "brand(1).woff2", [700, 700]], ["Brand;Two", "brand(2).woff2", [400, 400]], ["Quote's", "q;3.woff2", [400, 400]], ["Brand", "inter.woff2", [400, 400]]]);
+  assert.deepEqual(css.roles, { heading: "Brand; Sans", body: "Brand;Two" });
+  assert.deepEqual([css.missing, css.odd], [[], []]);
+  // The look a run takes from it: the heading's family, from its file named with brackets.
+  const look = chooseLook({ fonts: kit });
+  assert.equal(look.family, "Brand; Sans");
+  assert.equal(path.basename(look.faces[0].file), "brand(1).woff2");
+});
+
 test("font names and ranges from other tools cannot end the page's style or a line of captions.ass", () => {
   const { FIXTURES } = require("./helpers");
   const { pageHtml } = require("../skills/easycaptionkit/scripts/lib/render");
