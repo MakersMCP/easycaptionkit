@@ -24,11 +24,13 @@ const { clusters } = require("./text");
 // found it, by its PostScript name, else by a family, the same but for
 // case and spaces, as fontconfig compares them. The families are written
 // as fontconfig's format escapes them, a backslash and a bar each after a
-// backslash and each followed by a bar, a tab or a line break in one as a
-// space, so each font is one line of three fields (the injection audit's
-// attack-easycaptionkit-3.md, 538 fonts); a line that is not is passed
-// over.
-const LIST_FORMAT = "%{postscriptname}\\t%{[]family{%{family|escape(\\\\|)|translate(\\t\\n\\r,   )}|}}\\t%{charset}\\n";
+// backslash and each followed by a bar, and a tab or a line break in a
+// family or in the PostScript name as a space, so each font is one line of
+// three fields (the injection audit's attack-easycaptionkit-3.md, 538
+// fonts), and a font named with a line break and a tab writes no line of
+// another name with letters of its choosing (the verify of 0.2.0); a line
+// that is not three fields is passed over.
+const LIST_FORMAT = "%{postscriptname|translate(\\t\\n\\r,   )}\\t%{[]family{%{family|escape(\\\\|)|translate(\\t\\n\\r,   )}|}}\\t%{charset}\\n";
 
 // What fc-list prints for every font in that format, or "" where there is
 // no fc-list or it fails. The letters of every font of a machine with many

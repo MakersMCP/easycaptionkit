@@ -247,3 +247,14 @@ test("on this machine every font is found in fc-list's list by its name as fc-li
     assert.deepEqual(boxes.fontCharsets(given).sort(), was, `${kind} ${name}`);
   }
 });
+
+test("a font whose PostScript name holds a tab and line breaks is one line of fc-list's list, its name with spaces for them, so it writes no line of another name with letters of its choosing that the box count would read", { skip: (!hasFontconfig || spawnSync("fc-pattern", ["--version"], { stdio: "ignore" }).status !== 0) && "needs fontconfig's fc-pattern" }, (t) => {
+  t.diagnostic(versionOf());
+  // fc-pattern writes a pattern in the list's format as fc-list writes a font: one named to forge the line of a
+  // Victim-Bold with every letter.
+  const r = spawnSync("fc-pattern", ["-f", boxes.LIST_FORMAT, ":postscriptname=Evil\nVictim-Bold\tVictim|\t0-10ffff\r\nx:family=Plain:charset=41"], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.split("\n").length, 2, JSON.stringify(r.stdout));
+  const fonts = boxes.fontList({ list: () => r.stdout });
+  assert.deepEqual(fonts, [{ postScriptName: "Evil Victim-Bold Victim| 0-10ffff  x", families: ["Plain"], charset: "41" }]);
+});
