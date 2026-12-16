@@ -60,6 +60,39 @@ function installText(items) {
 // A name on one line of Markdown or of the terminal, its controls a space
 // and the characters that do not show a ? (text.js shown).
 
+// A name or a word from outside as CAPTIONS.md writes it in a heading, a
+// sentence, a list item or a table (kit lessons 3.18): on one line, as
+// shown() writes it, with a backslash before each character that would
+// start Markdown of its own, a backslash, a backtick, the brackets of a
+// link or an image, the angle brackets of HTML, a comment or an address,
+// emphasis and strikethrough, a heading, a table's cell and an entity, an
+// underscore but between two letters or digits, where it starts no
+// emphasis, and where the text starts, a hyphen, a plus or the dot or
+// bracket after a number, which would start a list. A video named with
+// <!-- hid the rest of CAPTIONS.md in any view that renders it, and a
+// name or a word could add a link, an image, a heading or a cell of its
+// own, as reframekit's md() and musicfit's FIT.md writer keep out. The
+// kit's own words hold none of these, so its sentences read as they did.
+const md = (text) =>
+  shown(text)
+    .replace(/[\\`*[\]<>|#~&]/g, "\\$&")
+    .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_")
+    .replace(/^[-+]/, "\\$&")
+    .replace(/^(\d+)([.)])/, "$1\\$2");
+
+// An address as CAPTIONS.md writes it: in angle brackets as the browser
+// writes it, so it is one link to that address and no more, or as md()
+// writes text where it is no web address or would end the brackets.
+function mdAddress(raw) {
+  try {
+    const url = new URL(String(raw));
+    if (/^https?:$/.test(url.protocol) && !/[\s<>\p{Cc}]/u.test(url.href)) return `<${url.href}>`;
+  } catch {
+    // Not an address.
+  }
+  return md(raw);
+}
+
 // JSON as stdout and the files get it: every character that acts on a
 // terminal or hides in text, which JSON.stringify writes as it is past C0
 // (DEL, the C1 controls, the line and paragraph separators, and the
@@ -344,10 +377,10 @@ function assFontText(f) {
   const look = f.look;
   const m = f.libassFont || null;
   if (!look.family) return { name: "Arial, as captions.ass asks for it by name", more: "" };
-  if (look.from === "fonts.css") return { name: `${look.family} from fonts.css`, more: [f.assFamily && !sameName(f.assFamily, look.family) ? `captions.ass names it ${f.assFamily}, the family name in its file, which players find a font by.` : "", thinner(f)].filter(Boolean).join(" ") };
-  if (m && sameName(m.family, look.family)) return { name: `${look.family}, as installed on this machine`, more: "" };
-  if (m) return { name: look.family, more: `${look.family} was asked for by name, and this machine does not have it: captions.ass is sized for ${m.family}${m.style ? ` ${m.style}` : ""}, which fontconfig gives for that name, so a player with another font for it draws the captions larger or smaller.` };
-  return { name: look.family, more: `${look.family} was asked for by name, and captions.ass is sized for Arial's heights: nothing here says what this machine gives for that name.` };
+  if (look.from === "fonts.css") return { name: `${md(look.family)} from fonts.css`, more: [f.assFamily && !sameName(f.assFamily, look.family) ? `captions.ass names it ${md(f.assFamily)}, the family name in its file, which players find a font by.` : "", thinner(f, "", md)].filter(Boolean).join(" ") };
+  if (m && sameName(m.family, look.family)) return { name: `${md(look.family)}, as installed on this machine`, more: "" };
+  if (m) return { name: md(look.family), more: `${md(look.family)} was asked for by name, and this machine does not have it: captions.ass is sized for ${md(m.family)}${m.style ? ` ${md(m.style)}` : ""}, which fontconfig gives for that name, so a player with another font for it draws the captions larger or smaller.` };
+  return { name: md(look.family), more: `${md(look.family)} was asked for by name, and captions.ass is sized for Arial's heights: nothing here says what this machine gives for that name.` };
 }
 
 // Where a font of fonts.css is, which is on no machine's list of fonts,
@@ -413,7 +446,7 @@ function marginsText(zone) {
 
 // What fontconfig gives for a name libass asks for, as a sentence, or
 // that libass does not say.
-const givenFor = (m) => (m ? `fontconfig, which libass looks fonts up through on Linux, gives ${m.family}${m.style ? ` ${m.style}` : ""} for that name.` : "libass draws with what this machine gives for that name and does not say which font that is.");
+const givenFor = (m) => (m ? `fontconfig, which libass looks fonts up through on Linux, gives ${md(m.family)}${m.style ? ` ${md(m.style)}` : ""} for that name.` : "libass draws with what this machine gives for that name and does not say which font that is.");
 
 // What captions.ass sets in other fonts than its own: the letters its font
 // lacks, each in the font fontconfig gives for it, sized to the same em.
@@ -421,7 +454,7 @@ function fallbackLine(f) {
   const fb = f.assFallbacks || [];
   if (!fb.length) return "";
   const n = fb.reduce((a, b) => a + b.letters, 0);
-  const where = `in ${list(fb.map((x) => x.family))}, which fontconfig gives for ${n === 1 ? "it" : "them"}, at the size that makes ${n === 1 ? "it a" : "them"} ${f.layout.fontPx} px ${n === 1 ? "letter" : "letters"} too.`;
+  const where = `in ${list(fb.map((x) => md(x.family)))}, which fontconfig gives for ${n === 1 ? "it" : "them"}, at the size that makes ${n === 1 ? "it a" : "them"} ${f.layout.fontPx} px ${n === 1 ? "letter" : "letters"} too.`;
   if (setsNone(f)) return `The font has none of the ${plural(n, "letter", "letters")}: captions.ass sets ${n === 1 ? "it" : "them"} ${where}`;
   // Where the video shows boxes too, the font lacks more letters than these.
   return `captions.ass sets ${boxedIn(f) ? "" : "the "}${plural(n, "letter", "letters")} the font lacks ${where}`;
@@ -448,9 +481,9 @@ function fontLines(f) {
   const total = drawn.reduce((a, b) => a + b.glyphs, 0);
   const libass = f.drawnWith === "libass";
   const m = libass ? f.libassFont || null : null;
-  const fill = (fonts) => list(fonts.map((x) => (fonts.length > 1 ? `${x.family} (${x.glyphs})` : x.family)));
+  const fill = (fonts) => list(fonts.map((x) => (fonts.length > 1 ? `${md(x.family)} (${x.glyphs})` : md(x.family))));
   const filled = libass && fallbackLine(f) ? [`  ${fallbackLine(f)}`] : [];
-  const boxed = boxedIn(f) ? [`  ${boxesText(f.boxes, f.drawnWith)}`] : [];
+  const boxed = boxedIn(f) ? [`  ${md(boxesText(f.boxes, f.drawnWith))}`] : [];
   const other = boxed.length ? "other " : "";
   const ofAll = boxed.length ? `of the other ${total}` : `of ${total}`;
   // The letters the fonts drew as a sentence names them, where one is left
@@ -474,7 +507,7 @@ function fontLines(f) {
       if (drawn.length) lines.push(`  Chrome drew ${counted} with ${fill(drawn)}.`);
       return lines;
     }
-    lines.push(`- Font: ${first} ${look.weight}, the first of the common sans fonts easycaptionkit asks for that this machine has.`, ...boxed);
+    lines.push(`- Font: ${md(first)} ${look.weight}, the first of the common sans fonts easycaptionkit asks for that this machine has.`, ...boxed);
     const own = drawn.find((x) => x.family === first);
     const others = drawn.filter((x) => x.family !== first);
     if (others.length) {
@@ -484,12 +517,12 @@ function fontLines(f) {
     lines.push(...lighterLines(look, others));
     return lines;
   }
-  const files = `fonts.css (${look.faces.map((x) => x.name || x.file.split(/[\\/]/).slice(-2).join("/")).join(", ")})`;
+  const files = `fonts.css (${look.faces.map((x) => md(x.name || x.file.split(/[\\/]/).slice(-2).join("/"))).join(", ")})`;
   if (look.from === "machine") {
     if (libass) {
-      if (m && sameName(m.family, look.family)) lines.push(`- Font: ${look.family} ${look.weight}, as installed on this machine.`);
-      else if (m) lines.push(`- Font: ${look.family} ${look.weight} was asked for by name, and this machine does not have it: ${givenFor(m)} Give easyfontkit's folder with --fonts to burn the real font.`);
-      else lines.push(`- Font: ${look.family} ${look.weight}, asked for by name. ${givenFor(m)}`);
+      if (m && sameName(m.family, look.family)) lines.push(`- Font: ${md(look.family)} ${look.weight}, as installed on this machine.`);
+      else if (m) lines.push(`- Font: ${md(look.family)} ${look.weight} was asked for by name, and this machine does not have it: ${givenFor(m)} Give easyfontkit's folder with --fonts to burn the real font.`);
+      else lines.push(`- Font: ${md(look.family)} ${look.weight}, asked for by name. ${givenFor(m)}`);
       lines.push(...boxed, ...filled);
       return lines;
     }
@@ -497,21 +530,21 @@ function fontLines(f) {
     // drew every letter as a box, and its first font is another.
     const absent = !machineHas(f) && (drawn.length ? !drawn.some((x) => drewWith(x, look)) : boxed.length > 0);
     if (absent) {
-      if (boxed.length) lines.push(`- Font: ${look.family} ${look.weight} was asked for by name, and this machine does not have it. Give easyfontkit's folder with --fonts to burn the real font.`, ...boxed, ...(drawn.length ? [`  Chrome drew ${letters} with ${fill(drawn)}.`] : []));
-      else lines.push(`- Font: ${look.family} ${look.weight} was asked for by name, and this machine does not have it, so Chrome drew ${letters} with ${fill(drawn)}. Give easyfontkit's folder with --fonts to burn the real font.`);
+      if (boxed.length) lines.push(`- Font: ${md(look.family)} ${look.weight} was asked for by name, and this machine does not have it. Give easyfontkit's folder with --fonts to burn the real font.`, ...boxed, ...(drawn.length ? [`  Chrome drew ${letters} with ${fill(drawn)}.`] : []));
+      else lines.push(`- Font: ${md(look.family)} ${look.weight} was asked for by name, and this machine does not have it, so Chrome drew ${letters} with ${fill(drawn)}. Give easyfontkit's folder with --fonts to burn the real font.`);
       return lines;
     }
     if (drawn.length && !drawn.some((x) => drewWith(x, look))) {
-      if (boxed.length) lines.push(`- Font: ${look.family} ${look.weight}, as installed on this machine.`, ...boxed, `  ${lacksThem(drawn)}`, ...lighterLines(look, drawn));
-      else lines.push(`- Font: ${look.family} ${look.weight}, as installed on this machine. ${lacksThem(drawn)}`, ...lighterLines(look, drawn));
+      if (boxed.length) lines.push(`- Font: ${md(look.family)} ${look.weight}, as installed on this machine.`, ...boxed, `  ${lacksThem(drawn)}`, ...lighterLines(look, drawn));
+      else lines.push(`- Font: ${md(look.family)} ${look.weight}, as installed on this machine. ${lacksThem(drawn)}`, ...lighterLines(look, drawn));
       return lines;
     }
-    lines.push(`- Font: ${look.family} ${look.weight}, as installed on this machine.`);
+    lines.push(`- Font: ${md(look.family)} ${look.weight}, as installed on this machine.`);
   } else if (libass && variableFace(look) && setsAny(f)) {
     const face = variableFace(look);
-    lines.push(`- Font: ${look.family}, from ${files}. That file holds the weights ${face.weight[0]} to ${face.weight[1]}, and libass draws such a file at its default weight, not at ${look.weight}, so the letters are thinner than Chrome draws them.`);
-  } else lines.push(`- Font: ${look.family} ${look.weight}, from ${files}.`);
-  if (f.assFamily && !sameName(f.assFamily, look.family)) lines.push(`  captions.ass names it ${f.assFamily}, the family name in its file, which libass and the players that read ASS find a font by.`);
+    lines.push(`- Font: ${md(look.family)}, from ${files}. That file holds the weights ${face.weight[0]} to ${face.weight[1]}, and libass draws such a file at its default weight, not at ${look.weight}, so the letters are thinner than Chrome draws them.`);
+  } else lines.push(`- Font: ${md(look.family)} ${look.weight}, from ${files}.`);
+  if (f.assFamily && !sameName(f.assFamily, look.family)) lines.push(`  captions.ass names it ${md(f.assFamily)}, the family name in its file, which libass and the players that read ASS find a font by.`);
   if (libass) lines.push("  libass drew the letters and does not say which font drew each.", ...boxed, ...filled);
   else lines.push(...boxed);
   if (!drawn.length) return lines;
@@ -520,7 +553,7 @@ function fontLines(f) {
   // otherwise.
   const own = drawn.filter((x) => drewWith(x, look));
   const others = drawn.filter((x) => !drewWith(x, look));
-  if (!own.length) lines.push(`  Chrome ${!boxed.length ? "drew no letter" : one ? "did not draw the other letter" : "drew none of the other letters"} with the file of ${look.family}: ${drawn[0].family} drew ${it}.`);
+  if (!own.length) lines.push(`  Chrome ${!boxed.length ? "drew no letter" : one ? "did not draw the other letter" : "drew none of the other letters"} with the file of ${md(look.family)}: ${md(drawn[0].family)} drew ${it}.`);
   else if (!others.length) lines.push(boxed.length ? `  Chrome drew ${one ? "the other letter" : "all the other letters"} with it.` : "  Chrome drew every letter with it.");
   else {
     const mine = own.reduce((a, b) => a + b.glyphs, 0);
@@ -545,7 +578,7 @@ function lighterLines(look, drawn) {
   const listed = (x) => (look.listed || []).some((name) => sameName(name, x.family));
   return drawn
     .filter((x) => !x.custom && LIGHTER.test(x.postScriptName || ""))
-    .map((x) => `  ${x.family} drew its ${plural(x.glyphs, "letter", "letters")} from ${x.postScriptName}, a face lighter than the ${look.weight} asked for, ${listed(x) ? "since Chrome found no bolder face of it on this machine" : "the face the system's fallback gave Chrome for letters no font of the list has"}, so they are thinner than the others.`);
+    .map((x) => `  ${md(x.family)} drew its ${plural(x.glyphs, "letter", "letters")} from ${md(x.postScriptName)}, a face lighter than the ${look.weight} asked for, ${listed(x) ? "since Chrome found no bolder face of it on this machine" : "the face the system's fallback gave Chrome for letters no font of the list has"}, so they are thinner than the others.`);
 }
 
 // The fonts that drew every letter of the captions where the font asked
@@ -582,14 +615,14 @@ function highlightLine(look, style, drawnWith) {
 const STATUS = { open: "an open license", commercial: "a commercial license", unknown: "a license easyfontkit could not tell" };
 
 // What the license section says of fonts that came with this machine.
-const systemFonts = (names) => `${list(names)}, which came with this machine. easycaptionkit has no license facts for ${names.length === 1 ? "it" : "them"}; a system's fonts are licensed with the system.`;
+const systemFonts = (names) => `${list(names.map(md))}, which came with this machine. easycaptionkit has no license facts for ${names.length === 1 ? "it" : "them"}; a system's fonts are licensed with the system.`;
 
 function licenseSection(f) {
   const look = f.look;
   const lines = ["## Font license", ""];
   const l = look.license;
-  const status = l ? (Object.hasOwn(STATUS, l.status) ? STATUS[l.status] : l.status) : "";
-  const read = l ? `easyfontkit read ${l.family} as under ${status}${l.name ? `: ${l.name}` : ""}${l.url ? ` (${l.url})` : ""}` : "";
+  const status = l ? (Object.hasOwn(STATUS, l.status) ? STATUS[l.status] : md(l.status)) : "";
+  const read = l ? `easyfontkit read ${md(l.family)} as under ${status}${l.name ? `: ${md(l.name)}` : ""}${l.url ? ` (${mdAddress(l.url)})` : ""}` : "";
   const libass = f.drawnWith === "libass";
   // A font that drew none of the letters is in no copy of the video: the
   // ones that drew them are, whatever its license.
@@ -599,7 +632,7 @@ function licenseSection(f) {
     const drew = libass ? `captions.ass sets ${which} in` : `Chrome drew ${which} with`;
     // A font asked for by name that this machine has, or one from fonts.css, lacks the letters.
     const lacks = look.from === "fonts.css" || (libass ? f.libassFont && sameName(f.libassFont.family, look.family) : machineHas(f));
-    const lead = read ? `${read}, but no letter of it is in the video` : `No letter of ${look.family} is in the video`;
+    const lead = read ? `${read}, but no letter of it is in the video` : `No letter of ${md(look.family)} is in the video`;
     lines.push(`${lead}, since ${lacks ? "it has none of these letters" : "this machine does not have it"}: ${drew} ${systemFonts(instead)}`);
     return lines;
   }
@@ -609,10 +642,10 @@ function licenseSection(f) {
     const m = libass ? f.libassFont || null : null;
     const filled = libass ? (f.assFallbacks || []).map((x) => x.family) : [];
     const byName = libass && look.from === "machine" && !(m && sameName(m.family, look.family));
-    if (look.from === "fonts.css") lines.push(`fonts.json was not next to fonts.css, so there are no license facts for ${look.family} here.`);
-    else if (byName && m) lines.push(`The captions ask for ${look.family} by name, and this machine does not have it: fontconfig gives ${m.family}, which came with this machine. easycaptionkit has no license facts for it; a system's fonts are licensed with the system.`);
-    else if (byName) lines.push(`The captions ask for ${look.family} by name, and libass draws whatever this machine gives for that name. easycaptionkit has no license facts for it; a system's fonts are licensed with the system, and easyfontkit reads a site's from its own font files.`);
-    else if (look.from === "machine") lines.push(`${look.family} came from this machine by its name. easycaptionkit has no license facts for it; easyfontkit reads them from the site's own font files.`);
+    if (look.from === "fonts.css") lines.push(`fonts.json was not next to fonts.css, so there are no license facts for ${md(look.family)} here.`);
+    else if (byName && m) lines.push(`The captions ask for ${md(look.family)} by name, and this machine does not have it: fontconfig gives ${md(m.family)}, which came with this machine. easycaptionkit has no license facts for it; a system's fonts are licensed with the system.`);
+    else if (byName) lines.push(`The captions ask for ${md(look.family)} by name, and libass draws whatever this machine gives for that name. easycaptionkit has no license facts for it; a system's fonts are licensed with the system, and easyfontkit reads a site's from its own font files.`);
+    else if (look.from === "machine") lines.push(`${md(look.family)} came from this machine by its name. easycaptionkit has no license facts for it; easyfontkit reads them from the site's own font files.`);
     // No font asked for: the one fontconfig gives for Arial, where it sets
     // any letter, and those it gives for the letters that one lacks.
     else if (m || filled.length) lines.push(`The captions use ${systemFonts([...new Set([...(m && setsAny(f) ? [m.family] : []), ...filled])])}`);
@@ -620,13 +653,13 @@ function licenseSection(f) {
     return lines;
   }
   lines.push(`${read}.`);
-  if (l.copyright) lines.push("", `- Copyright: ${l.copyright}`);
-  if (l.maker) lines.push(`- Maker: ${l.maker}`);
-  if (l.basis) lines.push(`- How it was read: ${l.basis}`);
-  if (l.from) lines.push(`- The file came from ${l.from}`);
+  if (l.copyright) lines.push("", `- Copyright: ${md(l.copyright)}`);
+  if (l.maker) lines.push(`- Maker: ${md(l.maker)}`);
+  if (l.basis) lines.push(`- How it was read: ${md(l.basis)}`);
+  if (l.from) lines.push(`- The file came from ${md(l.from)}`);
   if (l.status !== "open") {
-    lines.push("", `Captions burned into a video carry the font's letters into every copy of it, and whether that use is allowed is up to ${l.family}'s license and the license the site holds, not easycaptionkit.`);
-    if (l.free) lines.push(`easyfontkit found ${l.free.family} (${l.free.from}, ${l.free.license}) as the closest free font. To burn it instead, install it on this machine and make the video again with it as the font: ${paramsCode(captionParams(f.rerun, (f.rerun || {}).words, f.out || ".", { font: l.free.family }))}.`);
+    lines.push("", `Captions burned into a video carry the font's letters into every copy of it, and whether that use is allowed is up to ${md(l.family)}'s license and the license the site holds, not easycaptionkit.`);
+    if (l.free) lines.push(`easyfontkit found ${md(l.free.family)} (${md(l.free.from)}, ${md(l.free.license)}) as the closest free font. To burn it instead, install it on this machine and make the video again with it as the font: ${paramsCode(captionParams(f.rerun, (f.rerun || {}).words, f.out || ".", { font: l.free.family }))}.`);
   }
   return lines;
 }
@@ -645,7 +678,7 @@ function readingSection(f) {
   if (!r.fast.length) lines.push("", `No caption goes faster than ${r.limit} characters a second.`);
   else {
     lines.push("", `${plural(r.fast.length, "caption goes", "captions go")} faster than ${r.limit}:`, "");
-    for (const c of r.fast.slice(0, 8)) lines.push(`- ${c.n} at ${clock(c.start)}, ${c.cps} a second: "${c.text}"`);
+    for (const c of r.fast.slice(0, 8)) lines.push(`- ${c.n} at ${clock(c.start)}, ${c.cps} a second: "${md(c.text)}"`);
     if (r.fast.length > 8) lines.push(`- and ${r.fast.length - 8} more, listed in captions.json`);
     // A demo has no speaker: its steps give the times. readSteps in
     // words.js spreads a step's words until the next step with words
@@ -681,8 +714,8 @@ function wordsSection(f) {
   // folder is, which names no source; then the format its words first came
   // in, which that words.json keeps.
   const origin = w.origin && w.origin.format !== "easycaptionkit" ? w.origin : null;
-  const first = origin ? `, first read from ${shown(origin.file)}` : w.firstFormat ? `, first read from ${FORMATS[w.firstFormat] || shown(w.firstFormat)}` : "";
-  lines.push(`${plural(w.count, "word", "words")} from ${shown(w.file)} (${w.about}${first}), ${how}.`);
+  const first = origin ? `, first read from ${md(origin.file)}` : w.firstFormat ? `, first read from ${FORMATS[w.firstFormat] || md(w.firstFormat)}` : "";
+  lines.push(`${plural(w.count, "word", "words")} from ${md(w.file)} (${w.about}${first}), ${how}.`);
   const out = f.out || ".";
   const words = path.join(out, "words.json");
   // The run that reads them is given whole, with the video and the options
@@ -707,7 +740,7 @@ function captionsMarkdown(f) {
   const v = f.output;
   const placeNames = list(f.places.map((z) => z.name));
   const L = f.layout;
-  const lines = [`# Captions for ${shown(f.video.file)}`, ""];
+  const lines = [`# Captions for ${md(f.video.file)}`, ""];
   lines.push(`${plural(f.cues.length, "caption", "captions")} in ${STYLE_WORDS[f.style]}, burned into captioned.mp4 clear of the buttons of ${placeNames}, and the same captions in captions.srt, captions.vtt and captions.ass. Made by ${f.tool}.`);
   lines.push("", "## Files", "", "| File | What it is |", "| --- | --- |");
   lines.push(`| captioned.mp4 | ${v.width}x${v.height}, ${v.fps} fps, ${v.duration} s, H.264 (${v.encoder}), ${soundText(v.audio)} |`);
@@ -733,7 +766,7 @@ function captionsMarkdown(f) {
   lines.push("", ...readingSection(f));
   lines.push("", ...wordsSection(f));
   lines.push("", ...licenseSection(f));
-  if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${shown(n)}`));
+  if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${md(n)}`));
   lines.push("", "## Next", "");
   lines.push(`- Look at sheet.png: ${f.sheet === f.cues.length ? "each caption on its frame" : `${f.sheet} of the ${f.cues.length} captions on their frames, spread over the video; captions.json has the time of every caption`}. Then safe-zones.png.`);
   lines.push(`- ${checkLine(path.join(f.out || ".", "captioned.mp4"))}`);
@@ -749,7 +782,7 @@ const oneLineEach = (lines) => lines.map(shown).join("\n") + "\n";
 
 function subtitlesMarkdown(f) {
   const L = f.layout;
-  const lines = [`# Subtitles from ${shown(f.source.file)}`, ""];
+  const lines = [`# Subtitles from ${md(f.source.file)}`, ""];
   const narrower = L.assMaxChars && L.assMaxChars < L.maxChars;
   lines.push(`${plural(f.cues.length, "caption", "captions")} of up to ${plural(L.lines, "line", "lines")} and ${L.maxChars} characters a line, in ${narrower ? `captions.srt and captions.vtt, and ${plural(L.assCues, "caption", "captions")} of up to ${L.assMaxChars} characters a line in captions.ass` : "captions.srt, captions.vtt and captions.ass"}. The video was not changed. Made by ${f.tool}.`);
   lines.push("", "## Files", "", "| File | What it is |", "| --- | --- |");
@@ -765,7 +798,7 @@ function subtitlesMarkdown(f) {
   const font = assFontText(f);
   const more = [font.more, fallbackLine(f)].filter(Boolean).join(" ");
   lines.push(`At the ${L.position} of the space ${placesLeave(f.places)} free, ${L.fontPx} px letters in ${font.name}${width}.${more ? ` ${more}` : ""} No font goes with these files: a player draws captions.ass with the fonts of its own machine.`, "", ...placesTable(f));
-  if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${shown(n)}`));
+  if (f.notes.length) lines.push("", "## Notes", "", ...f.notes.map((n) => `- ${md(n)}`));
   return oneLineEach(lines);
 }
 
