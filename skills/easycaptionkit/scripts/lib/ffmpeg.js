@@ -139,7 +139,42 @@ function whyFailed({ code, signal, stderr }, who = "it", { video = true } = {}) 
   return lines.pop() || `${who} ended with code ${code} and said nothing`;
 }
 
-// Runs a program to its end, in the folder `cwd` when given. A run that
+// ffmpeg 4.4 to 7 hold the path of a picture their image2 muxer writes in
+// 1024 bytes, and cut a longer one there. Measured with frameAt, which
+// writes with -update 1: ffmpeg 4.4.2 wrote a frame meant for a path of
+// 1024 bytes as zone-frame.pn and one meant for 1033 bytes as zone, each
+// the first 1023 bytes of its path, another name in the same folder, and
+// one meant for a path of 1100 bytes, cut inside a folder's name, into the
+// folder above as a file of that cut name, each ending with 0, where 8.0.1
+// and 9.0.2 wrote each whole. Every picture the kit has ffmpeg write goes
+// through image2 into the run's work folder, which is in the out folder:
+// the frames frameAt takes for sheet.png and safe-zones.png, and the two
+// plainPictures makes without Chrome. So a run into an out folder of 1000
+// or 1100 bytes failed on 4.4.2 at its end, as ffmpeg "found none there",
+// and left a file of a cut name in the out folder, or two folders above
+// it. Such a picture, named in more than PICTURE_PATH_MOST bytes, goes to
+// ffmpeg by its name alone, with ffmpeg started in its folder: the same
+// file whatever the version. No version cut the path of a video it read or
+// wrote, as captioned.mp4 at 1114 bytes, which mov and mp4 open through
+// ffmpeg's own reader of files, and the frames and the caption states
+// ffmpeg reads go by their names from the work folder already.
+const PICTURE_PATH_MOST = 1023;
+
+// The arguments ffmpeg is given for `args`, and the folder it starts in:
+// `cwd`, or the folder of a picture that goes by its name alone. The kit
+// names each picture it writes, after -update 1, by its whole path, which
+// goes as it is where it takes at most PICTURE_PATH_MOST bytes, and else
+// by its name alone, one of the kit's own, ffmpeg started in the picture's
+// folder: the work folder, which plainPictures starts ffmpeg in anyway, to
+// read the frames there by their names.
+function forFfmpeg(args, cwd) {
+  const at = args.indexOf("-update") + 2;
+  if (at < 2 || Buffer.byteLength(args[at]) <= PICTURE_PATH_MOST) return { args, cwd };
+  return { args: args.map((arg, i) => (i === at ? path.basename(arg) : arg)), cwd: path.dirname(args[at]) };
+}
+
+// Runs a program to its end, in the folder `cwd` when given, or in the
+// folder of a picture it writes, which forFfmpeg names. A run that
 // prints nothing for `quiet` ms is stopped, so a stuck ffmpeg is an
 // error, not a hang, unless what `busy` gives, as the size and the time of
 // the file it writes, changed in that time: ffmpeg prints nothing while it
@@ -149,7 +184,8 @@ function whyFailed({ code, signal, stderr }, who = "it", { video = true } = {}) 
 // the system said, or that the folder it was to run in is gone, never the
 // system's code alone: Node throws some of those errors at once and gives
 // the others a moment later.
-function run(binary, args, { quiet = 120_000, onStdout = null, cwd = undefined, busy = null, binary: bytes = false } = {}) {
+function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = undefined, busy = null, binary: bytes = false } = {}) {
+  const { args, cwd } = forFfmpeg(given, asked);
   return new Promise((resolve, reject) => {
     const failed = (err) => {
       if (!/^spawn\b/.test(err.syscall || "")) return err;
@@ -1085,9 +1121,12 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
 }
 
 // One frame of a video at a time, scaled to `width`, as JPEG or PNG.
-// -update 1 writes the name as it is: a % in it is not a frame number.
-// `retag` gives setparams the tags the scaler converts with, as burn does,
-// and `untag`, last, the tags the picture written leaves out.
+// -update 1 writes the name as it is: a % in it is not a frame number. A
+// frame whose path is long goes by its name from its folder (forFfmpeg),
+// so the run names both files by their whole paths: the captioned video
+// in the work folder and the frame there. `retag` gives setparams the tags
+// the scaler converts with, as burn does, and `untag`, last, the tags the
+// picture written leaves out.
 async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "" } = {}) {
   const steps = [...(retag ? [`setparams=${retag}`] : []), ...(width ? [`scale=${width}:-2:flags=lanczos`] : []), ...(untag ? [`setparams=${untag}`] : [])];
   const scale = steps.length ? ["-vf", steps.join(",")] : [];

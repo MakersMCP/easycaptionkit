@@ -1030,6 +1030,92 @@ test("output folders with % ' = , [ ] ; : ? # \\, a line break in their names, a
   }
 });
 
+// ffmpeg 4.4 to 7 cut the path of a picture their image2 muxer writes past
+// 1023 bytes (lib/ffmpeg.js): 4.4.2 wrote a frame meant for a path of 1033
+// bytes to another name in its folder, and one meant for a path of 1100
+// bytes into the folder above, each with exit 0, so a run into an out
+// folder of 1000 or 1100 bytes failed at its end. A picture whose path is
+// longer than 1023 bytes goes to ffmpeg by its name alone, ffmpeg started in
+// its folder. The recorders stand in for ffmpeg and ffprobe as each run
+// goes, and note the longest word it was given that names a picture.
+const noShell = (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "the recorders are shell scripts");
+
+// A folder under `from` whose whole path is `bytes` long, made.
+function deepFolder(from, bytes) {
+  let at = from;
+  let need = bytes - Buffer.byteLength(at);
+  while (need > 0) {
+    let take = need > 202 ? 201 : need;
+    if (need - take === 1) take -= 1;
+    at = path.join(at, "d".repeat(take - 1));
+    need -= take;
+  }
+  fs.mkdirSync(at, { recursive: true });
+  return at;
+}
+
+// Every file under `base`, by its whole path, sorted.
+const filesUnder = (base) =>
+  fs
+    .readdirSync(base, { recursive: true })
+    .map((name) => path.join(base, name))
+    .filter((file) => fs.statSync(file).isFile())
+    .sort();
+
+function recorders(name) {
+  const tools = path.join(h.dir, name);
+  fs.mkdirSync(tools, { recursive: true });
+  const log = path.join(tools, "longest.log");
+  for (const tool of ["ffmpeg", "ffprobe"]) {
+    const real = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+    fs.writeFileSync(path.join(tools, tool), `#!/bin/sh\nn=0\nfor w; do case "$w" in *.png|*.jpg) [ \${#w} -gt $n ] && n=\${#w} ;; esac; done\necho "${tool} $n" >> ${h.sq(log)}\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
+  }
+  return { ffmpeg: path.join(tools, "ffmpeg"), ffprobe: path.join(tools, "ffprobe"), longest: () => fs.readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")) };
+}
+
+test("a frame whose path is longer than 1023 bytes, which ffmpeg 4.4 to 7 cut, is written as that same file, by its name alone from its folder, and one of 1023 bytes by its whole path", { skip: noShell }, async () => {
+  const { frameAt } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const video = h.video({ width: 360, height: 640, seconds: 2 });
+  const base = path.join(h.dir, "long-frames");
+  const tools = recorders("long-frames-bin");
+  const at = (bytes, name) => path.join(deepFolder(path.join(base, String(bytes)), bytes - Buffer.byteLength(name) - 1), name);
+  // At the bound, and past it inside the name and inside a folder's name.
+  const pictures = [at(1023, "zone-frame.png"), at(1024, "zone-frame.png"), at(1100, "sheet-001.png")];
+  assert.deepEqual(pictures.map((p) => Buffer.byteLength(p)), [1023, 1024, 1100]);
+  for (const picture of pictures) assert.equal(await frameAt({ ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe }, video, 1, picture, { width: 240 }), picture);
+  // Each is where it was meant to be, a whole PNG, and nothing else is
+  // anywhere: no file of a cut name.
+  for (const picture of pictures) assert.equal(pngChunks(picture).pop(), "IEND", picture);
+  assert.deepEqual(filesUnder(base), [...pictures].sort());
+  // The picture of 1023 bytes went whole, the others by their names alone.
+  assert.deepEqual(tools.longest(), [["ffmpeg", "1023"], ["ffmpeg", "14"], ["ffmpeg", "13"]]);
+});
+
+test("a run into an out folder of 1100 bytes writes its pictures there whole, those ffmpeg makes without Chrome and the frames it takes for Chrome", { skip: noShell }, function () {
+  const caps = spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout;
+  if (!/ subtitles /.test(caps)) return this.skip("this ffmpeg has no libass");
+  const video = h.video({ width: 360, height: 640, seconds: 2 });
+  const words = h.write("long-out.json", { words: h.evenWords("every picture where it was meant", { start: 0.2, each: 0.2, gap: 0.05 }) });
+  const runs = [["plain", ["--libass"], { CHROME_PATH: "/nonexistent/chrome" }]];
+  if (findChrome()) runs.push(["chrome", [], {}]);
+  for (const [kind, extra, env] of runs) {
+    const base = path.join(h.dir, `long-out-${kind}`);
+    const folder = deepFolder(base, 1100);
+    const tools = recorders(`long-out-${kind}-bin`);
+    const c = caption([video, "--words", words, "--out", folder, ...extra], { env: { ...process.env, ...env, FFMPEG_PATH: tools.ffmpeg, FFPROBE_PATH: tools.ffprobe } });
+    assert.equal(c.drawnWith, kind === "plain" ? "libass" : "chrome");
+    assert.equal(c.notes.some((note) => note.startsWith("ffmpeg made sheet.png and safe-zones.png, plainer")), kind === "plain", c.notes.join(" | "));
+    const names = ["CAPTIONS.md", "captioned.mp4", "captions.ass", "captions.json", "captions.srt", "captions.vtt", "safe-zones.png", "sheet.png", "words.json"];
+    assert.deepEqual(filesUnder(base), names.map((name) => path.join(folder, name)).sort());
+    for (const picture of ["sheet.png", "safe-zones.png"]) assert.equal(pngChunks(path.join(folder, picture)).pop(), "IEND", `${kind}: ${picture}`);
+    // A frame for each caption shown and one for the safe zones, and, without
+    // Chrome, sheet.png and safe-zones.png: each named in 1023 bytes or less.
+    const named = tools.longest().filter(([tool, n]) => tool === "ffmpeg" && n !== "0");
+    assert.ok(named.length >= (kind === "plain" ? 4 : 2), `${kind}: ${named.join("; ")}`);
+    for (const [, n] of named) assert.ok(Number(n) <= 1023, `${kind}: ffmpeg was given a picture's path of ${n} bytes`);
+  }
+});
+
 test("the caption states go to ffmpeg as one animated PNG, each frame at its own millisecond however many come before it", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
   const { statesFrames } = require("../skills/easycaptionkit/scripts/lib/render");
   const { writeApng } = require("../skills/easycaptionkit/scripts/lib/apng");
