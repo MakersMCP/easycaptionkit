@@ -1275,7 +1275,8 @@ test("the runs a report or a refusal gives, the subtitles run, the run to fix a 
     for (const part of ["calc", "PWNED", "$HOME", "%PATH%", "curly"]) assert.ok(runs.every((span) => !span.includes(part)), `${which}: ${part}`);
   }
   assert.equal(spans(texts.caption).filter((span) => commands.has(span)).length, 2, texts.caption);
-  assert.match(texts.keep, /: write them to a new file and run `PRINT --params-once <that file>` from the folder this run was started in, as their paths are given from there$/);
+  // The run is one object: it is written to a new file, its paths given from that folder.
+  assert.match(texts.keep, /: write it to a new file and run `PRINT --params-once <that file>` from the folder this run was started in, as its paths are given from there$/);
   // Nothing in a name ran.
   assert.deepEqual(fs.readdirSync(here).filter((name) => /^(?:PWNED|TICK)/.test(name)), []);
 });

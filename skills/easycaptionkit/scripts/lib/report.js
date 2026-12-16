@@ -285,7 +285,7 @@ const paramsCode = (object) => `\`${paramsJson(object)}\``;
 const runWith = (program) => code(`${program || NPX} --params-once <that file>`);
 // Said once where CAPTIONS.md gives a run, and in a refusal that gives one.
 const runsLine = (program) => `Each run given here is written as its parameters, a JSON object: write it to a new file and run ${runWith(program)} from the folder this run was started in, which reads that file and removes it before any other work. The paths in it are given from that folder.`;
-const makeWith = (program) => `write them to a new file and run ${runWith(program)} from the folder this run was started in, as their paths are given from there`;
+const makeWith = (program) => `write it to a new file and run ${runWith(program)} from the folder this run was started in, as its paths are given from there`;
 
 // launch-film's check of the captioned video, as launch-film 0.4.0 takes
 // it: its parameters, which a reader writes to a new file, and npx with
