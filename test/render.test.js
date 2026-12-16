@@ -498,9 +498,17 @@ test("a full range video, as some phones and screen recorders write it, stays in
   assert.equal(prepareChain({ ...plainVideo, color: { range: "pc" } }), "scale=in_range=pc:out_range=pc,format=yuv420p");
   assert.equal(prepareChain({ ...plainVideo, sar: 4 / 3, color: { range: "pc" } }), "scale=720:1280:in_range=pc:out_range=pc,setsar=1,format=yuv420p");
   const full = out("full-range-src.mp4");
-  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:v", "libx264", "-pix_fmt", "yuvj420p", "-preset", "veryfast", "-c:a", "aac", "-shortest", "-color_primaries", "1", "-color_trc", "1", "-colorspace", "1", full]);
-  // The raw values of a corner of a frame, which no caption covers, in the file's own pixel format.
-  const raw = (file) => [...spawnSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-i", file, "-frames:v", "1", "-vf", "crop=2:2:60:60", "-f", "rawvideo", "-"], { maxBuffer: 1 << 20 }).stdout];
+  // On one thread, as x264 makes another picture with the CPUs it is given and the load on them (16 encodes at once
+  // gave 12 pictures, on one thread each one), so the source is the same on every machine and every run.
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuvj420p", "-preset", "veryfast", "-c:a", "aac", "-shortest", "-color_primaries", "1", "-color_trc", "1", "-colorspace", "1", full]);
+  // The averages of Y, U and V over a 16 by 16 block of a frame that no caption covers, from the raw values in the
+  // file's own pixel format, 4:2:0, so an 8 by 8 block of each of U and V.
+  const block = (file) => {
+    const bytes = [...spawnSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-i", file, "-frames:v", "1", "-vf", "crop=16:16:56:56", "-f", "rawvideo", "-"], { maxBuffer: 1 << 20 }).stdout];
+    assert.equal(bytes.length, 384, file);
+    const mean = (from, to) => bytes.slice(from, to).reduce((sum, value) => sum + value, 0) / (to - from);
+    return [mean(0, 256), mean(256, 320), mean(320, 384)];
+  };
   const words = h.write("full-range-words.json", { words: h.evenWords("full range stays full", { start: 0.2 }) });
   const libass = / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
   for (const [name, args] of [["full-range-libass", ["--libass"]], ["full-range-chrome", []]]) {
@@ -508,10 +516,10 @@ test("a full range video, as some phones and screen recorders write it, stays in
     caption([full, "--words", words, ...args, "--out", out(name)], { env: { ...process.env, ...(args.length ? { CHROME_PATH: "/nonexistent/chrome" } : {}) } });
     const result = path.join(out(name), "captioned.mp4");
     assert.equal(h.probe(result).streams.find((s) => s.codec_type === "video").color_range, "pc", name);
-    const [before, after] = [raw(full), raw(result)];
-    assert.equal(after.length, before.length, name);
-    // x264 at CRF 18 moves a value by a step or two; TV range would move a Y of 76 to 81 and a V of 255 to 240.
-    before.forEach((value, i) => assert.ok(Math.abs(after[i] - value) <= 3, `${name}: ${before} became ${after}`));
+    const [before, after] = [block(full), block(result)];
+    // x264 at CRF 18 moves these averages by less than half a step, on any number of CPUs; the picture taken to TV
+    // range moves Y by 5 steps, U by 10 and V by 7.
+    before.forEach((value, i) => assert.ok(Math.abs(after[i] - value) <= 2, `${name}: Y, U and V ${before.map((v) => v.toFixed(2))} became ${after.map((v) => v.toFixed(2))}`));
   }
 });
 
