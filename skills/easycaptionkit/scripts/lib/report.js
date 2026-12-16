@@ -10,6 +10,7 @@ const { variableFace, sameName } = require("./look");
 const { onPath } = require("./ffmpeg");
 const { facesAt } = require("./subtitles");
 const { FORMATS } = require("./words");
+const { shown } = require("./text");
 const version = require("./version");
 
 const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
@@ -56,22 +57,23 @@ function installText(items) {
   const font = letters.every((c) => CJK.test(c)) ? "Noto Sans CJK (fonts-noto-cjk on Debian and Ubuntu)" : `a Noto font for ${letters.length === 1 ? "its" : "their"} script`;
   return `Install a font that has ${them}, such as ${font}, or give --fonts an easyfontkit folder whose font has ${them}, and run again.`;
 }
-// A name on one line of Markdown or of the terminal: its control
-// characters become a space, as a line break in it would end a heading or
-// a list item, or start a line of its own in a message, and an escape
-// would be a sequence the terminal acts on, as one that sets its title.
-const shown = (name) => String(name).replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ");
+// A name on one line of Markdown or of the terminal, its controls a space
+// and the characters that do not show a ? (text.js shown).
 
-// JSON as stdout gets it: every character that acts on a terminal or hides
-// in text, which JSON.stringify writes as it is past C0 (DEL, the C1
-// controls, the line and paragraph separators, the direction marks,
-// embeddings, overrides and isolates, the zero width characters and the
-// byte order mark), written as a \u escape, as JSON's own rules allow, so
-// the value reads back the same and a name in it sets no title and turns
-// no text around (kit lessons 3.18), as voiceoverfit's lib/json.js writes
-// it. A refusal of a value from the parameters is written so, a value of
-// any character, as are a dry run's and a run's JSON.
-const HIDES = /[\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]|\udb40[\udc00-\udc7f]/g;
+// JSON as stdout and the files get it: every character that acts on a
+// terminal or hides in text, which JSON.stringify writes as it is past C0
+// (DEL, the C1 controls, the line and paragraph separators, and the
+// characters that do not show, kit lessons 3.18 lists them: the direction
+// marks, embeddings, overrides and isolates, the zero width characters,
+// the byte order mark, Unicode's tags and the other default ignorable
+// characters, the interlinear annotation characters and the format
+// controls of Egyptian hieroglyphs), written as a \u escape, as JSON's own
+// rules allow, so the value reads back the same and a name in it sets no
+// title and turns no text around, as voiceoverfit's lib/json.js writes it.
+// A refusal of a value from the parameters is written so, a value of any
+// character, as are a dry run's and a run's JSON, and captions.json and
+// words.json.
+const HIDES = /[\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}]/gu;
 const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
 
 // Text for a terminal: every character that acts on it or hides in text,

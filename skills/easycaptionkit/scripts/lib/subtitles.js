@@ -8,7 +8,7 @@
 // ffmpeg's ass filter draws them close to the burned ones.
 
 const { cueLines } = require("./cues");
-const { width, clusters, ARABIC, RTL } = require("./text");
+const { width, clusters, shown, ARABIC, RTL } = require("./text");
 const { readFont, loadFont, assScale } = require("./fontfile");
 
 const pad = (n, size = 2) => String(n).padStart(size, "0");
@@ -33,11 +33,10 @@ function srt(cues) {
 }
 
 const escapeVtt = (text) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-// A line break ends a NOTE, so none goes in one.
-const oneLine = (text) => String(text).replace(/[\u0000-\u001f\u007f]+/g, " ");
-
+// A line break ends a NOTE, so none goes in one, nor any other control
+// character or one that does not show (text.js shown).
 function vtt(cues, { note = "" } = {}) {
-  const head = note ? `WEBVTT\n\nNOTE ${oneLine(note).replace(/-->/g, "->")}\n` : "WEBVTT\n";
+  const head = note ? `WEBVTT\n\nNOTE ${shown(note).replace(/-->/g, "->")}\n` : "WEBVTT\n";
   return `${head}\n${cues.map((cue, i) => `${i + 1}\n${clock(cue.start, ".")} --> ${clock(cue.end, ".")}\n${cue.lines.map(escapeVtt).join("\n")}\n`).join("\n")}`;
 }
 
@@ -99,8 +98,11 @@ const arialAdvance = (c) => (c.length === 1 && c >= " " && c <= "~" ? ARIAL_BOLD
 const ARIAL = { scale: (1854 + 434) / 2048, advance: arialAdvance, has: (c) => Number.isFinite(arialAdvance(c)), from: "Arial", family: "" };
 
 // A name a Style line can carry: it ends at a line break and its fields
-// at commas.
-const styleName = (name) => Boolean(name) && !/[\u0000-\u001f\u007f,]/.test(name);
+// at commas, and it holds no control character, C1 among them, and no
+// character that does not show (kit lessons 3.18), which no file a run
+// writes holds raw: a fallback font so named is not named in a tag, and
+// libass picks its own.
+const styleName = (name) => Boolean(name) && !/[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point},]/u.test(name);
 
 // The font captions.ass names, as libass will make it: { scale, advance,
 // has, from, family }. scale is the ASS size whose em is one pixel,
@@ -378,8 +380,10 @@ function ass(cues, words, { states, style, look, place, title = "", level = 1, s
   const thick = Math.max(4, Math.round(place.fontPx * 0.16));
   const on = patch ? `{\\1c${assTag(paint(dimmed(look.highlightInk, level)))}\\3c${lit}\\bord${thick}}` : `{\\1c${lit}}`;
   const off = patch ? `{\\1c${plain}\\3c${assTag("#000000")}\\bord${border}}` : `{\\1c${plain}}`;
-  // A Style line ends at a line break and its fields at commas.
-  const family = (font.family || look.family || "Arial").replace(/[\u0000-\u001f\u007f,]/g, " ");
+  // A Style line ends at a line break and its fields at commas; a control
+  // character is a space and a character that does not show a ?, as
+  // CAPTIONS.md names the family (text.js shown).
+  const family = shown(font.family || look.family || "Arial").replace(/,/g, " ");
   // A run of letters the font lacks goes in the font given for them, at
   // the size that gives it the same em, and back after; where the name of
   // the font cannot go in an override tag, the letters stay as they are.
@@ -396,7 +400,7 @@ function ass(cues, words, { states, style, look, place, title = "", level = 1, s
   const head = [
     "[Script Info]",
     `; Written by ${look.tool}. The same captions as the burned ones, with the same look where ASS allows it.`,
-    ...(title ? [`Title: ${title.replace(/[\u0000-\u001f\u007f]+/g, " ")}`] : []),
+    ...(title ? [`Title: ${shown(title)}`] : []),
     "ScriptType: v4.00+",
     `PlayResX: ${W}`,
     `PlayResY: ${H}`,

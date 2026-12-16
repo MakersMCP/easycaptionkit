@@ -272,7 +272,7 @@ function build(r) {
   }
   if (raw.font !== undefined) {
     options.font = raw.font.trim().replace(/^["']|["']$/g, "");
-    if (!options.font || options.font.length > 100 || /[\u0000-\u001f\u007f;{}<>]/.test(options.font)) throw new Error("--font takes a font family name, like Inter");
+    if (!options.font || options.font.length > 100 || /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point};{}<>]/u.test(options.font)) throw new Error("--font takes a font family name, like Inter");
   }
   for (const key of PATHS) if (raw[key] !== undefined) options[key] = raw[key];
   if (options.help || options.version) return options;

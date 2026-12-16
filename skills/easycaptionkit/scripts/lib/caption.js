@@ -200,6 +200,24 @@ const MOST_TIMELINE = 4 * 1024 * 1024;
 
 // A file's bytes, read only while they are no more than `most`: { bytes },
 // { big: true } when it holds more, or { error } when it cannot be read.
+// launch-film's timeline as the copy next to captioned.mp4 holds it: its
+// bytes as they are, unless they hold a control character but the tab and
+// the line breaks, DEL, a C1 control or a character that does not show,
+// which no file a run writes holds raw (kit lessons 3.18): then the same
+// JSON with those written as \u escapes, which launch-film reads as the
+// same values, or no copy, where it is no JSON. 0.1.7's copy held them as
+// the file next to the film did.
+const TIMELINE_RAW = /[\u{0}-\u{8}\u{b}\u{c}\u{e}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}]/u;
+function timelineCopy(bytes) {
+  const text = bytes.toString("utf8");
+  if (!TIMELINE_RAW.test(text)) return bytes;
+  try {
+    return `${toJson(JSON.parse(text.replace(/^\u{feff}/u, "")), 2)}\n`;
+  } catch {
+    return null;
+  }
+}
+
 function bytesOf(file, most) {
   let fd;
   try {
@@ -1192,10 +1210,12 @@ async function captionVideo(videoFile, options) {
     // copies.
     const names = ["captioned.mp4", "captions.ass"];
     const found = copyTimeline ? bytesOf(timeline, MOST_TIMELINE) : {};
-    if (found.bytes) {
-      fs.writeFileSync(path.join(run.work, "captioned.timeline.json"), found.bytes);
+    const copy = found.bytes ? timelineCopy(found.bytes) : null;
+    if (copy) {
+      fs.writeFileSync(path.join(run.work, "captioned.timeline.json"), copy);
       names.push("captioned.timeline.json");
-    } else if (found.big) notes.push(tooBig(Number((statOf(timeline) || { size: 0 }).size)));
+    } else if (found.bytes) notes.push(`${shown(path.basename(timeline))}, next to the video, holds control characters or characters that do not show and is no JSON, so it was not copied as captioned.timeline.json.`);
+    else if (found.big) notes.push(tooBig(Number((statOf(timeline) || { size: 0 }).size)));
     else if (found.error && found.error.code !== "ENOENT") notes.push(`${shown(path.basename(timeline))}, next to the video, could not be read (${{ EACCES: "permission denied", EPERM: "permission denied" }[found.error.code] || shown(found.error.message)}), so it was not copied as captioned.timeline.json.`);
     fs.writeFileSync(path.join(run.work, "captions.srt"), srt(cues));
     fs.writeFileSync(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(options.words)}` }));
@@ -1278,9 +1298,9 @@ async function captionVideo(videoFile, options) {
     fs.writeFileSync(path.join(run.work, "CAPTIONS.md"), captionsMarkdown(facts));
     names.push("CAPTIONS.md");
     const files = writtenFiles(run.work, names);
-    fs.writeFileSync(path.join(run.work, "words.json"), JSON.stringify(wordsJson(words, read, files, first, video.duration), null, 2) + "\n");
+    fs.writeFileSync(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, video.duration), 2) + "\n");
     const json = captionsJson({ ...facts, files: { ...files, ...writtenFiles(run.work, ["words.json"]) } });
-    fs.writeFileSync(path.join(run.work, "captions.json"), JSON.stringify(json, null, 2) + "\n");
+    fs.writeFileSync(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
     names.push("words.json", "captions.json");
     await heard();
     finish(run, names, { view });
@@ -1502,9 +1522,9 @@ async function makeSubtitles(wordsFile, options) {
     };
     fs.writeFileSync(path.join(run.work, "CAPTIONS.md"), subtitlesMarkdown(facts));
     const files = writtenFiles(run.work, ["captions.srt", "captions.vtt", "captions.ass", "CAPTIONS.md"]);
-    fs.writeFileSync(path.join(run.work, "words.json"), JSON.stringify(wordsJson(words, read, files, first, end), null, 2) + "\n");
+    fs.writeFileSync(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, end), 2) + "\n");
     const json = captionsJson({ ...facts, files: { ...files, ...writtenFiles(run.work, ["words.json"]) } });
-    fs.writeFileSync(path.join(run.work, "captions.json"), JSON.stringify(json, null, 2) + "\n");
+    fs.writeFileSync(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
     await heard();
     finish(run, ["captions.srt", "captions.vtt", "captions.ass", "words.json", "captions.json", "CAPTIONS.md"], { stale: false, view });
     return { dir, captions: json, facts };

@@ -123,9 +123,13 @@ const rank = (role) => {
 
 // Font names and ranges come from fonts.css and brand.json, which other
 // tools read from websites, and they end up in the page that draws the
-// captions and in captions.ass. A family name holds no control characters
-// and no < or >; a unicode-range is U+ ranges and nothing else.
-const fontName = (name) => typeof name === "string" && name.length <= 200 && !/[\u0000-\u001f\u007f<>]/.test(name);
+// captions and in captions.ass. A family name holds no control character,
+// C1 among them, no line or paragraph separator, no character that does
+// not show (kit lessons 3.18: a bidi control, a zero width character, a
+// tag and the like, which turned the name around or hid letters in
+// CAPTIONS.md and captions.ass) and no < or >; a unicode-range is U+
+// ranges and nothing else.
+const fontName = (name) => typeof name === "string" && name.length <= 200 && !/[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}<>]/u.test(name);
 const RANGE = /^U\+[0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?(?:\s*,\s*U\+[0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?)*$/i;
 
 // What a name that is no file or folder is: a pipe, a device or a socket.

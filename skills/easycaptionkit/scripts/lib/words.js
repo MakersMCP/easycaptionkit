@@ -15,7 +15,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { width, SPACELESS } = require("./text");
+const { width, SPACELESS, withoutHidden } = require("./text");
 const { readAtMost, readAtMostLater, jsonShape, jsonProblem, sizeText } = require("./files");
 
 // The SHA-256 of the words of a words.json, as JSON: a words.json says
@@ -202,12 +202,19 @@ const numberOf = (value) => (value !== null && typeof value === "object" ? NaN :
 
 // ─── the list every reader returns ────────────────────────────────────────
 
-// Text on one line, its control characters out and each run of spaces and
-// line breaks one space. A space that is one already stays as it is, so a
-// line of millions of words is not made again a word at a time.
+// Text on one line, its control characters out (C0, DEL and C1, a next
+// line, U+0085, a space as a line break is) and each run of spaces and line
+// breaks one space, without the characters that do not show (kit lessons
+// 3.18, text.js withoutHidden), which turned a caption around in the
+// video, in captions.srt, captions.vtt and captions.ass and in a player
+// that shows them, or hid words in them, and went into words.json and
+// captions.json as they were: the words keep the letters the user wrote.
+// A space that is one already stays as it is, so a line of millions of
+// words is not made again a word at a time.
+const HIDDEN_ANY = /[\p{Default_Ignorable_Code_Point}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}]/u;
+const visibleText = (text) => (HIDDEN_ANY.test(text) ? withoutHidden(text) : text);
 function cleanText(text) {
-  return textOf(text)
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "")
+  return visibleText(textOf(text).replace(/\u{85}/gu, " ").replace(/[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}]/gu, ""))
     .replace(/\s{2,}|[^\S ]/g, " ")
     .trim();
 }
@@ -366,10 +373,15 @@ const rollingNote = (left) => (left ? [`The file repeats the line before at the 
 // split by the language's own word segmenter.
 const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
 // What cleanText leaves between its spaces: a run of anything but the
-// spaces and line breaks it turns into one, as it takes out the control
-// characters, the carriage return among them, rather than space them.
-const PIECES = /[\S\v\f\r]+/g;
-const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
+// spaces and line breaks it turns into one, a next line among them, as it
+// takes out the other control characters, the carriage return among them,
+// rather than space them.
+// One class, not two in a group, so a piece of a million characters takes
+// no stack: every character but the tab, the line feed, the spaces and the
+// line and paragraph separators JavaScript takes for white space (\s but
+// \v, \f and \r) and the next line.
+const PIECES = /[^\u{9}\u{a}\u{20}\u{a0}\u{1680}\u{2000}-\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}\u{85}]+/gu;
+const CONTROL = /[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}]/gu;
 // A word longer than a run takes, or more words or characters than it
 // takes, in this text and the ones `read` counted before it, stops the
 // reading here, before a word is measured. The text is walked a piece at
@@ -379,7 +391,7 @@ function splitWords(text, read = tally()) {
   const out = [];
   const raw = textOf(text);
   for (const found of raw.matchAll(PIECES)) {
-    const piece = found[0].replace(CONTROL, "");
+    const piece = visibleText(found[0].replace(CONTROL, ""));
     if (!piece) continue;
     if (!/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u.test(piece)) {
       if (piece.length > LONGEST_WORD) throw tooLong(piece.length);
