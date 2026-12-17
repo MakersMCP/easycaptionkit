@@ -44,18 +44,32 @@ function pathText(env, platform) {
   return String((key && env[key]) ?? "");
 }
 
+// On Windows a folder or a path from the root of a drive left unnamed, as
+// \tools, is read by the system from the drive of the folder the program
+// starts in, which can be another than the one the kit looked on: it is
+// made whole here, on the drive of the folder the kit runs in (`cwd`), as
+// path.win32.resolve makes it there, so the program started is the one the
+// kit found. Where that folder has no drive, as on a system that only
+// stands in for Windows, it is left as it is.
+function onDrive(dir, platform, cwd) {
+  if (platform !== "win32" || !/^[\\/](?![\\/])/.test(dir)) return dir;
+  const { root } = path.win32.parse(path.win32.resolve(cwd));
+  return root.length > 1 ? path.win32.resolve(root, dir) : dir;
+}
+
 // The folders a bare name is looked for in: PATH's absolute folders, in
 // their order. On Windows a folder may stand in double quotes, and one from
-// the root of the current drive, as \tools, is absolute too, as it is read
-// from that root and not from the folder a program starts in.
-// PATH's entries are divided by the delimiter of the system this runs on,
-// or, judged for another platform, by that platform's.
-function folders({ env = process.env, platform = process.platform } = {}) {
+// the root of a drive left unnamed is made whole on the drive of the folder
+// the kit runs in (onDrive). PATH's entries are divided by the delimiter of
+// the system this runs on, or, judged for another platform, by that
+// platform's.
+function folders({ env = process.env, platform = process.platform, cwd = process.cwd() } = {}) {
   const p = pathOf(platform);
   return pathText(env, platform)
     .split(platform === process.platform ? path.delimiter : p.delimiter)
     .map((dir) => (platform === "win32" ? dir.trim().replace(/^"(.*)"$/, "$1") : dir))
-    .filter((dir) => dir && p.isAbsolute(dir));
+    .filter((dir) => dir && p.isAbsolute(dir))
+    .map((dir) => onDrive(dir, platform, cwd));
 }
 
 // The extensions of PATHEXT, in its order, in lower case.
@@ -84,8 +98,8 @@ function inFolder(dir, name, platform) {
 
 // Each place a bare name is looked for, in order: every name of it
 // (namesOf) in every folder (folders).
-function placesOf(name, { env = process.env, platform = process.platform } = {}) {
-  return folders({ env, platform }).flatMap((dir) => namesOf(name, { env, platform }).map((each) => inFolder(dir, each, platform)));
+function placesOf(name, { env = process.env, platform = process.platform, cwd = process.cwd() } = {}) {
+  return folders({ env, platform, cwd }).flatMap((dir) => namesOf(name, { env, platform }).map((each) => inFolder(dir, each, platform)));
 }
 
 // Whether the system would start `file`: a file that is there, not a
@@ -117,14 +131,14 @@ const DEFAULT = (platform) => (file) => runnable(file, platform);
 // its places (placesOf) that `accept` takes, by default the first the system
 // would start (runnable). A kit that judges a program more closely, as one
 // whose interpreter is not there, gives its own `accept`.
-function findProgram(name, { env = process.env, platform = process.platform, accept = null } = {}) {
+function findProgram(name, { env = process.env, platform = process.platform, accept = null, cwd = process.cwd() } = {}) {
   const test = accept || DEFAULT(platform);
   const key = accept || DEFAULT;
   if (!found.has(key)) found.set(key, new Map());
   const kept = found.get(key);
-  const at = [name, platform, pathText(env, platform), platform === "win32" ? extensions(env).join(";") : ""].join("\0");
+  const at = [name, platform, folders({ env, platform, cwd }).join("\0"), platform === "win32" ? extensions(env).join(";") : ""].join("\0");
   if (kept.has(at)) return kept.get(at);
-  const file = placesOf(name, { env, platform }).find(test) || null;
+  const file = placesOf(name, { env, platform, cwd }).find(test) || null;
   if (file) kept.set(at, file);
   return file;
 }
@@ -140,19 +154,21 @@ function forgetPrograms() {
 // whole path, else the one its bare name finds; { relative: true } for a
 // path with a folder in it that is not whole, which is refused, as it would
 // be read from whatever folder the program starts in; { missing: true } for
-// a bare name found in no folder of PATH. On Windows a whole path is the
-// first of its names that is there (namesOf), as the system starts it, else
-// the path as it is.
-function programPath(value, { env = process.env, platform = process.platform, accept = null } = {}) {
+// a bare name found in no folder of PATH. On Windows a whole path from the
+// root of a drive left unnamed is made whole on the drive of the folder the
+// kit runs in (onDrive), and is then the first of its names that is there
+// (namesOf), as the system starts it, else the path as it is.
+function programPath(value, { env = process.env, platform = process.platform, accept = null, cwd = process.cwd() } = {}) {
   const text = String(value);
   if (isBare(text, platform)) {
-    const file = findProgram(text, { env, platform, accept });
+    const file = findProgram(text, { env, platform, accept, cwd });
     return file ? { file } : { missing: true };
   }
   const p = pathOf(platform);
   if (!p.isAbsolute(text)) return { relative: true };
   if (platform !== "win32") return { file: text };
-  return { file: namesOf(text, { env, platform }).find((each) => fs.existsSync(each)) || text };
+  const whole = onDrive(text, platform, cwd);
+  return { file: namesOf(whole, { env, platform }).find((each) => fs.existsSync(each)) || whole };
 }
 
 module.exports = { findProgram, programPath, placesOf, folders, namesOf, runnable, isBare, forgetPrograms };

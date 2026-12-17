@@ -117,6 +117,23 @@ test("on Windows, the folder a program starts in is never looked in, nor ., an e
   assert.deepEqual(namesOf("ffmpeg", { env, platform: "darwin" }), ["ffmpeg"]);
 });
 
+// libuv reads a folder or a path from the root of a drive left unnamed, as
+// \tools, from the drive of the folder a program starts in, which can be
+// another than the kit's: b8b180d took it as whole as it was. It is made
+// whole on the drive of the folder the kit runs in, where the kit looks.
+test("on Windows a folder or a setting from the root of a drive left unnamed is made whole on the drive of the folder the kit runs in, or on its share, before it is looked in or returned", () => {
+  const env = { Path: `\\tools;C:\\bin;"\\quoted";\\\\srv\\share\\bin;/forward`, PATHEXT: ".EXE" };
+  const at = (cwd) => ({ env, platform: "win32", cwd });
+  assert.deepEqual(folders(at("D:\\work\\film")), ["D:\\tools", "C:\\bin", "D:\\quoted", "\\\\srv\\share\\bin", "D:\\forward"]);
+  assert.deepEqual(folders(at("\\\\host\\films\\a")), ["\\\\host\\films\\tools", "C:\\bin", "\\\\host\\films\\quoted", "\\\\srv\\share\\bin", "\\\\host\\films\\forward"]);
+  assert.deepEqual(placesOf("ffmpeg", at("E:\\x")), ["E:\\tools\\ffmpeg.exe", "C:\\bin\\ffmpeg.exe", "E:\\quoted\\ffmpeg.exe", "\\\\srv\\share\\bin\\ffmpeg.exe", "E:\\forward\\ffmpeg.exe"]);
+  assert.deepEqual(programPath("\\tools\\ffmpeg.exe", at("D:\\work")), { file: "D:\\tools\\ffmpeg.exe" });
+  assert.deepEqual(programPath("/tools/ffmpeg", at("D:\\work")), { file: "D:\\tools\\ffmpeg" });
+  // A path with its drive, and a share's, are whole as they are.
+  assert.deepEqual(programPath("C:\\tools\\ffmpeg.exe", at("D:\\work")), { file: "C:\\tools\\ffmpeg.exe" });
+  assert.deepEqual(programPath("\\\\srv\\share\\ffmpeg.exe", at("D:\\work")), { file: "\\\\srv\\share\\ffmpeg.exe" });
+});
+
 test("a setting that names a program is taken as a whole path, a bare name in it is looked up as the program's own name is, and a relative path in it is refused, as the folder it is read from would be the one the program starts in", { skip: posix }, () => {
   forgetPrograms();
   const dir = tmp();
