@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
-const { findProgram } = require("./program");
+const { findProgram, folders } = require("./program");
 const { track, trackFolder, untrackFolder, kill, sleep } = require("./running");
 
 // The end of each message that says no Chrome draws here: libass draws
@@ -56,6 +56,16 @@ const CHROME = {
     return listed.filter(Boolean).map((file) => ({ file, name: "Chrome", where: "installed on this machine" }));
   },
   ask: process.platform !== "win32",
+  // Asked its version as it is started to draw (see browserEnv()).
+  startIn: () => {
+    let dir;
+    try {
+      dir = fs.mkdtempSync(path.join(os.tmpdir(), "easycaptionkit-ask-"));
+    } catch (err) {
+      throw Object.assign(new Error(tempProblem() || `Chrome could not be asked its version: no folder could be made for it in ${os.tmpdir()} (${err.message})`), { unusable: true });
+    }
+    return { env: browserEnv(), cwd: dir, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  },
   none: `easycaptionkit needs Chrome to draw the captions, and none was found. Install Google Chrome or Chromium, or set CHROME_PATH to one. ${LIBASS}`,
   advice: {
     variable: `Set CHROME_PATH to a Chrome that runs, or unset it and install Google Chrome or Chromium. ${LIBASS}`,
@@ -63,6 +73,23 @@ const CHROME = {
     late: `Run easycaptionkit again. ${LIBASS}`,
   },
 };
+
+// The environment Chrome starts with: the run's own, with only the whole
+// folders of PATH on PATH (program.js folders()), and `more`. Chrome, or a
+// wrapper in its place, as Ubuntu's google-chrome is a script that starts
+// readlink, dirname, mkdir and cat by their names, looks a program up on
+// the PATH it is given, and an empty entry, "." or another relative one
+// stands for the folder it starts in: a program of that name put there ran
+// in its place. It starts in a folder of the run's own too, never the
+// folder the user runs the kit from, which can hold files downloaded from
+// anywhere: the profile as it draws, a folder made for the asking as it is
+// asked its version.
+function browserEnv(more = {}) {
+  const env = { ...process.env, ...more };
+  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
+  env.PATH = folders().join(path.delimiter);
+  return env;
+}
 
 // The Chrome a run would take, by what is at its place alone, not run, or
 // "" where there is none.
@@ -369,7 +396,7 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   let child;
   const stop = () => stopChrome(child, profile);
   try {
-    child = track(spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], env: { ...process.env, TMPDIR: temp, CHROME_CONFIG_HOME: path.join(profile, "config") } }), stop);
+    child = track(spawn(chrome, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], cwd: profile, env: browserEnv({ TMPDIR: temp, CHROME_CONFIG_HOME: path.join(profile, "config") }) }), stop);
   } catch (err) {
     drop();
     throw refused(err);

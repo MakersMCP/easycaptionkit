@@ -180,12 +180,13 @@ function barred(file) {
 // What `file` did when run with `args`, given `limit` milliseconds: { code,
 // signal, stdout, stderr }, { late: true } when it gave no answer in that
 // time and was stopped (see late()), or { err } when the system did not
-// start it. What it printed is kept up to `cap` bytes.
-function ask(file, args, { limit = LIMIT, cap = 1 << 20 } = {}) {
+// start it. What it printed is kept up to `cap` bytes. `env` and `cwd`,
+// where given, are the environment and the folder it starts with.
+function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = undefined } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"] }));
+      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) }));
     } catch (err) {
       resolve({ err });
       return;
@@ -385,7 +386,15 @@ async function walk(spec, places, limit, { alone = false } = {}) {
     let seen = barred(place.file);
     if (!seen) {
       if (spec.ask === false) return { found: place, stdout: "" };
-      const r = await ask(place.file, spec.args, { limit, cap: 1 << 16 });
+      // A program `spec` starts with an environment and in a folder of
+      // its own (startIn), as Chrome is, is asked so too.
+      const start = spec.startIn ? spec.startIn() : null;
+      let r;
+      try {
+        r = await ask(place.file, spec.args, { limit, cap: 1 << 16, ...(start ? { env: start.env, cwd: start.cwd } : {}) });
+      } finally {
+        if (start) start.done();
+      }
       if (r.err && Object.hasOwn(SHORT, r.err.code)) throw short(spec.name, r.err);
       if (r.late) throw late(spec, place, "its version", limit);
       if (answered(spec, r)) return { found: place, stdout: r.stdout };

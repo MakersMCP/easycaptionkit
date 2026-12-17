@@ -237,15 +237,15 @@ test("the parameters refuse with exit 2, in a flag's words and on one line, what
   assert.equal(first(long.stderr), `easycaptionkit: --highlight takes a color like #ffd23f, not ${"9".repeat(100)}...`);
 });
 
-test("the parameters hold every path to 4096 bytes and the places to 1024 bytes, as text or as a list, refused with exit 2 before any work, on the command line too", () => {
+test("the parameters hold every path to its bound, 4095 bytes for a file, and the places to 1024 bytes, as text or as a list, refused with exit 2 before any work, on the command line too", () => {
   for (const [params, said] of [
-    [{ video: "v".repeat(5000), words: "w.json" }, `A video's name is 5000 bytes, longer than any file's path: ${"v".repeat(100)}...`],
-    [{ command: "subtitles", words: "w".repeat(4097) }, `A words file's name is 4097 bytes, longer than any file's path: ${"w".repeat(100)}...`],
-    [{ video: "a.mp4", words: "w".repeat(4097) }, `--words takes a path, and was given 4097 bytes, longer than any file's path: ${"w".repeat(100)}...`],
-    [{ command: "subtitles", words: "w.json", video: "v".repeat(4097) }, `--video takes a path, and was given 4097 bytes, longer than any file's path: ${"v".repeat(100)}...`],
-    [{ video: "a.mp4", words: "w.json", brand: "b".repeat(4097) }, `--brand takes a path, and was given 4097 bytes, longer than any file's path: ${"b".repeat(100)}...`],
-    [{ video: "a.mp4", words: "w.json", fonts: "f".repeat(4097) }, `--fonts takes a path, and was given 4097 bytes, longer than any file's path: ${"f".repeat(100)}...`],
-    [{ video: "a.mp4", words: "w.json", out: "o".repeat(5000) }, `--out takes a path, and was given 5000 bytes, longer than any file's path: ${"o".repeat(100)}...`],
+    [{ video: "v".repeat(5000), words: "w.json" }, `The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 5000: ${"v".repeat(100)}...`],
+    [{ command: "subtitles", words: "w".repeat(4097) }, `The words file takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 4097: ${"w".repeat(100)}...`],
+    [{ video: "a.mp4", words: "w".repeat(4097) }, `--words takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 4097: ${"w".repeat(100)}...`],
+    [{ command: "subtitles", words: "w.json", video: "v".repeat(4097) }, `--video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 4097: ${"v".repeat(100)}...`],
+    [{ video: "a.mp4", words: "w.json", brand: "b".repeat(4097) }, `--brand takes a brand kit whose whole path is at most 4078 bytes, as a run reads brand/brand.json in it; give one with a shorter path, as this one has 4097: ${"b".repeat(100)}...`],
+    [{ video: "a.mp4", words: "w.json", fonts: "f".repeat(4097) }, `--fonts takes a font kit whose whole path is at most 4084 bytes, as a run reads fonts.json in it; give one with a shorter path, as this one has 4097: ${"f".repeat(100)}...`],
+    [{ video: "a.mp4", words: "w.json", out: "o".repeat(5000) }, `--out takes a folder whose whole path is at most 3792 bytes, as a run makes files up to 303 bytes deeper in it; give one with a shorter path, as this one has 5000: ${"o".repeat(100)}...`],
     [{ video: "a.mp4", words: "w.json", for: "tiktok,".repeat(147) }, "--for takes tiktok, reels, shorts, youtube, x, linkedin, square, several with commas, and was given more than the 1024 bytes a list of them takes"],
     [{ video: "a.mp4", words: "w.json", for: new Array(147).fill("tiktok") }, "--for takes tiktok, reels, shorts, youtube, x, linkedin, square, several with commas, and was given more than the 1024 bytes a list of them takes"],
     [{ video: "a.mp4", words: "w.json", for: new Array(2000).fill("") }, "--for takes tiktok, reels, shorts, youtube, x, linkedin, square, several with commas, and was given more than the 1024 bytes a list of them takes"],
@@ -254,13 +254,25 @@ test("the parameters hold every path to 4096 bytes and the places to 1024 bytes,
     assert.equal(r.status, 2, r.stderr);
     assert.equal(first(r.stderr), `easycaptionkit: ${said}`);
   }
-  // At the bounds they are taken: a path of 4096 bytes, and places of 1024
-  // bytes, as text and as a list.
+  // At the bounds they are taken: a video and words of 4095 bytes and a
+  // folder of 3792 as whole paths (lib/paths.js; test/paths.test.js holds
+  // each edge), and places of 1024 bytes, as text and as a list.
+  const wholeOf = (most) => {
+    let at = "";
+    while (Buffer.byteLength(at) < most) {
+      const left = most - Buffer.byteLength(at) - 1;
+      let take = Math.min(200, left);
+      if (left - take > 0 && left - take < 2) take -= 2;
+      at += `/${"x".repeat(take)}`;
+    }
+    return at;
+  };
   const places = `${"tiktok,".repeat(145)}youtube,x`;
   assert.equal(Buffer.byteLength(places), 1024);
+  assert.deepEqual([wholeOf(4095), wholeOf(3792)].map((p) => Buffer.byteLength(p)), [4095, 3792]);
   for (const params of [
-    { video: "v".repeat(4096), words: "w".repeat(4096), out: "o".repeat(4096), for: places, "dry-run": true, json: true },
-    { command: "subtitles", words: "w".repeat(4096), video: "v".repeat(4096), for: places.split(","), "dry-run": true, json: true },
+    { video: wholeOf(4095), words: wholeOf(4095), out: wholeOf(3792), for: places, "dry-run": true, json: true },
+    { command: "subtitles", words: wholeOf(4095), video: wholeOf(4095), for: places.split(","), "dry-run": true, json: true },
   ]) {
     const r = runParams(params);
     assert.equal(r.status, 0, r.stderr);
@@ -277,7 +289,7 @@ test("a value of 60 MB that a refusal shows is cut before it is split into chara
   const file = path.join(dir, "huge-params.json");
   try {
     for (const [text, said] of [
-      [JSON.stringify({ video: big, words: "w.json" }), `A video's name is 60000000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+      [JSON.stringify({ video: big, words: "w.json" }), `The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 60000000: ${"a".repeat(100)}...`],
       [`{${JSON.stringify(big)}: 1}`, `Unknown option: --${"a".repeat(100)}...`],
       [JSON.stringify({ command: big }), `command takes caption, subtitles or styles, not "${"a".repeat(59)}...`],
       [JSON.stringify({ video: ["demo.mp4", { x: big }] }), `video takes a file's path, not ["demo.mp4",{"x":"${"a".repeat(42)}...`],
@@ -315,13 +327,13 @@ test("a refusal writes only the head of the value it shows: no list of all its c
   };
   try {
     for (const [object, said] of [
-      [{ video: big, words: "w.json" }, `A video's name is 4194304 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+      [{ video: big, words: "w.json" }, `The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 4194304: ${"a".repeat(100)}...`],
       [{ [big]: 1 }, `Unknown option: --${"a".repeat(100)}...`],
       [{ command: big }, `command takes caption, subtitles or styles, not "${"a".repeat(59)}...`],
       [{ video: ["demo.mp4", { x: big }] }, `video takes a file's path, not ["demo.mp4",{"x":"${"a".repeat(42)}...`],
       [{ video: { [big]: 1 } }, `video takes a file's path, not {"${"a".repeat(58)}...`],
       [{ video: "demo.mp4", words: "w.json", highlight: big }, `--highlight takes a color like #ffd23f, not ${"a".repeat(100)}...`],
-      [{ video: "demo.mp4", words: "w.json", out: big }, `--out takes a path, and was given 4194304 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+      [{ video: "demo.mp4", words: "w.json", out: big }, `--out takes a folder whose whole path is at most 3792 bytes, as a run makes files up to 303 bytes deeper in it; give one with a shorter path, as this one has 4194304: ${"a".repeat(100)}...`],
     ]) {
       assert.throws(() => build(readObject(object)), (err) => err.message === said, said);
     }

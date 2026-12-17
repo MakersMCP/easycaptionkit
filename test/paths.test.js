@@ -1,0 +1,269 @@
+"use strict";
+
+// The paths a run takes, held as whole paths from the folder it starts in
+// to what leaves room for what it makes or reads in them, and every name
+// in them to 255 bytes, before any work (lib/paths.js): --out to 3792
+// bytes, as a run makes files up to 303 bytes deeper in it; the folder it
+// makes by default to 3789, for -2 to -99 after its name; --brand to 4078
+// and --fonts to 4084, as a run reads brand/brand.json and fonts.json in
+// them; the video and the words to 4095. Past a bound a value is refused
+// as the parameters are taken, in the kit's own words, through the flags
+// and through --params-once, whose file is left as it was, and a dry run
+// says so too; at the bound a run goes ahead and leaves nothing behind.
+// The names are made of é, of two bytes, 🎬, of four, and letters. Chrome,
+// and a program it starts by its name, never starts in the folder the user
+// runs the kit from or from a relative entry of PATH (lib/chrome.js).
+
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const test = require("node:test");
+const { spawnSync } = require("node:child_process");
+const h = require("./helpers");
+const { OUT_MOST, BRAND_MOST, FONTS_MOST, PATH_MOST, DEFAULT_ROOM, OUT_ROOM } = require("../skills/easycaptionkit/scripts/lib/paths");
+
+const posix = process.platform !== "win32";
+const bytes = (text) => Buffer.byteLength(text);
+
+// A name of `n` bytes, with é and 🎬 where it is long enough.
+const nameOf = (n) => (n >= 6 ? `é🎬${"x".repeat(n - 6)}` : "x".repeat(n));
+
+// A path under `from` whose whole path is `most` bytes, of names of at most
+// 200 bytes, ending in `last` where given.
+function deep(from, most, last = "") {
+  let at = from;
+  let need = most - bytes(at) - (last ? 1 + bytes(last) : 0);
+  while (need > 0) {
+    let take = Math.min(201, need);
+    if (need - take > 0 && need - take < 8) take -= 8;
+    at = path.join(at, nameOf(take - 1));
+    need -= take;
+  }
+  const whole = last ? path.join(at, last) : at;
+  assert.equal(bytes(whole), most, whole);
+  return whole;
+}
+
+// A value as a refusal shows it: its first 100 characters.
+const cutOf = (text) => (Array.from(text).length > 100 ? `${Array.from(text).slice(0, 100).join("")}...` : text);
+const FILE = "a file whose whole path is at most 4095 bytes, the most a system takes";
+const past = (label, what, value) => `${label} takes ${what}; give one with a shorter path, as this one has ${bytes(value)}: ${cutOf(value)}`;
+const longName = (label, name) => `${label} holds a name of ${bytes(name)} bytes, longer than the 255 bytes a disk takes for a name; give one with shorter names: ${cutOf(name)}`;
+
+// A run's flags for `params`, a caption's or a subtitles'.
+function flagsOf(params) {
+  const argv = params.command === "subtitles" ? ["subtitles", params.words] : [params.video];
+  for (const [key, value] of Object.entries(params)) {
+    if (key === "command" || (params.command === "subtitles" ? key === "words" : key === "video")) continue;
+    argv.push(`--${key}`, String(value));
+  }
+  return [...argv, "--dry-run", "--json"];
+}
+
+let made = 0;
+// A dry run of `params` through the flags and through --params-once, from
+// the folder `cwd`: taken, or refused with `said`, the --params-once file
+// left as it was.
+function both(params, said, cwd = h.dir) {
+  const flags = h.run(flagsOf(params), { cwd });
+  const file = path.join(h.dir, `paths-${made++}.json`);
+  fs.writeFileSync(file, JSON.stringify({ ...params, "dry-run": true, json: true }));
+  const once = h.run(["--params-once", file], { cwd });
+  if (!said) {
+    for (const r of [flags, once]) {
+      assert.equal(r.status, 0, r.stderr);
+      assert.equal(JSON.parse(r.stdout).dryRun, true);
+    }
+    assert.equal(fs.existsSync(file), false, "the --params-once file is taken");
+    return;
+  }
+  assert.equal(flags.status, 2, flags.stdout);
+  assert.equal(flags.stderr.split("\n")[0], `easycaptionkit: ${said}`);
+  assert.equal(once.status, 2, once.stdout);
+  assert.ok(once.stderr.startsWith(`easycaptionkit: ${said}`) && once.stderr.includes(`${file} was left as it was`), once.stderr);
+  assert.equal(fs.existsSync(file), true, "the --params-once file is left");
+}
+
+test("each path is taken at its bound and refused one byte past it, as a whole path, through the flags and --params-once, a dry run too: --out, the video and --words, --brand, --fonts, and subtitles' words file and --video", { skip: !posix && "the paths here are Linux's" }, () => {
+  const root = path.join(h.dir, "edges");
+  const video = deep(root, PATH_MOST, "vidéo🎬.mp4");
+  const words = deep(path.join(root, "w"), PATH_MOST, "mots🎬.json");
+  const short = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
+  // --out: 3792, as a run makes files up to 303 bytes deeper in it.
+  assert.equal([OUT_MOST, OUT_ROOM].join(), "3792,303");
+  const outWhat = "a folder whose whole path is at most 3792 bytes, as a run makes files up to 303 bytes deeper in it";
+  both({ ...short, out: deep(root, OUT_MOST) }, "");
+  const outPast = deep(root, OUT_MOST + 1);
+  both({ ...short, out: outPast }, past("--out", outWhat, outPast));
+  // The video and the words: 4095, the most a system takes.
+  both({ video, words: short.words }, "");
+  both({ video: short.video, words }, "");
+  const videoPast = deep(root, PATH_MOST + 1, "vidéo🎬.mp4");
+  const wordsPast = deep(path.join(root, "w"), PATH_MOST + 1, "mots🎬.json");
+  both({ video: videoPast, words: short.words }, past("The video", FILE, videoPast));
+  both({ video: short.video, words: wordsPast }, past("--words", FILE, wordsPast));
+  both({ command: "subtitles", words, video }, "");
+  both({ command: "subtitles", words: wordsPast }, past("The words file", FILE, wordsPast));
+  both({ command: "subtitles", words: short.words, video: videoPast }, past("--video", FILE, videoPast));
+  // --brand and --fonts: 4078 and 4084, as a run reads brand/brand.json
+  // and fonts.json in them.
+  assert.equal([BRAND_MOST, FONTS_MOST].join(), "4078,4084");
+  both({ ...short, brand: deep(root, BRAND_MOST) }, "");
+  both({ ...short, fonts: deep(root, FONTS_MOST) }, "");
+  const brandPast = deep(root, BRAND_MOST + 1);
+  const fontsPast = deep(root, FONTS_MOST + 1);
+  both({ ...short, brand: brandPast }, past("--brand", "a brand kit whose whole path is at most 4078 bytes, as a run reads brand/brand.json in it", brandPast));
+  both({ ...short, fonts: fontsPast }, past("--fonts", "a font kit whose whole path is at most 4084 bytes, as a run reads fonts.json in it", fontsPast));
+  // A path given from the folder the run starts in counts as a whole path.
+  const fromHere = path.relative(h.dir, outPast);
+  assert.ok(bytes(fromHere) < OUT_MOST, "the path as given is within the bound");
+  both({ ...short, out: fromHere }, past("--out", outWhat, fromHere).replace(`as this one has ${bytes(fromHere)}`, `as this one has ${OUT_MOST + 1}`));
+});
+
+test("a name of 255 bytes in a path is taken, and one of 256 refused, through the flags and --params-once", { skip: !posix && "the paths here are Linux's" }, () => {
+  const short = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
+  for (const key of ["out", "brand", "fonts"]) {
+    both({ ...short, [key]: path.join(h.dir, "names", nameOf(255)) }, "");
+    both({ ...short, [key]: path.join(h.dir, "names", nameOf(256), "x") }, longName(`--${key}`, nameOf(256)));
+  }
+  both({ video: path.join(h.dir, nameOf(255)), words: short.words }, "");
+  both({ video: path.join(h.dir, nameOf(256)), words: short.words }, longName("The video's path", nameOf(256)));
+  both({ video: short.video, words: path.join(h.dir, nameOf(256)) }, longName("--words", nameOf(256)));
+});
+
+test("the folder a run makes by default is held to 3789 bytes as a whole path, for -2 to -99 after its name, and is refused one byte past it", { skip: !posix && "the paths here are Linux's" }, () => {
+  assert.equal(PATH_MOST - DEFAULT_ROOM, 3789);
+  const params = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
+  const name = "easycaptionkit-v";
+  const at = deep(path.join(h.dir, "default"), 3789 - 1 - bytes(name));
+  fs.mkdirSync(at, { recursive: true });
+  both(params, "", at);
+  const over = deep(path.join(h.dir, "default-past"), 3790 - 1 - bytes(name));
+  fs.mkdirSync(over, { recursive: true });
+  const whole = path.join(over, name);
+  both(params, `The folder a run makes here by default has a whole path of 3790 bytes, and a run takes one of 3789 at most, as it makes files up to 303 bytes deeper in it and -2 to -99 after its name where an earlier one holds another file's captions; give --out a folder with a shorter path: ${cutOf(whole)}`, over);
+});
+
+// The files of a finished run, and nothing else, under `base`.
+const filesUnder = (base) =>
+  fs
+    .readdirSync(base, { recursive: true })
+    .map((name) => path.join(base, name))
+    .filter((file) => fs.lstatSync(file).isFile())
+    .sort();
+const OUTPUT_NAMES = ["CAPTIONS.md", "captioned.mp4", "captions.ass", "captions.json", "captions.srt", "captions.vtt", "safe-zones.png", "sheet.png", "words.json"];
+
+// A font kit whose fonts.css names Inter in each of `files`, its own names.
+function kitOf(folder, files) {
+  for (const file of files) {
+    fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+    fs.copyFileSync(path.join(h.FIXTURES, "inter-latin-400.ttf"), path.join(folder, file));
+  }
+  const faces = files.map((file) => `@font-face {\n  font-family: "Inter";\n  src: url("${file}") format("truetype");\n  font-weight: 400;\n}\n`).join("\n");
+  fs.writeFileSync(path.join(folder, "fonts.css"), `${faces}\n:root {\n  --font-heading: "Inter", sans-serif;\n  --font-body: "Inter", sans-serif;\n}\n`);
+  return folder;
+}
+
+const libass = () => / subtitles /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
+
+test("a run into a folder of exactly 3792 bytes makes its deepest file there, a font file of a 255-byte name, twice by one name, and leaves its files alone", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
+  if (!libass()) return this.skip("this ffmpeg has no libass");
+  const base = path.join(h.dir, "deepest");
+  const out = deep(base, OUT_MOST);
+  const font = `${nameOf(251)}.ttf`;
+  assert.equal(bytes(font), 255);
+  // Two files of one name in two folders: the second goes in as 2- and its
+  // name cut to 255 bytes, where it failed in Node's words.
+  const kit = kitOf(path.join(h.dir, "deepest-kit"), [`a/${font}`, `b/${font}`]);
+  const video = h.video({ width: 360, height: 640, seconds: 1 });
+  const words = h.write("deepest.json", { words: h.evenWords("deep enough", { start: 0.1, each: 0.3, gap: 0.05 }) });
+  const r = h.run([video, "--words", words, "--libass", "--fonts", kit, "--out", out, "--json"], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(filesUnder(base), OUTPUT_NAMES.map((name) => path.join(out, name)));
+});
+
+test("a run of a video and words at paths of exactly 4095 bytes goes ahead, and a launch-film timeline beside the video that no disk could hold is none", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
+  if (!libass()) return this.skip("this ffmpeg has no libass");
+  const root = path.join(h.dir, "longest-inputs");
+  const video = deep(root, PATH_MOST, "vidéo🎬.mp4");
+  const words = deep(path.join(root, "w"), PATH_MOST, "mots🎬.json");
+  for (const file of [video, words]) fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.copyFileSync(h.video({ width: 360, height: 640, seconds: 1 }), video);
+  fs.writeFileSync(words, JSON.stringify({ words: h.evenWords("long way here", { start: 0.1, each: 0.25, gap: 0.05 }) }));
+  const out = path.join(h.dir, "longest-inputs-out");
+  const r = h.run([video, "--words", words, "--libass", "--out", out, "--json"], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.equal(r.status, 0, r.stderr);
+  const done = JSON.parse(r.stdout);
+  assert.ok(!JSON.stringify(done).includes("ENAMETOOLONG") && !done.notes.some((note) => /timeline/.test(note)), done.notes.join(" | "));
+  assert.deepEqual(fs.readdirSync(out).sort(), OUTPUT_NAMES);
+});
+
+test("a font file fonts.css names by a path no disk takes, a name of 300 bytes or a path past 4095, is no file there, where its lookup ended the run in Node's words", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
+  if (!libass()) return this.skip("this ffmpeg has no libass");
+  const kit = kitOf(path.join(h.dir, "far-fonts"), ["files/inter.ttf"]);
+  const far = `files/${nameOf(300)}.ttf`;
+  const deeper = `files/${Array(25).fill(nameOf(200)).join("/")}/x.ttf`;
+  fs.appendFileSync(path.join(kit, "fonts.css"), `\n@font-face {\n  font-family: "Far";\n  src: url("${far}");\n}\n@font-face {\n  font-family: "Far";\n  src: url("${deeper}");\n}\n`);
+  const video = h.video({ width: 360, height: 640, seconds: 1 });
+  const words = h.write("far.json", { words: h.evenWords("no such font", { start: 0.1, each: 0.25, gap: 0.05 }) });
+  const r = h.run([video, "--words", words, "--libass", "--fonts", kit, "--out", path.join(h.dir, "far-out"), "--json"], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!`${r.stdout}${r.stderr}`.includes("ENAMETOOLONG"), r.stdout);
+});
+
+test("a run whose work folder cannot be made takes away the folders it made for it, where they stayed behind", () => {
+  const { begin } = require("../skills/easycaptionkit/scripts/lib/caption");
+  const base = path.join(h.dir, "begin-fails");
+  fs.mkdirSync(base);
+  const { mkdirSync } = fs;
+  fs.mkdirSync = function (target, ...rest) {
+    if (/\.easycaptionkit-work-/.test(String(target))) throw Object.assign(new Error("EDQUOT: disk quota exceeded, mkdir"), { code: "EDQUOT" });
+    return mkdirSync.call(this, target, ...rest);
+  };
+  try {
+    assert.throws(() => begin(path.join(base, "a", "b", "c")), /EDQUOT/);
+  } finally {
+    fs.mkdirSync = mkdirSync;
+  }
+  assert.deepEqual(fs.readdirSync(base), []);
+});
+
+// Chrome, and a wrapper in its place such as Ubuntu's google-chrome, which
+// starts readlink, dirname, mkdir and cat by their names, looks a program
+// up on the PATH it is given: a program of that name in the folder it
+// starts in ran, with "." or an empty entry on PATH. The stand-in for
+// Chrome here starts kitprobe by its name and notes where it started.
+test("Chrome is asked its version and started with only PATH's whole folders, in a folder of the run's own, so a program put in the folder the user runs the kit from never runs", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-ins are shell scripts") }, () => {
+  // ".", an empty entry, and a relative one that leads from a folder of the
+  // temp folder, where Chrome is asked and starts, to the folder the user
+  // runs the kit from: only the whole folders of PATH keep that one out.
+  const leads = [".", "", (start) => path.join("..", path.relative(os.tmpdir(), start))];
+  for (const [n, lead] of leads.entries()) {
+    const at = path.join(h.dir, `browser-path-${n}`);
+    const start = path.join(at, "start");
+    const bin = path.join(at, "bin");
+    fs.mkdirSync(start, { recursive: true });
+    fs.mkdirSync(bin, { recursive: true });
+    const log = path.join(at, "ran.log");
+    for (const folder of [start, bin]) fs.writeFileSync(path.join(folder, "kitprobe"), `#!/bin/sh\necho "kitprobe ${folder}" >> ${h.sq(log)}\n`, { mode: 0o755 });
+    const chrome = path.join(at, "chrome");
+    fs.writeFileSync(chrome, `#!/bin/sh\necho "chrome $(pwd -P)" >> ${h.sq(log)}\nkitprobe\ncase " $* " in *" --version "*) echo "Google Chrome 999.0.0.0"; exit 0;; esac\nexit 1\n`, { mode: 0o755 });
+    const ffmpeg = spawnSync("sh", ["-c", "command -v ffmpeg"], { encoding: "utf8" }).stdout.trim();
+    const video = h.video({ width: 360, height: 640, seconds: 1 });
+    const words = h.write("browser-path.json", { words: h.evenWords("whole folders only", { start: 0.1, each: 0.25, gap: 0.05 }) });
+    const first = typeof lead === "function" ? lead(start) : lead;
+    const r = h.run([video, "--words", words, "--out", path.join(at, "out")], { cwd: start, env: { ...process.env, PATH: `${first}${path.delimiter}${bin}${path.delimiter}/usr/bin${path.delimiter}/bin`, CHROME_PATH: chrome, FFMPEG_PATH: ffmpeg } });
+    assert.equal(r.status, 1, r.stdout);
+    const ran = fs.readFileSync(log, "utf8").trim().split("\n");
+    // Asked its version and started once each, each time in a folder of
+    // the run's own, and each kitprobe it started was the one in PATH's
+    // whole folder.
+    const starts = ran.filter((line) => line.startsWith("chrome "));
+    assert.equal(starts.length, 2, ran.join("\n"));
+    for (const line of starts) assert.match(path.basename(line.slice(7)), /^easycaptionkit-(ask|chrome)-/, line);
+    assert.deepEqual(ran.filter((line) => line.startsWith("kitprobe ")), [`kitprobe ${bin}`, `kitprobe ${bin}`], ran.join("\n"));
+    // Nothing of the run is left: no out folder, no folder of its own.
+    assert.deepEqual(fs.readdirSync(at).sort(), ["bin", "chrome", "ran.log", "start"]);
+  }
+});

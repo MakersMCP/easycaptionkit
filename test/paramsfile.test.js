@@ -99,7 +99,7 @@ test("a file --params-once refuses is left as it was, byte for byte, and the ref
     [write("left-member.json", { video: "a.mp4", wat: 1 }), "Unknown option: --wat"],
     [write("left-help.json", { help: true }), "--help is not an option of the parameters; see easycaptionkit --help"],
     [write("left-lines.json", { video: "a.mp4", words: "w.json", lines: 9 }), "--lines takes 1, 2 or 3"],
-    [write("left-path.json", { video: "a".repeat(5000) }), `A video's name is 5000 bytes, longer than any file's path: ${"a".repeat(100)}...`],
+    [write("left-path.json", { video: "a".repeat(5000) }), `The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 5000: ${"a".repeat(100)}...`],
     // A refusal that ends with a value cut after 100 characters: the words
     // come after its dots, all three kept.
     [write("left-cut.json", { video: "a.mp4", words: "w.json", highlight: "9".repeat(200) }), `--highlight takes a color like #ffd23f, not ${"9".repeat(100)}...`],
@@ -518,7 +518,7 @@ test("a text nested more than 8 levels deep is refused before JSON.parse meets i
   const log = path.join(dir, "deep-used.json");
   for (const [text, said] of [
     [`{"video": ${"[".repeat(30e6)}${"]".repeat(30e6)}}`, "What --params - read on stdin is nested more than 8 levels deep, deeper than any parameters go"],
-    [JSON.stringify({ video: `${"[".repeat(30e6)}${"]".repeat(30e6)}` }), `A video's name is 60000000 bytes, longer than any file's path: ${"[".repeat(100)}...`],
+    [JSON.stringify({ video: `${"[".repeat(30e6)}${"]".repeat(30e6)}` }), `The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 60000000: ${"[".repeat(100)}...`],
   ]) {
     fs.rmSync(log, { force: true });
     const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", used, CLI, "--params", "-"], { cwd: dir, input: text, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
@@ -1194,7 +1194,7 @@ test("anything but an object at the top of the parameters is refused at once, an
   fs.rmSync(log, { force: true });
   const r = spawnSync(process.execPath, ["--max-old-space-size=256", "--require", used, CLI, "--params", "-"], { cwd: dir, input: `{"video": "${'\\"'.repeat(30e6)}"}`, encoding: "utf8", timeout: 300000, killSignal: "SIGKILL", env: { ...process.env, USED_LOG: log } });
   assert.equal(r.status, 2, r.stderr.slice(0, 600));
-  assert.equal(first(r.stderr), `easycaptionkit: A video's name is 30000000 bytes, longer than any file's path: ${'"'.repeat(100)}...`);
+  assert.equal(first(r.stderr), `easycaptionkit: The video takes a file whose whole path is at most 4095 bytes, the most a system takes; give one with a shorter path, as this one has 30000000: ${'"'.repeat(100)}...`);
   const { ms, rss } = JSON.parse(fs.readFileSync(log, "utf8"));
   assert.ok(ms < REFUSAL_MS, `escaped quotes: ${ms} ms`);
   assert.ok(rss < 512 * 1048576, `escaped quotes: ${rss} bytes`);

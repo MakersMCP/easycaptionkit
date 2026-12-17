@@ -12,6 +12,7 @@ const { pathToFileURL } = require("node:url");
 const { readAtMost, sizeText } = require("./files");
 const { ARABIC: ARABIC_LETTER } = require("./text");
 const { findProgram } = require("./program");
+const { PATH_MOST, NAME_MOST } = require("./paths");
 
 const DEFAULT_HIGHLIGHT = "#ffd23f";
 // The emoji fonts come before Noto Sans and DejaVu Sans, which draw some
@@ -446,6 +447,10 @@ function inKit(dir, given) {
   const rel = path.relative(dir, full);
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   const name = rel.split(path.sep).join("/");
+  // A path no disk takes, longer than PATH_MOST bytes or with a name past
+  // NAME_MOST, names no file, which a fonts.css can do: there is none, as
+  // for a file that is not there, where the lookup failed in Node's words.
+  if (Buffer.byteLength(full) > PATH_MOST || rel.split(path.sep).some((part) => Buffer.byteLength(part) > NAME_MOST)) return { file: "", name };
   let at = dir;
   for (const part of rel.split(path.sep)) {
     at = path.join(at, part);

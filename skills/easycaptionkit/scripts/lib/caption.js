@@ -25,6 +25,7 @@ const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll } = require("./running");
+const { slug, NAME_MOST } = require("./paths");
 const version = require("./version");
 
 const TOOL = `easycaptionkit ${version}`;
@@ -34,36 +35,7 @@ const OUTPUTS = ["captioned.mp4", "captioned.timeline.json", "captions.srt", "ca
 const CAPTION_ONLY = ["captioned.mp4", "captioned.timeline.json", "sheet.png", "safe-zones.png"];
 const SUBTITLE_OUTPUTS = OUTPUTS.filter((name) => !CAPTION_ONLY.includes(name));
 
-// A file's name as the name of a folder: its letters and digits in any
-// script, lower case, the rest as dashes. Accents come off Latin letters
-// only (caf\u00e9, \u015fark\u0131); in other scripts the marks on a letter are part of
-// it, as the voiced mark of a Japanese kana and the vowel signs of Hindi
-// are, and a Korean syllable stays one letter, so the name a run prints is
-// the one a person types. A name of more than 60 letters or 180 bytes is
-// cut and ends in a short hash of the whole name, so two such files never
-// share a folder, and easycaptionkit-subtitles- before it and -2 after it
-// stay within the 255 bytes a disk takes for a name.
-function slug(file) {
-  const name = path.basename(file).replace(/\.[^.]+$/, "").normalize("NFC");
-  const plain = (text) => text.normalize("NFKD").replace(/(\p{Script=Latin})\p{M}+/gu, "$1");
-  const words = plain(plain(name).toLowerCase())
-    .normalize("NFC")
-    // Anything else is a dash, with any mark on it: a mark is kept only on
-    // a letter or a digit.
-    .replace(/(?:[^\p{L}\p{N}\p{M}]\p{M}*)+/gu, "-")
-    .replace(/^\p{M}+/u, "")
-    .replace(/^-+|-+$/g, "");
-  if (!words) return "video";
-  const bytes = (text) => Buffer.byteLength(text, "utf8");
-  const letters = Array.from(words);
-  if (letters.length <= 60 && bytes(words) <= 180) return words;
-  let cut = "";
-  for (const letter of letters.slice(0, 53)) {
-    if (bytes(cut + letter) > 172) break;
-    cut += letter;
-  }
-  return `${cut.replace(/-+$/, "")}-${crypto.createHash("sha1").update(name).digest("hex").slice(0, 6)}`;
-}
+// A file's name as the name of a folder (lib/paths.js slug).
 
 // The folder as a message names it: "this folder" for the one the run is
 // in.
@@ -674,10 +646,18 @@ function begin(given) {
   watchExit();
   recover(dir, given);
   // The first folder mkdir made, if it made any: a failed run removes
-  // what it made, up to there.
+  // what it made, up to there. One that fails as it starts, as a work
+  // folder the disk refuses, takes away what it made too, where it was
+  // left with the folders made above it.
   const made = fs.mkdirSync(dir, { recursive: true });
-  const work = workFolder(dir);
-  fs.writeFileSync(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
+  let work = "";
+  try {
+    work = workFolder(dir);
+    fs.writeFileSync(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
+  } catch (err) {
+    abandon({ dir, given, made, work, keep: false });
+    throw err;
+  }
   const run = { dir, given, made, work, keep: false };
   going.add(run);
   Object.assign(last, { folder: given, done: false });
@@ -953,7 +933,7 @@ function fontsOfLook(look, work) {
     const own = path.basename(file);
     const base = /^\.|[\u0000-\u001f]/.test(own) ? `font${/^\.\w+$/.test(path.extname(own)) ? path.extname(own) : ""}` : own;
     let name = base;
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${n}-${base}`;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = within(`${n}-`, base);
     taken.add(name.toLowerCase());
     try {
       fs.linkSync(file, path.join(dir, name));
@@ -966,6 +946,19 @@ function fontsOfLook(look, work) {
     names.set(name, file);
   }
   return { dir, names, left };
+}
+
+// A name made of `head` and `base`, held to the 255 bytes a disk takes for
+// a name (lib/paths.js NAME_MOST): base's name before its extension is cut
+// short where it would pass them, as 2- before a file's own name of 255
+// bytes would.
+function within(head, base) {
+  const name = `${head}${base}`;
+  if (Buffer.byteLength(name) <= NAME_MOST) return name;
+  const ext = path.extname(base);
+  let stem = Array.from(base.slice(0, base.length - ext.length));
+  while (stem.length && Buffer.byteLength(`${head}${stem.join("")}${ext}`) > NAME_MOST) stem.pop();
+  return `${head}${stem.join("")}${ext}`;
 }
 
 // Font files of the look by the names fonts.css gives them, three at most

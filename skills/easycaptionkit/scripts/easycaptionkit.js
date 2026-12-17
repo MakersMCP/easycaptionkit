@@ -7,6 +7,7 @@ const { PLACES, PLACE_NAMES } = require("./lib/places");
 const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, terminal, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
 const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
+const { BOUNDS, tooLong, pathsRefusal, defaultOut } = require("./lib/paths");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -110,11 +111,12 @@ const SWITCHES = new Set(SWITCH_NAMES.map((n) => `--${n}`));
 const COMMANDS = ["caption", "subtitles", "styles"];
 const STYLES = ["karaoke", "line", "word"];
 const POSITIONS = ["bottom", "middle", "top"];
-// The options that name a file or a folder. No file's path is longer than
-// PATH_MOST bytes: a value past it names no file, and only the parameters
-// carry values this long.
+// The options that name a file or a folder, with the bound of each
+// (lib/paths.js): a value past it as given is refused first, as only the
+// parameters carry values this long; its whole path, and the names in it,
+// once the options are built.
 const PATHS = ["words", "brand", "fonts", "out", "video"];
-const PATH_MOST = 4096;
+const BOUND_OF = { words: BOUNDS.file, video: BOUNDS.file, brand: BOUNDS.brand, fonts: BOUNDS.fonts, out: BOUNDS.out };
 // The places --for takes, as text with commas or as a list, bounded before
 // the text is split or a list is read through: the seven names fit in it
 // many times over. A list counts the bytes of its texts and a comma
@@ -227,8 +229,16 @@ function build(r) {
   const example = (argv, object) => (r.from === "params" ? object : argv);
   // Bounded before any work.
   const bytes = (value) => Buffer.byteLength(String(value));
-  for (const key of PATHS) if (raw[key] !== undefined && bytes(raw[key]) > PATH_MOST) throw new Error(`--${key} takes a path, and was given ${bytes(raw[key])} bytes, longer than any file's path: ${cut(raw[key])}`);
-  if (command !== "styles") for (const input of r.inputs) if (bytes(input) > PATH_MOST) throw new Error(`A ${command === "subtitles" ? "words file's" : "video's"} name is ${bytes(input)} bytes, longer than any file's path: ${cut(input)}`);
+  for (const key of PATHS) {
+    const why = raw[key] === undefined ? "" : tooLong(`--${key}`, raw[key], BOUND_OF[key]);
+    if (why) throw new Error(why);
+  }
+  if (command !== "styles") {
+    for (const input of r.inputs) {
+      const why = tooLong(command === "subtitles" ? "The words file" : "The video", input, BOUNDS.file);
+      if (why) throw new Error(why);
+    }
+  }
   if (raw.style !== undefined) {
     options.style = raw.style.toLowerCase();
     if (!STYLES.includes(options.style)) throw new Error("--style takes karaoke, line or word");
@@ -290,12 +300,22 @@ function build(r) {
     if (options.libass) throw new Error("--libass is for burning captions into a video; subtitles changes no video");
     options.words = r.inputs[0];
     if (options.maxChars === undefined) options.maxChars = 42;
-    return options;
+    return held(options);
   }
   if (options.video !== undefined) throw new Error("--video is for subtitles; give the video as the first argument");
   if (r.inputs.length !== 1) throw new Error(`Give one video, for example: ${example("easycaptionkit demo.mp4 --words transcript.json", '{"video": "demo.mp4", "words": "transcript.json"}')}`);
   if (options.words === undefined) throw new Error("Give --words, the words and their times: a speech-to-text JSON, an SRT or VTT file, or steps.json");
   options.video = r.inputs[0];
+  return held(options);
+}
+
+// The options of a caption or a subtitles run, once each path in them, as
+// a whole path from the folder the run starts in, leaves room for what the
+// run makes or reads inside it, and no name in one is longer than a disk
+// takes; else refused before any work (lib/paths.js), a dry run too.
+function held(options) {
+  const why = pathsRefusal(options);
+  if (why) throw new Error(why);
   return options;
 }
 
@@ -324,11 +344,11 @@ function dryRun(options) {
   // The folder's name comes from the file's name alone, and an address is
   // told by its name and whether a file has it, as the run tells it, so the
   // call checked here is not refused there: nothing is read.
-  const { slug, notAddresses } = require("./lib/caption");
+  const { notAddresses } = require("./lib/caption");
   const { video, words, brand, fonts } = options;
   notAddresses(options.command === "subtitles" ? { words, video, brand, fonts } : { video, words, brand, fonts });
   const places = placesOf(options);
-  const out = options.out || (options.command === "subtitles" ? `easycaptionkit-subtitles-${slug(options.video || options.words)}` : `easycaptionkit-${slug(options.video)}`);
+  const out = options.out || defaultOut(options);
   const plan = {
     ok: true,
     dryRun: true,
