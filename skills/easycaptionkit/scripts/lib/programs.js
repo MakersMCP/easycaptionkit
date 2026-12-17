@@ -14,6 +14,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
 const { track } = require("./running");
+const { findProgram, programPath, placesOf, isBare } = require("./program");
 
 const WINDOWS = process.platform === "win32";
 
@@ -71,25 +72,31 @@ function enterable(folder) {
   }
 }
 
-// The folders of PATH in order, each as a whole path: one given from the
-// current folder is taken from the folder the run started in, so a
-// program found there is found when it runs in another folder. An empty
-// entry is passed over.
-const folders = () =>
-  String(process.env.PATH || "")
-    .split(path.delimiter)
-    .filter(Boolean)
-    .map((dir) => path.resolve(dir));
+// Every program a run starts by a name is looked for in PATH's absolute
+// folders only, and started by the whole path found (program.js): never in
+// the folder a program starts in, which Windows looks in first and which
+// an empty entry of PATH, "." or any other relative entry stands for, as
+// that folder can hold files downloaded from anywhere. Until 0.2.0 a
+// relative entry was taken from the folder the run started in, so a
+// program put there ran, and fc-list, fc-match and ps were started by
+// their bare names, so the system looked them up in the folder each
+// started in.
 
-// The first program by a name on PATH that this user may run, in a folder
-// `skip` does not pass over, or "".
+// The first program by a name in PATH's absolute folders that this user
+// may run, in a folder `skip` does not pass over, or "".
 function onPath(name, { skip = () => false } = {}) {
-  for (const dir of String(process.env.PATH || "").split(path.delimiter)) {
-    if (!dir || skip(dir)) continue;
-    const file = path.resolve(dir, name);
-    if (runnable(file)) return file;
-  }
-  return "";
+  return findProgram(name, { accept: (file) => !skip(path.dirname(file)) && runnable(file) }) || "";
+}
+
+// What keeps a relative path in a setting that names a program, as
+// FFMPEG_PATH, from being one: the folder it is read from would be the
+// one the program starts in (program.js programPath).
+const RELATIVE = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
+
+// The error for a relative path in `spec`'s setting, before any work.
+function relativeSetting(spec, value) {
+  const why = `${spec.variable} is ${value}, ${RELATIVE}`;
+  return Object.assign(new Error(`easycaptionkit needs ${spec.name}, and ${why}. ${spec.advice.variable}`), { unusable: true, why });
 }
 
 // Whether a file, not a folder, is at a path, as Windows looks for one.
@@ -396,18 +403,19 @@ async function walk(spec, places, limit, { alone = false } = {}) {
 // The places a program is looked for on PATH, by each of its names, and
 // in the folders `known` where PATH has nothing by them.
 function onPathPlaces(spec, value) {
-  const names = value ? [value, ...(WINDOWS ? [exe(value)] : [])] : spec.names;
+  const names = value ? [value] : spec.names;
   const named = value ? { variable: spec.variable, value } : {};
-  return names.flatMap((name) => folders().map((dir) => ({ file: path.join(dir, name), name, where: "on PATH", ...named })));
+  return names.flatMap((name) => placesOf(name).map((file) => ({ file, name, where: "on PATH", ...named })));
 }
 
 const knownPlaces = (spec) => (WINDOWS ? [] : (spec.known || []).flatMap((dir) => spec.names.map((name) => ({ file: path.join(dir, name), name, where: `in ${dir}` }))));
 
 // The program a run uses, found and asked its version before any work, as
-// { file, stdout, place }: the path its variable gives, as it is, or the
-// first program by its name on PATH the system would start; with the
-// variable unset, the first of the places before PATH that is there, else
-// the first on PATH, else one in the known folders. It is taken only when
+// { file, stdout, place }: the whole path its variable gives, as it is, or
+// the first program by the name it gives in PATH's absolute folders, a
+// relative path in it refused; with the variable unset, the first of the
+// places before PATH that is there, else the first in PATH's absolute
+// folders, else one in the known folders. It is taken only when
 // it exits with 0 and its answer is one `spec` takes; otherwise the run
 // stops before any work, with what is wrong with it, what the system said
 // or what it printed (see unusable()), and when there is none, with
@@ -418,7 +426,11 @@ async function find(spec, limit = LIMIT) {
     const { found, stdout, passed } = await walk(spec, places, limit, options);
     return found ? { file: found.file, stdout, place: found } : { passed };
   };
-  if (value && !bare(value)) return through([{ file: path.resolve(value), variable: spec.variable, value }], { alone: true });
+  if (value && !isBare(value)) {
+    const set = programPath(value);
+    if (set.relative) throw relativeSetting(spec, value);
+    return through([{ file: set.file, variable: spec.variable, value }], { alone: true });
+  }
   if (!value) {
     const first = (spec.first ? spec.first() : []).find((place) => fs.existsSync(place.file));
     if (first) return through([first], { alone: true });
@@ -432,12 +444,13 @@ async function find(spec, limit = LIMIT) {
 }
 
 // The file a run would take for a program by what is at each place alone,
-// not run, or "": the path its variable gives, as it is, else as find()
-// looks, where nothing keeps a file from running. ffprobe is looked for
-// next to it, where a run uses ffprobe alone.
+// not run, or "": the whole path its variable gives, as it is, none for a
+// relative one, else as find() looks, where nothing keeps a file from
+// running. ffprobe is looked for next to it, where a run uses ffprobe
+// alone.
 function locate(spec) {
   const value = process.env[spec.variable] || "";
-  if (value && !bare(value)) return path.resolve(value);
+  if (value && !isBare(value)) return programPath(value).file || "";
   if (!value) {
     const first = (spec.first ? spec.first() : []).find((place) => fs.existsSync(place.file));
     if (first) return first.file;

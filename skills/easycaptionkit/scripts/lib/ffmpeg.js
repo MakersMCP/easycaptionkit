@@ -153,24 +153,26 @@ function whyFailed({ code, signal, stderr }, who = "it", { video = true } = {}) 
 // or 1100 bytes failed on 4.4.2 at its end, as ffmpeg "found none there",
 // and left a file of a cut name in the out folder, or two folders above
 // it. Such a picture, named in more than PICTURE_PATH_MOST bytes, goes to
-// ffmpeg by its name alone, with ffmpeg started in its folder: the same
-// file whatever the version. No version cut the path of a video it read or
+// ffmpeg as ./<name>, with ffmpeg started in its folder, which stands on no
+// command line: the same file whatever the version. ffmpeg itself is
+// started by its whole path, as the run found it (programs.js), so no
+// program in that folder is taken for it. No version cut the path of a video it read or
 // wrote, as captioned.mp4 at 1114 bytes, which mov and mp4 open through
 // ffmpeg's own reader of files, and the frames and the caption states
 // ffmpeg reads go by their names from the work folder already.
 const PICTURE_PATH_MOST = 1023;
 
 // The arguments ffmpeg is given for `args`, and the folder it starts in:
-// `cwd`, or the folder of a picture that goes by its name alone. The kit
-// names each picture it writes, after -update 1, by its whole path, which
-// goes as it is where it takes at most PICTURE_PATH_MOST bytes, and else
-// by its name alone, one of the kit's own, ffmpeg started in the picture's
-// folder: the work folder, which plainPictures starts ffmpeg in anyway, to
-// read the frames there by their names.
+// `cwd`, or the folder of a picture that goes by its name. The kit names
+// each picture it writes, after -update 1, by its whole path, which goes
+// as it is where it takes at most PICTURE_PATH_MOST bytes, and else as
+// ./<name>, one of the kit's own, ffmpeg started in the picture's folder:
+// the work folder, which plainPictures starts ffmpeg in anyway, to read the
+// frames there by their names.
 function forFfmpeg(args, cwd) {
   const at = args.indexOf("-update") + 2;
   if (at < 2 || Buffer.byteLength(args[at]) <= PICTURE_PATH_MOST) return { args, cwd };
-  return { args: args.map((arg, i) => (i === at ? path.basename(arg) : arg)), cwd: path.dirname(args[at]) };
+  return { args: args.map((arg, i) => (i === at ? `./${path.basename(arg)}` : arg)), cwd: path.dirname(args[at]) };
 }
 
 // Runs a program to its end, in the folder `cwd` when given, or in the

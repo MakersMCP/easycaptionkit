@@ -17,6 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
+const { findProgram } = require("./program");
 const { track, trackFolder, untrackFolder, kill, sleep } = require("./running");
 
 // The end of each message that says no Chrome draws here: libass draws
@@ -26,9 +27,9 @@ const { track, trackFolder, untrackFolder, kill, sleep } = require("./running");
 const LIBASS = "--libass has ffmpeg draw the captions without Chrome where this ffmpeg's libass can use the font files of fonts.css.";
 
 // Chrome as a run looks for it and asks it its version (see
-// programs.find()): the path CHROME_PATH gives, or a name on PATH, as
-// FFMPEG_PATH is read; else where macOS and Windows install it, and on
-// PATH by each of its names. It answers with a version number, as "Google
+// programs.find()): the whole path CHROME_PATH gives, or a name on PATH,
+// as FFMPEG_PATH is read; else where macOS and Windows install it, and in
+// PATH's absolute folders by each of its names. It answers with a version number, as "Google
 // Chrome 155.0.8059.84". On Windows, where Chrome prints no version, it is
 // not asked, and taken once nothing keeps it from running.
 const CHROME = {
@@ -76,13 +77,7 @@ let checked = null;
 // so one that cannot be started or does not answer as Chrome stops the run
 // with what the system or the program said, not once it begins to draw.
 async function chromeReady(limit = programs.LIMIT) {
-  let here = "";
-  try {
-    here = process.cwd();
-  } catch {
-    // A folder taken away since: only PATH's relative entries read from it.
-  }
-  const key = JSON.stringify([process.env.CHROME_PATH, process.env.PATH, here]);
+  const key = JSON.stringify([process.env.CHROME_PATH, process.env.PATH]);
   if (checked && checked.key === key) return checked.file;
   const { file } = await programs.find(CHROME, limit);
   checked = { key, file };
@@ -194,7 +189,10 @@ function commandLines() {
     }
     return found;
   }
-  const r = spawnSync("ps", ["-A", "-ww", "-o", "pid=,command="], { encoding: "utf8", timeout: 5000 });
+  // ps by the whole path found in PATH's absolute folders (programs.js).
+  const ps = findProgram("ps");
+  if (!ps) return found;
+  const r = spawnSync(ps, ["-A", "-ww", "-o", "pid=,command="], { encoding: "utf8", timeout: 5000 });
   for (const line of String(r.stdout || "").split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line);
     if (m && Number(m[1]) !== process.pid) found.push([Number(m[1]), m[2]]);

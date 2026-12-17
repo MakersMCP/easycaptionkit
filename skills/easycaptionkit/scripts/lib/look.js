@@ -11,6 +11,7 @@ const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
 const { readAtMost, sizeText } = require("./files");
 const { ARABIC: ARABIC_LETTER } = require("./text");
+const { findProgram } = require("./program");
 
 const DEFAULT_HIGHLIGHT = "#ffd23f";
 // The emoji fonts come before Noto Sans and DejaVu Sans, which draw some
@@ -632,10 +633,14 @@ function fcMatch(query, { folder = "" } = {}) {
   if (process.env.FONTCONFIG_FILE === "") return null;
   const include = process.env.FONTCONFIG_FILE || "fonts.conf";
   if (!XML_TEXT.test(include)) return null;
+  // fc-match by the whole path found in PATH's absolute folders, as it
+  // starts in the work folder (programs.js).
+  const program = findProgram("fc-match");
+  if (!program) return null;
   let r;
   try {
     fs.writeFileSync(path.join(folder, CONFIG), askedConfig(query, include));
-    r = spawnSync("fc-match", ["-f", MATCH_FORMAT, ASKED], { cwd: folder, env: { ...process.env, FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
+    r = spawnSync(program, ["-f", MATCH_FORMAT, ASKED], { cwd: folder, env: { ...process.env, FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
   } catch {
     return null;
   }

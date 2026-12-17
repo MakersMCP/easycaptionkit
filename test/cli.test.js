@@ -1930,7 +1930,7 @@ test("why Chrome stopped: its FATAL line, not crashpad's noise, and a temporary 
   assert.equal(whyStopped(noise, "/tmp"), "");
 });
 
-test("CHROME_PATH takes a bare name from PATH, as FFMPEG_PATH does, and a path from the folder the run starts in", { skip: process.platform === "win32" && "needs a shell script" }, async (t) => {
+test("CHROME_PATH takes a bare name from PATH, as FFMPEG_PATH does, and no relative path, which the folder Chrome starts in would read", { skip: process.platform === "win32" && "needs a shell script" }, async (t) => {
   const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
   const bin = path.join(dir, "chrome-bin");
   fs.mkdirSync(bin, { recursive: true });
@@ -1943,9 +1943,11 @@ test("CHROME_PATH takes a bare name from PATH, as FFMPEG_PATH does, and a path f
       process.env.CHROME_PATH = "my-chrome";
       assert.equal(findChrome(), fake);
     });
+    // A path from the folder the run starts in is refused (lib/program.js),
+    // where 0.1.7 took Chrome from it.
     process.chdir(dir);
     process.env.CHROME_PATH = path.join("chrome-bin", "my-chrome");
-    assert.equal(findChrome(), fake);
+    assert.equal(findChrome(), "");
     process.env.CHROME_PATH = "no-such-chrome-here";
     assert.equal(findChrome(), "");
   } finally {

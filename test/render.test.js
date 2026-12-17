@@ -1035,8 +1035,8 @@ test("output folders with % ' = , [ ] ; : ? # \\, a line break in their names, a
 // bytes to another name in its folder, and one meant for a path of 1100
 // bytes into the folder above, each with exit 0, so a run into an out
 // folder of 1000 or 1100 bytes failed at its end. A picture whose path is
-// longer than 1023 bytes goes to ffmpeg by its name alone, ffmpeg started in
-// its folder. The recorders stand in for ffmpeg and ffprobe as each run
+// longer than 1023 bytes goes to ffmpeg as ./<name>, ffmpeg started in its
+// folder. The recorders stand in for ffmpeg and ffprobe as each run
 // goes, and note the longest word it was given that names a picture.
 const noShell = (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "the recorders are shell scripts");
 
@@ -1073,7 +1073,7 @@ function recorders(name) {
   return { ffmpeg: path.join(tools, "ffmpeg"), ffprobe: path.join(tools, "ffprobe"), longest: () => fs.readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")) };
 }
 
-test("a frame whose path is longer than 1023 bytes, which ffmpeg 4.4 to 7 cut, is written as that same file, by its name alone from its folder, and one of 1023 bytes by its whole path", { skip: noShell }, async () => {
+test("a frame whose path is longer than 1023 bytes, which ffmpeg 4.4 to 7 cut, is written as that same file, as ./<name> from its folder, and one of 1023 bytes by its whole path", { skip: noShell }, async () => {
   const { frameAt } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const video = h.video({ width: 360, height: 640, seconds: 2 });
   const base = path.join(h.dir, "long-frames");
@@ -1087,8 +1087,8 @@ test("a frame whose path is longer than 1023 bytes, which ffmpeg 4.4 to 7 cut, i
   // anywhere: no file of a cut name.
   for (const picture of pictures) assert.equal(pngChunks(picture).pop(), "IEND", picture);
   assert.deepEqual(filesUnder(base), [...pictures].sort());
-  // The picture of 1023 bytes went whole, the others by their names alone.
-  assert.deepEqual(tools.longest(), [["ffmpeg", "1023"], ["ffmpeg", "14"], ["ffmpeg", "13"]]);
+  // The picture of 1023 bytes went whole, the others as ./ and their names.
+  assert.deepEqual(tools.longest(), [["ffmpeg", "1023"], ["ffmpeg", "16"], ["ffmpeg", "15"]]);
 });
 
 test("a run into an out folder of 1100 bytes writes its pictures there whole, those ffmpeg makes without Chrome and the frames it takes for Chrome", { skip: noShell }, function () {
@@ -1187,19 +1187,17 @@ test("on Ubuntu 22.04's ffmpeg 4.4 behind a guard that refuses concat lists, Chr
   assert.match(r.stderr, /^easycaptionkit: ffmpeg 4\.4 or newer is needed, and this one is 4\.3\./);
 });
 
-test("an FFMPEG_PATH and FFPROBE_PATH given from the folder the run starts in are found when ffmpeg runs in the work folder", { skip }, () => {
+test("an FFMPEG_PATH and FFPROBE_PATH given from the folder the run starts in are refused before any work, as ffmpeg runs in the work folder and Windows reads such a path from there", { skip }, () => {
   const where = out("relative-bin");
   fs.mkdirSync(path.join(where, "bin"), { recursive: true });
   for (const name of ["ffmpeg", "ffprobe"]) fs.symlinkSync(spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim(), path.join(where, "bin", name));
   const video = h.video({ width: 360, height: 640, seconds: 2 });
   const words = h.write("relative.json", { words: h.evenWords("found from here", { start: 0.2 }) });
-  const env = { ...process.env, FFMPEG_PATH: "./bin/ffmpeg", FFPROBE_PATH: "./bin/ffprobe" };
-  const c = caption([video, "--words", words, "--out", "out-chrome"], { cwd: where, env });
-  assert.equal(c.drawnWith, "chrome");
-  if (/ subtitles /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) {
-    const plain = caption([video, "--words", words, "--libass", "--out", "out-plain"], { cwd: where, env: { ...env, CHROME_PATH: "/nonexistent/chrome" } });
-    assert.ok(fs.statSync(path.join(where, "out-plain", "sheet.png")).size > 0, plain.notes.join(" | "));
-  }
+  const why = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
+  const r = h.run([video, "--words", words, "--out", "out-chrome"], { cwd: where, env: { ...process.env, FFMPEG_PATH: "./bin/ffmpeg", FFPROBE_PATH: "./bin/ffprobe" } });
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(r.stderr, `easycaptionkit: easycaptionkit needs ffmpeg, and FFMPEG_PATH is ./bin/ffmpeg, ${why}. Set FFMPEG_PATH to an ffmpeg that runs, or unset it and install one (brew install ffmpeg, sudo apt install ffmpeg or winget install ffmpeg).\n`);
+  assert.equal(fs.existsSync(path.join(where, "out-chrome")), false);
 });
 
 test("a line wider than the safe space comes out smaller with libass and in captions.ass, by Chrome's measure where Chrome drew it", { skip }, () => {
