@@ -14,7 +14,7 @@
 
 const { spawnSync } = require("node:child_process");
 const { clusters } = require("./text");
-const { findProgram } = require("./program");
+const { findProgram, wholePath } = require("./program");
 
 // Every font fontconfig lists, one line each: its PostScript name, its
 // families and the letters it has. fc-list is asked once, with no
@@ -36,13 +36,13 @@ const LIST_FORMAT = "%{postscriptname|translate(\\t\\n\\r,   )}\\t%{[]family{%{f
 // What fc-list prints for every font in that format, or "" where there is
 // no fc-list or it fails. The letters of every font of a machine with many
 // fonts take some megabytes. fc-list is started by the whole path found in
-// PATH's absolute folders (programs.js).
+// PATH's absolute folders, and handed those alone (programs.js).
 function fcList() {
   const program = findProgram("fc-list");
   if (!program) return "";
   let r;
   try {
-    r = spawnSync(program, ["-f", LIST_FORMAT], { encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 });
+    r = spawnSync(program, ["-f", LIST_FORMAT], { encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024, env: wholePath(process.env) });
   } catch {
     return "";
   }

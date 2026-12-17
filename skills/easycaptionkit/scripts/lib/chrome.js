@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
-const { findProgram, folders } = require("./program");
+const { findProgram, wholePath } = require("./program");
 const { track, trackFolder, untrackFolder, kill, sleep } = require("./running");
 
 // The end of each message that says no Chrome draws here: libass draws
@@ -74,22 +74,18 @@ const CHROME = {
   },
 };
 
-// The environment Chrome starts with: the run's own, with only the whole
-// folders of PATH on PATH (program.js folders()), and `more`. Chrome, or a
-// wrapper in its place, as Ubuntu's google-chrome is a script that starts
-// readlink, dirname, mkdir and cat by their names, looks a program up on
-// the PATH it is given, and an empty entry, "." or another relative one
-// stands for the folder it starts in: a program of that name put there ran
-// in its place. It starts in a folder of the run's own too, never the
-// folder the user runs the kit from, which can hold files downloaded from
-// anywhere: the profile as it draws, a folder made for the asking as it is
-// asked its version.
-function browserEnv(more = {}) {
-  const env = { ...process.env, ...more };
-  for (const key of Object.keys(env)) if (key.toUpperCase() === "PATH") delete env[key];
-  env.PATH = folders().join(path.delimiter);
-  return env;
-}
+// The environment Chrome starts with: the run's own and `more`, with
+// PATH's absolute folders alone on PATH, as every program a run starts is
+// handed (program.js wholePath), and no folder of the kit's own ahead of
+// them. Chrome, or a wrapper in its place, as Ubuntu's google-chrome is a
+// script that starts readlink, dirname, mkdir and cat by their names,
+// looks a program up on the PATH it is given, and an empty entry, "." or
+// another relative one stands for the folder it starts in: a program of
+// that name put there ran in its place. It starts in a folder of the run's
+// own too, never the folder the user runs the kit from, which can hold
+// files downloaded from anywhere: the profile as it draws, a folder made
+// for the asking as it is asked its version.
+const browserEnv = (more = {}) => wholePath({ ...process.env, ...more });
 
 // The Chrome a run would take, by what is at its place alone, not run, or
 // "" where there is none.
@@ -216,10 +212,11 @@ function commandLines() {
     }
     return found;
   }
-  // ps by the whole path found in PATH's absolute folders (programs.js).
+  // ps by the whole path found in PATH's absolute folders, handed those
+  // alone (programs.js).
   const ps = findProgram("ps");
   if (!ps) return found;
-  const r = spawnSync(ps, ["-A", "-ww", "-o", "pid=,command="], { encoding: "utf8", timeout: 5000 });
+  const r = spawnSync(ps, ["-A", "-ww", "-o", "pid=,command="], { encoding: "utf8", timeout: 5000, env: wholePath(process.env) });
   for (const line of String(r.stdout || "").split("\n")) {
     const m = /^\s*(\d+)\s+(.*)$/.exec(line);
     if (m && Number(m[1]) !== process.pid) found.push([Number(m[1]), m[2]]);

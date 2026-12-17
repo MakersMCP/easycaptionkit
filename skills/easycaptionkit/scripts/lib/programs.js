@@ -14,7 +14,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
 const { track } = require("./running");
-const { findProgram, programPath, placesOf, isBare } = require("./program");
+const { findProgram, programPath, placesOf, isBare, wholePath } = require("./program");
 
 const WINDOWS = process.platform === "win32";
 
@@ -181,12 +181,14 @@ function barred(file) {
 // signal, stdout, stderr }, { late: true } when it gave no answer in that
 // time and was stopped (see late()), or { err } when the system did not
 // start it. What it printed is kept up to `cap` bytes. `env` and `cwd`,
-// where given, are the environment and the folder it starts with.
+// where given, are the environment and the folder it starts with; the
+// environment is otherwise the run's, with PATH's absolute folders alone
+// on PATH (program.js wholePath), as every program a run starts is handed.
 function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = undefined } = {}) {
   return new Promise((resolve) => {
     let child;
     try {
-      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], ...(env ? { env } : {}), ...(cwd ? { cwd } : {}) }));
+      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: env || wholePath(process.env), ...(cwd ? { cwd } : {}) }));
     } catch (err) {
       resolve({ err });
       return;

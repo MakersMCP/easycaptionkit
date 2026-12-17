@@ -9,6 +9,7 @@ const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { track } = require("./running");
 const programs = require("./programs");
+const { wholePath } = require("./program");
 
 const { exe } = programs;
 
@@ -176,7 +177,8 @@ function forFfmpeg(args, cwd) {
 }
 
 // Runs a program to its end, in the folder `cwd` when given, or in the
-// folder of a picture it writes, which forFfmpeg names. A run that
+// folder of a picture it writes, which forFfmpeg names, with PATH's
+// absolute folders alone on its PATH (program.js wholePath). A run that
 // prints nothing for `quiet` ms is stopped, so a stuck ffmpeg is an
 // error, not a hang, unless what `busy` gives, as the size and the time of
 // the file it writes, changed in that time: ffmpeg prints nothing while it
@@ -198,7 +200,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     };
     let child;
     try {
-      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd }));
+      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd, env: wholePath(process.env) }));
     } catch (err) {
       reject(failed(err));
       return;
