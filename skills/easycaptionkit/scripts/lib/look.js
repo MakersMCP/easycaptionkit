@@ -447,14 +447,20 @@ function inKit(dir, given) {
   const rel = path.relative(dir, full);
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   const name = rel.split(path.sep).join("/");
-  // A path no disk takes, longer than PATH_MOST bytes or with a name past
-  // NAME_MOST, names no file, which a fonts.css can do: there is none, as
-  // for a file that is not there, where the lookup failed in Node's words.
-  if (Buffer.byteLength(full) > PATH_MOST || rel.split(path.sep).some((part) => Buffer.byteLength(part) > NAME_MOST)) return { file: "", name };
+  // A path no disk takes, longer than PATH_MOST bytes, with a name past
+  // NAME_MOST characters or with one its own disk says is too long, names
+  // no file, which a fonts.css can do: there is none, as for a file that is
+  // not there, where the lookup failed in Node's words.
+  if (Buffer.byteLength(full) > PATH_MOST || rel.split(path.sep).some((part) => part.length > NAME_MOST)) return { file: "", name };
   let at = dir;
   for (const part of rel.split(path.sep)) {
     at = path.join(at, part);
-    const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+    let stat;
+    try {
+      stat = fs.lstatSync(at, { throwIfNoEntry: false });
+    } catch (err) {
+      if (err.code !== "ENAMETOOLONG") throw err;
+    }
     if (!stat) return { file: "", name };
     if (stat.isSymbolicLink()) return null;
   }

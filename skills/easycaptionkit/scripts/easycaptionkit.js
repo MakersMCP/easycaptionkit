@@ -7,7 +7,7 @@ const { PLACES, PLACE_NAMES } = require("./lib/places");
 const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, terminal, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
 const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
-const { BOUNDS, tooLong, pathsRefusal, defaultOut } = require("./lib/paths");
+const { BOUNDS, tooLong, pathsRefusal, diskRefusal, defaultOut } = require("./lib/paths");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -311,8 +311,9 @@ function build(r) {
 
 // The options of a caption or a subtitles run, once each path in them, as
 // a whole path from the folder the run starts in, leaves room for what the
-// run makes or reads inside it, and no name in one is longer than a disk
-// takes; else refused before any work (lib/paths.js), a dry run too.
+// run makes or reads inside it, and no name given in one is longer than any
+// disk takes; else refused before any work (lib/paths.js), a dry run too.
+// What its own disk takes is asked once the parameters are taken (main).
 function held(options) {
   const why = pathsRefusal(options);
   if (why) throw new Error(why);
@@ -553,6 +554,10 @@ async function main() {
     process.stderr.write(`easycaptionkit: ${terminal(shown(message))}\n`);
     process.exitCode = 1;
   };
+  // A path with a name its own disk does not take is refused before any
+  // work, in a dry run too (lib/paths.js diskRefusal()).
+  const untaken = diskRefusal(options);
+  if (untaken) return refuse(new Error(untaken));
   if (options.dryRun) {
     try {
       return void process.stdout.write(`${options.json ? dryRun(options) : terminal(dryRun(options))}\n`);

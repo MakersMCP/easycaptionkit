@@ -279,7 +279,7 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
     // (lib/paths.js), with exit 2, where the run refused it with exit 1.
     const long = run(["subtitles", words, "--out", path.join(dir, "x".repeat(300), "out")]);
     assert.equal(long.status, 2);
-    assert.equal(long.stderr.split("\n")[0], `easycaptionkit: --out holds a name of 300 bytes, longer than the 255 bytes a disk takes for a name; give one with shorter names: ${"x".repeat(100)}...`);
+    assert.equal(long.stderr.split("\n")[0], `easycaptionkit: --out holds a name of 300 characters, longer than the 255 a disk takes for a name; give one with shorter names: ${"x".repeat(100)}...`);
     assert.deepEqual(fs.readdirSync(work), ["dangle"]);
   }
   // A program named in the environment that is not there is said to be so, not missing from the machine, and so is one

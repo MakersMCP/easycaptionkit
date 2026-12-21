@@ -2,7 +2,8 @@
 
 // The paths a run takes, held as whole paths from the folder it starts in
 // to what leaves room for what it makes or reads in them, and every name
-// in them to 255 bytes, before any work (lib/paths.js): --out to 3792
+// given in them to the 255 characters any disk takes and to what its own
+// disk takes, before any work (lib/paths.js): --out to 3792
 // bytes, as a run makes files up to 303 bytes deeper in it; the folder it
 // makes by default to 3789, for -2 to -99 after its name; --brand to 4078
 // and --fonts to 4084, as a run reads brand/brand.json and fonts.json in
@@ -49,7 +50,30 @@ function deep(from, most, last = "") {
 const cutOf = (text) => (Array.from(text).length > 100 ? `${Array.from(text).slice(0, 100).join("")}...` : text);
 const FILE = "a file whose whole path is at most 4095 bytes, the most a system takes";
 const past = (label, what, value) => `${label} takes ${what}; give one with a shorter path, as this one has ${bytes(value)}: ${cutOf(value)}`;
-const longName = (label, name) => `${label} holds a name of ${bytes(name)} bytes, longer than the 255 bytes a disk takes for a name; give one with shorter names: ${cutOf(name)}`;
+const longName = (label, name) => `${label} holds a name of ${name.length} characters, longer than the 255 a disk takes for a name; give one with shorter names: ${cutOf(name)}`;
+const pastDisk = (label, name) => `${label} holds a name of ${bytes(name)} bytes, longer than its disk takes; give one with shorter names: ${cutOf(name)}`;
+
+// Whether the disk of `folder` takes `name`, asked as the kit asks it.
+const takes = (folder, name) => {
+  try {
+    fs.lstatSync(path.join(folder, name));
+  } catch (err) {
+    return err.code === "ENOENT";
+  }
+  return true;
+};
+const NO_NTFS = ["mkntfs", "ntfs-3g", "fusermount"].some((tool) => spawnSync("sh", ["-c", `command -v ${tool}`]).status !== 0) && "mkntfs, ntfs-3g or fusermount is not on this system";
+// An NTFS disk of 24 MB mounted at a folder under `root`, or null.
+function ntfs(root) {
+  const [image, mount] = [path.join(root, "names.img"), path.join(root, "disk")];
+  fs.mkdirSync(mount, { recursive: true });
+  fs.closeSync(fs.openSync(image, "w"));
+  fs.truncateSync(image, 24 * 1048576);
+  const formatted = spawnSync("mkntfs", ["-F", "-f", "-Q", image], { encoding: "utf8" });
+  assert.equal(formatted.status, 0, formatted.stderr);
+  const mounted = spawnSync("ntfs-3g", ["-o", `uid=${process.getuid()},gid=${process.getgid()}`, image, mount], { encoding: "utf8" });
+  return mounted.status === 0 ? mount : null;
+}
 
 // A run's flags for `params`, a caption's or a subtitles'.
 function flagsOf(params) {
@@ -121,30 +145,6 @@ test("each path is taken at its bound and refused one byte past it, as a whole p
   both({ ...short, out: fromHere }, past("--out", outWhat, fromHere).replace(`as this one has ${bytes(fromHere)}`, `as this one has ${OUT_MOST + 1}`));
 });
 
-test("a name of 255 bytes in a path is taken, and one of 256 refused, through the flags and --params-once", { skip: !posix && "the paths here are Linux's" }, () => {
-  const short = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
-  for (const key of ["out", "brand", "fonts"]) {
-    both({ ...short, [key]: path.join(h.dir, "names", nameOf(255)) }, "");
-    both({ ...short, [key]: path.join(h.dir, "names", nameOf(256), "x") }, longName(`--${key}`, nameOf(256)));
-  }
-  both({ video: path.join(h.dir, nameOf(255)), words: short.words }, "");
-  both({ video: path.join(h.dir, nameOf(256)), words: short.words }, longName("The video's path", nameOf(256)));
-  both({ video: short.video, words: path.join(h.dir, nameOf(256)) }, longName("--words", nameOf(256)));
-});
-
-test("the folder a run makes by default is held to 3789 bytes as a whole path, for -2 to -99 after its name, and is refused one byte past it", { skip: !posix && "the paths here are Linux's" }, () => {
-  assert.equal(PATH_MOST - DEFAULT_ROOM, 3789);
-  const params = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
-  const name = "easycaptionkit-v";
-  const at = deep(path.join(h.dir, "default"), 3789 - 1 - bytes(name));
-  fs.mkdirSync(at, { recursive: true });
-  both(params, "", at);
-  const over = deep(path.join(h.dir, "default-past"), 3790 - 1 - bytes(name));
-  fs.mkdirSync(over, { recursive: true });
-  const whole = path.join(over, name);
-  both(params, `The folder a run makes here by default has a whole path of 3790 bytes, and a run takes one of 3789 at most, as it makes files up to 303 bytes deeper in it and -2 to -99 after its name where an earlier one holds another file's captions; give --out a folder with a shorter path: ${cutOf(whole)}`, over);
-});
-
 // The files of a finished run, and nothing else, under `base`.
 const filesUnder = (base) =>
   fs
@@ -166,6 +166,105 @@ function kitOf(folder, files) {
 }
 
 const libass = () => / subtitles /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
+
+// A name of `n` characters of UTF-16, most of them of two bytes.
+const lettersOf = (n) => `${"é".repeat(n - 3)}🎬x`;
+
+test("a name of 256 characters in a path is refused as the parameters are taken, and one of 255 bytes taken, through the flags and --params-once", () => {
+  const short = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
+  for (const key of ["out", "brand", "fonts"]) {
+    both({ ...short, [key]: path.join(h.dir, "names", nameOf(255)) }, "");
+    both({ ...short, [key]: path.join(h.dir, "names", lettersOf(256), "x") }, longName(`--${key}`, lettersOf(256)));
+  }
+  both({ video: path.join(h.dir, nameOf(255)), words: short.words }, "");
+  both({ video: path.join(h.dir, lettersOf(256)), words: short.words }, longName("The video's path", lettersOf(256)));
+  both({ video: short.video, words: path.join(h.dir, lettersOf(256)) }, longName("--words", lettersOf(256)));
+});
+
+test("a name its own disk does not take, here of 256 bytes, is told before any work, a dry run too, where the folder it goes in is there and where it is not, and no folder is made", { skip: takes(h.dir, nameOf(256)) && "the disk of the temp folder takes a name of 256 bytes" }, () => {
+  const root = path.join(h.dir, "own-disk");
+  fs.mkdirSync(root);
+  const over = nameOf(256);
+  const caption = { video: "v.mp4", words: "w.json" };
+  for (const [label, params] of [
+    ["The video's path", { ...caption, video: over }],
+    ["--words", { ...caption, words: path.join("new", over) }],
+    ["--brand", { ...caption, brand: over }],
+    ["--fonts", { ...caption, fonts: path.join(root, over, "kit") }],
+    ["--out", { ...caption, out: over }],
+    ["--out", { ...caption, out: path.join("new", "of it", over, "out") }],
+    ["The words file's path", { command: "subtitles", words: over }],
+    ["--video", { command: "subtitles", words: "w.json", video: over }],
+  ]) {
+    for (const dry of [true, false]) {
+      const words = `easycaptionkit: ${pastDisk(label, over)}`;
+      const flags = h.run(flagsOf(params).filter((arg) => dry || arg !== "--dry-run"), { cwd: root });
+      assert.deepEqual([flags.status, flags.stderr, JSON.parse(flags.stdout)], [1, `${words}\n`, { ok: false, error: pastDisk(label, over) }]);
+      const file = path.join(h.dir, `own-disk-${made++}.json`);
+      fs.writeFileSync(file, JSON.stringify({ ...params, "dry-run": dry }));
+      const once = h.run(["--params-once", file], { cwd: root });
+      assert.deepEqual([once.status, once.stderr, fs.existsSync(file)], [1, `${words}, and ${file} was removed\n`, false]);
+    }
+  }
+  assert.deepEqual(fs.readdirSync(root), []);
+});
+
+test("on an NTFS disk, which takes 255 characters in a name on Linux too, a run started in a folder named in 99 Japanese letters takes names of 255 characters in every path, as with 0.1.7", { skip: NO_NTFS }, (t) => {
+  const root = path.join(h.dir, "ntfs-names");
+  const mount = ntfs(root);
+  if (!mount) return t.skip("ntfs-3g could not mount the image here");
+  try {
+    const start = path.join(mount, "日".repeat(99));
+    fs.mkdirSync(start);
+    const long = (end = "") => `${"日".repeat(255 - end.length)}${end}`;
+    both({ video: "v.mp4", words: "w.json" }, "", start);
+    both({ video: long(".mp4"), words: long(".json"), brand: long(), fonts: path.join(mount, long()), out: path.join(long(), "é".repeat(255)) }, "", start);
+    both({ command: "subtitles", words: long(".json"), video: long(".mp4") }, "", start);
+  } finally {
+    spawnSync("fusermount", ["-u", "-z", mount]);
+  }
+});
+
+test("a font file of a kit on an NTFS disk, by a name of 99 Japanese letters there, is the look's font, and goes to libass under a name the disk of the work folder takes", { skip: NO_NTFS || (!h.hasFfmpeg && "needs ffmpeg") }, (t) => {
+  if (!libass()) return t.skip("this ffmpeg has no libass");
+  const root = path.join(h.dir, "ntfs-fonts");
+  const mount = ntfs(root);
+  if (!mount) return t.skip("ntfs-3g could not mount the image here");
+  try {
+    const font = `files/${"日".repeat(99)}.ttf`;
+    const kit = kitOf(path.join(mount, "kit"), [font]);
+    // Its file is there, by the name the disk of the kit has it under.
+    const { readFontsCss } = require("../skills/easycaptionkit/scripts/lib/look");
+    assert.ok(JSON.stringify(readFontsCss(kit)).includes(path.basename(font)));
+    const video = h.video({ width: 360, height: 640, seconds: 1 });
+    const words = h.write("ntfs-fonts.json", { words: h.evenWords("long font name", { start: 0.1, each: 0.3, gap: 0.05 }) });
+    const out = path.join(root, "out");
+    const r = h.run([video, "--words", words, "--libass", "--fonts", kit, "--out", out, "--json"], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+    assert.equal(r.status, 0, r.stderr);
+    const done = JSON.parse(r.stdout);
+    assert.ok(!JSON.stringify(done).includes("ENAMETOOLONG"), r.stdout);
+    // The look's font is the kit's, which has its 400 weight alone, and
+    // libass took its file.
+    assert.ok(done.notes.includes("Inter has no bold file in fonts.css, so the captions use its 400 weight."), done.notes.join(" | "));
+    assert.ok(!done.notes.some((note) => /libass can/.test(note)), done.notes.join(" | "));
+    assert.deepEqual(fs.readdirSync(out).sort(), OUTPUT_NAMES);
+  } finally {
+    spawnSync("fusermount", ["-u", "-z", mount]);
+  }
+});
+
+test("the folder a run makes by default is held to 3789 bytes as a whole path, for -2 to -99 after its name, and is refused one byte past it", { skip: !posix && "the paths here are Linux's" }, () => {
+  assert.equal(PATH_MOST - DEFAULT_ROOM, 3789);
+  const params = { video: path.join(h.dir, "v.mp4"), words: path.join(h.dir, "w.json") };
+  const name = "easycaptionkit-v";
+  const at = deep(path.join(h.dir, "default"), 3789 - 1 - bytes(name));
+  fs.mkdirSync(at, { recursive: true });
+  both(params, "", at);
+  const over = deep(path.join(h.dir, "default-past"), 3790 - 1 - bytes(name));
+  fs.mkdirSync(over, { recursive: true });
+  const whole = path.join(over, name);
+  both(params, `The folder a run makes here by default has a whole path of 3790 bytes, and a run takes one of 3789 at most, as it makes files up to 303 bytes deeper in it and -2 to -99 after its name where an earlier one holds another file's captions; give --out a folder with a shorter path: ${cutOf(whole)}`, over);
+});
 
 test("a run into a folder of exactly 3792 bytes makes its deepest file there, a font file of a 255-byte name, twice by one name, and leaves its files alone", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
   if (!libass()) return this.skip("this ffmpeg has no libass");

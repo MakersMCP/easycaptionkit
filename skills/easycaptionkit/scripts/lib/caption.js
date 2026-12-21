@@ -932,7 +932,10 @@ function fontsOfLook(look, work) {
     }
     const own = path.basename(file);
     const base = /^\.|[\u0000-\u001f]/.test(own) ? `font${/^\.\w+$/.test(path.extname(own)) ? path.extname(own) : ""}` : own;
-    let name = base;
+    // Cut to 255 bytes, as a file of a kit on NTFS can have a name of 255
+    // characters and up to 765 bytes, which the disk of the work folder may
+    // not take and which is past the room a run leaves for one (OUT_ROOM).
+    let name = within("", base);
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = within(`${n}-`, base);
     taken.add(name.toLowerCase());
     try {

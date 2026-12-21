@@ -1,23 +1,30 @@
 "use strict";
 
 // How long a path a run takes can be, and the names it makes. Linux takes
-// no path of 4096 bytes or more, as PATH_MAX counts the NUL that ends it,
-// and ext4 and APFS no name of more than 255 bytes. So every path a run is
+// no path of 4096 bytes or more, as PATH_MAX counts the NUL that ends it.
+// What a name may be is its disk's to say: 255 bytes on ext4 and APFS, 255
+// characters of UTF-16 on NTFS, on Linux too. So every path a run is
 // given is held, as a whole path from the folder it starts in, to what
 // leaves room for the longest path it then makes or reads inside it, and
-// every name in it to 255 bytes, before any work: in build(), as the
-// parameters are taken, so a --params-once file is left as it was and a
-// dry run says what the run would. Until 0.2.0 each path was held to 4096
+// every name given in it to the 255 characters no disk goes past, before
+// any work: in build(), as the parameters are taken, so a --params-once
+// file is left as it was and a dry run says what the run would. What its
+// own disk takes in a name is asked once they are taken, still before any
+// work and in a dry run too (diskRefusal). The folder a run starts in is
+// there, so no name of it is held. Until 0.2.0 each path was held to 4096
 // bytes as given: a folder of 4096 bytes was taken and its dry run said a
 // run would work, an input of 4096 bytes was said to be no such file, and
 // a folder of 4048 to 4095 bytes failed in Node's words once the run had
 // made it, which stayed behind with the folders made above it.
 
+const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { cut } = require("./params");
 
 const PATH_MOST = 4095;
+// The most characters of a name given in a path, and the most bytes of a
+// name the kit makes, which every disk but eCryptfs's then takes.
 const NAME_MOST = 255;
 
 // The work folder a run makes in its folder, .easycaptionkit-work-<pid>-
@@ -93,9 +100,12 @@ const pastBound = (label, value, n, { most, what, why }) => `${label} takes ${wh
 // with no whole path made of it.
 const tooLong = (label, value, bound) => (bytes(value) > bound.most ? pastBound(label, value, bytes(value), bound) : "");
 
+// A path's label where a name of it is told: "--out", "The video's path".
+const named = (label) => `${label}${label.startsWith("The ") ? "'s path" : ""}`;
+
 // Why the path `value` cannot be taken, or "": its whole path past its
-// bound, or a name in it past NAME_MOST bytes. `label` names it as the
-// options do: "--out", or "The video".
+// bound, or a name given in it past NAME_MOST characters. `label` names it
+// as the options do: "--out", or "The video".
 function refusal(label, value, bound) {
   const early = tooLong(label, value, bound);
   if (early) return early;
@@ -103,9 +113,40 @@ function refusal(label, value, bound) {
   if (bytes(whole) > bound.most) return pastBound(label, value, bytes(whole), bound);
   // A name ends at the system's own separator: on Linux and macOS a \ is
   // a letter of it.
-  const name = whole.split(path.sep === "\\" ? /[\\/]/ : "/").find((part) => bytes(part) > NAME_MOST);
-  if (name) return `${label}${label.startsWith("The ") ? "'s path" : ""} holds a name of ${bytes(name)} bytes, longer than the ${NAME_MOST} bytes a disk takes for a name; give one with shorter names: ${cut(name)}`;
+  const name = String(value)
+    .split(path.sep === "\\" ? /[\\/]/ : "/")
+    .find((part) => part.length > NAME_MOST);
+  if (name) return `${named(label)} holds a name of ${name.length} characters, longer than the ${NAME_MOST} a disk takes for a name; give one with shorter names: ${cut(name)}`;
   return "";
+}
+
+// Why the disk of the path `value` does not take it, or "": a name in it
+// longer than that disk takes, or the whole path, as macOS takes none of
+// 1024 bytes. The disk is asked with lstat, which answers ENAMETOOLONG
+// where making the file would and makes nothing; a name past a folder that
+// is not there is not looked at, so each is asked for right under the
+// nearest one that is. No disk takes less than 143 bytes in a name,
+// eCryptfs's, so a shorter one is not at fault.
+const NAME_LEAST = 143;
+function longForDisk(label, value) {
+  const past = (file) => {
+    try {
+      fs.lstatSync(file);
+      return false;
+    } catch (err) {
+      return err.code === "ENAMETOOLONG";
+    }
+  };
+  const whole = path.resolve(String(value));
+  const names = [];
+  let at = whole;
+  while (!fs.existsSync(at) && path.dirname(at) !== at) {
+    names.unshift(path.basename(at));
+    at = path.dirname(at);
+  }
+  const name = names.find((each) => past(path.join(at, each)));
+  if (name !== undefined && bytes(name) > NAME_LEAST) return `${named(label)} holds a name of ${bytes(name)} bytes, longer than its disk takes; give one with shorter names: ${cut(name)}`;
+  return name !== undefined || past(whole) ? `${named(label)} is ${bytes(whole)} bytes as a whole path, longer than the system takes; give one with a shorter path: ${cut(value)}` : "";
 }
 
 // The paths of a caption or a subtitles run's options with the bound of
@@ -136,4 +177,16 @@ function pathsRefusal(options) {
   return "";
 }
 
-module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, slug, defaultOut, tooLong, pathsRefusal };
+// Why the disk does not take one of the paths of a caption or a subtitles
+// run's options, or the folder a run makes by default, or "": asked once the
+// parameters are taken, before any work and in a dry run too. A file with
+// such a name was said not to be there, and a folder failed as it was made.
+function diskRefusal(options) {
+  for (const [label, value] of pathsOf(options)) {
+    const why = longForDisk(label, value);
+    if (why) return why;
+  }
+  return options.out === undefined ? longForDisk("The folder a run makes here by default", defaultOut(options)) : "";
+}
+
+module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, slug, defaultOut, tooLong, pathsRefusal, diskRefusal };
