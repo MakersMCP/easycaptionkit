@@ -470,6 +470,48 @@ test("a folder above the out folder that another run made for its own, and took 
   assert.deepEqual(fs.readdirSync(at).sort(), ["moved", "shared"]);
 });
 
+test("on a disk that gives a file another number once the system has let it go from its memory, as FAT does, a run goes on with the files it was given and replaces those of an earlier run, and one written over meanwhile stops it all the same", async (t) => {
+  const own = Object.fromEntries(["statSync", "lstatSync", "fstatSync", "mkdirSync"].map((name) => [name, fs[name]]));
+  t.after(() => Object.assign(fs, own));
+  let [gone, step] = [0n, 1000003n];
+  let meanwhile = () => {};
+  for (const name of ["statSync", "lstatSync", "fstatSync"]) {
+    fs[name] = (...asked) => {
+      const stat = own[name](...asked);
+      if (stat && stat.isFile()) stat.ino += typeof stat.ino === "bigint" ? gone : Number(gone);
+      return stat;
+    };
+  }
+  // Each file has another number from the moment the run makes a folder on.
+  fs.mkdirSync = (...asked) => {
+    gone += step;
+    meanwhile();
+    return own.mkdirSync(...asked);
+  };
+  const out = path.join(folder, "numbers");
+  await run(out);
+  const next = write("folders-numbers.json", { words: evenWords("four five six") });
+  await run(out, next);
+  assert.deepEqual(filesIn(out), names);
+  assert.match(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /four five six/i);
+  // The same size and the same time, and another content, with another number or the same one.
+  const srt = path.join(out, "captions.srt");
+  const made = fs.readFileSync(srt, "utf8");
+  const other = made.replace("five", "FIVE");
+  assert.notEqual(other, made);
+  const save = (text) => {
+    fs.writeFileSync(srt, text);
+    fs.utimesSync(srt, 1700000000, 1700000000);
+  };
+  for (const moves of [1000003n, 0n]) {
+    step = moves;
+    save(made);
+    meanwhile = () => save(other);
+    await assert.rejects(run(out, next), /^Error: captions\.srt changed in \S+ while this run was going/);
+    assert.equal(fs.readFileSync(srt, "utf8"), other);
+  }
+});
+
 // The same for a run with a video, once for each way it draws the captions:
 // the pictures, the page Chrome opens, the font files and what ffmpeg writes
 // all go to the run's own work folder, though a link has its name right at

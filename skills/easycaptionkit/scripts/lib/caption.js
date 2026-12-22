@@ -428,15 +428,19 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
 // came in by that name while the run was going, "changed" when the one
 // there changed, else "". A file whose ctime alone moved had its mode, an
 // attribute or a link changed, as a sync client or the Finder does to a
-// file it uploads or opens: its content tells whether it changed.
+// file it uploads or opens. One whose number alone moved can be on a disk that
+// keeps none, FAT or exFAT, as a memory card has: Linux gives a file there
+// another once it has let it go from its memory, as it does while a long video
+// is read, and up to 0.2.2 a second run into a folder there could be refused
+// for it. Its content tells whether it changed.
 function changedSince(view, dir, name) {
   const now = lstatOf(path.join(dir, name));
   if (!now) return "";
   const then = view.get(name);
   if (!then) return "came";
   const s = then.stat;
-  if (s.dev !== now.dev || s.ino !== now.ino || s.size !== now.size || s.mtimeNs !== now.mtimeNs) return "changed";
-  if (s.ctimeNs === now.ctimeNs) return "";
+  if (s.size !== now.size || s.mtimeNs !== now.mtimeNs) return "changed";
+  if (s.dev === now.dev && s.ino === now.ino && s.ctimeNs === now.ctimeNs) return "";
   return then.sha256 && now.isFile() && sha256Of(path.join(dir, name)) === then.sha256 ? "" : "changed";
 }
 
