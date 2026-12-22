@@ -182,10 +182,54 @@ function makeFolderIn(at, mode = 0o777) {
   if (!empty) held.get(at).id = null;
 }
 
+// Whether a folder just made and held is this user's. Others who may write in
+// the folder it stands in can give it another name and put an empty one of
+// theirs, open to all, in its place before it is held. A disk can give all
+// that is made on it to one number, as NFS and SMB do: a file made there now
+// has that number too.
+function isOwn(at) {
+  if (!process.getuid) return true;
+  const { fd } = held.get(at);
+  const { uid } = fd === undefined ? fs.lstatSync(at) : fs.fstatSync(fd);
+  if (uid === process.getuid()) return true;
+  const file = path.join(at, ".whose");
+  let made;
+  try {
+    made = fs.openSync(wayTo(file), "wx", 0o600);
+    const same = fs.fstatSync(made).uid === uid;
+    fs.unlinkSync(wayTo(file));
+    return same;
+  } catch {
+    // Not to be written in, or gone.
+    return false;
+  } finally {
+    if (made !== undefined) fs.closeSync(made);
+  }
+}
+
+// Shuts a folder just made and held to others' writing where it is open to it
+// all the same: an ACL a network disk hands down can open it, and a folder of
+// this user's that a team may write in, moved to its name before it was held,
+// is no less open. Returns whether it is empty still.
+function shut(at) {
+  const { fd } = held.get(at);
+  const { mode } = fd === undefined ? { mode: 0 } : fs.fstatSync(fd);
+  if (!(mode & 0o022)) return true;
+  try {
+    fs.fchmodSync(fd, mode & 0o7755);
+  } catch {
+    // Its disk keeps no modes, or lets nobody change one.
+  }
+  return !fs.readdirSync(inside(at)).length;
+}
+
 // One nobody else may put, exchange or remove a file in, though the umask or
 // a default ACL would let them: what the run and its programs read there is
-// what they wrote.
-const makeOwnFolder = (at) => makeFolderIn(at, 0o755);
+// what they wrote. Another user's that has its name by then is as good as lost.
+function makeOwnFolder(at) {
+  makeFolderIn(at, 0o755);
+  if (held.get(at).id && !(isOwn(at) && shut(at))) held.get(at).id = null;
+}
 
 // A file written in a folder held, never over one that is there.
 function writeFileIn(at, content) {

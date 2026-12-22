@@ -513,6 +513,77 @@ test("nobody else may write in the work folder of a run or in the fonts folder t
   assert.equal(modes.fonts, "755");
 });
 
+test("another user's folder that has the name of the work folder by the time the run holds it is not taken for the one it made, though it is empty and open to all, and one on a disk that gives all that is made there to one number is", { skip: !process.getuid && "no such users on Windows" }, async (t) => {
+  const { getuid } = process;
+  const { mkdirSync, fstatSync, lstatSync } = fs;
+  const out = path.join(folder, "whose");
+  const away = path.join(folder, "whose-away");
+  t.after(() => {
+    process.getuid = getuid;
+    Object.assign(fs, { mkdirSync, fstatSync, lstatSync });
+  });
+  process.getuid = () => getuid() + 1;
+  await run(out);
+  assert.deepEqual(fs.readdirSync(out).sort(), names);
+  process.getuid = getuid;
+  const was = all(out);
+  // Theirs, whose number is another than that of what this user makes in it.
+  let theirs = null;
+  const of = (stat) => {
+    if (stat && Number(stat.ino) === theirs) stat.uid += typeof stat.uid === "bigint" ? 1n : 1;
+    return stat;
+  };
+  fs.fstatSync = (...args) => of(fstatSync(...args));
+  fs.lstatSync = (...args) => of(lstatSync(...args));
+  let work = "";
+  fs.mkdirSync = (at, ...rest) => {
+    const made = mkdirSync(at, ...rest);
+    if (work || !path.basename(at).startsWith(WORK)) return made;
+    work = path.basename(at);
+    fs.renameSync(at, away);
+    mkdirSync(at);
+    fs.chmodSync(at, 0o777);
+    theirs = lstatSync(at).ino;
+    return made;
+  };
+  await assert.rejects(run(out), { message: /something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it/ });
+  assert.deepEqual(fs.readdirSync(path.join(out, work)), []);
+  fs.rmdirSync(path.join(out, work));
+  assert.deepEqual(all(out), was);
+});
+
+test("a folder of the user's own that a team may write in, moved to the name of the work folder before the run holds it, keeps its files and its access where it has any, and is shut to the others before the run works in it where it is empty", { skip: process.platform === "win32" && "no such modes on Windows" }, (t) => {
+  const { mkdirSync } = fs;
+  t.after(() => Object.assign(fs, { mkdirSync }));
+  const out = path.join(folder, "whose-own");
+  const mode = (at) => (fs.statSync(at).mode & 0o777).toString(8);
+  // Moves the folder made aside and one of the user's own to its name.
+  const swapped = (files) => {
+    const own = path.join(folder, `whose-own-${Object.keys(files).length}`);
+    mkdirSync(own);
+    put(own, files);
+    fs.chmodSync(own, 0o775);
+    fs.mkdirSync = (at, ...rest) => {
+      const made = mkdirSync(at, ...rest);
+      if (!path.basename(at).startsWith(WORK)) return made;
+      fs.mkdirSync = mkdirSync;
+      fs.renameSync(at, `${own}-aside`);
+      fs.renameSync(own, at);
+      return made;
+    };
+  };
+  swapped({ "letter.txt": "mine" });
+  assert.throws(() => begin(out), /something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it/);
+  const [name, ...others] = fs.readdirSync(out);
+  assert.deepEqual([others, mode(path.join(out, name)), filesIn(path.join(out, name))], [[], "775", ["letter.txt"]]);
+  fs.rmSync(path.join(out, name), { recursive: true });
+  swapped({});
+  const run = begin(out);
+  assert.deepEqual([mode(run.work), fs.readdirSync(run.work)], ["755", ["owner.json"]]);
+  assert.equal(abandon(run), "");
+  assert.ok(!fs.existsSync(run.work));
+});
+
 test("a work folder another user's killed run left, which this user may not remove, stays, and the run goes on beside it, with the earlier files it held put back; one of the user's own that cannot be removed stops the run", { skip: (!process.getuid && "no such users on Windows") || (process.getuid() === 0 && "root may remove any folder") }, async (t) => {
   const { getuid } = process;
   const out = path.join(folder, "of-another");
