@@ -32,7 +32,7 @@ for (const name of ["spawn", "spawnSync"]) {
   };
 }
 const { parse } = require("../skills/easycaptionkit/scripts/easycaptionkit");
-const { captionVideo, makeSubtitles, guard, begin, finish, abandon, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
+const { captionVideo, makeSubtitles, writable, guard, begin, finish, abandon, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { makeFolderIn, writeFileIn, removeHeld } = require("../skills/easycaptionkit/scripts/lib/running");
 const { writeApng } = require("../skills/easycaptionkit/scripts/lib/apng");
@@ -144,7 +144,16 @@ test("a folder that comes to have the name of one a run works in, and a folder a
   const asked = new RegExp(`^(?:Cannot write to \\S+: ${why}|Could not move the new files into \\S+: ${why}\\. The folder is as it was)$`);
   // The out folder without the work folders of runs.
   const outIn = (at) => (fs.existsSync(at) ? all(at).filter((line) => !line.startsWith(WORK)) : []);
-  const openNow = () => (linux ? fs.readdirSync("/proc/self/fd").length : 0);
+  // But for the folders of the way to it, which links.js opens without waiting
+  // and keeps open to the end of the process.
+  const kept = (fd) => {
+    try {
+      return Boolean(parseInt(/^flags:\s*(\d+)/m.exec(fs.readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"))[1], 8) & fs.constants.O_NONBLOCK);
+    } catch {
+      return true;
+    }
+  };
+  const openNow = () => (linux ? fs.readdirSync("/proc/self/fd").filter((fd) => !kept(fd)).length : 0);
   const before = openNow();
   let n = 0;
   const trials = Object.entries(runs).flatMap(([what, kind]) =>
@@ -169,7 +178,8 @@ test("a folder that comes to have the name of one a run works in, and a folder a
       let theirs = false;
       const place = () => path.join(inner.startsWith("..") ? path.join(out, "work") : work, inner);
       // For the reads of the out folder, from when the run holds it to begin,
-      // the second time after a look at what earlier runs left there.
+      // the second time after a look at what earlier runs left there; links.js
+      // opens it with a flag more.
       let begun = Boolean(sort.left);
       let holds = 0;
       // The other folder comes to the name, or the run's own has it again.
@@ -196,7 +206,7 @@ test("a folder that comes to have the name of one a run works in, and a folder a
           // A look at a folder by its number is no step.
           const look = name === "lstatSync" && args[1]?.bigint && !("throwIfNoEntry" in args[1]);
           const after = !open && !(work && full && ["mkdirSync", "writeFileSync"].includes(name));
-          begun ||= when === "once" && args[0] === out && Boolean(args[1] & fs.constants.O_DIRECTORY) && ++holds === 2;
+          begun ||= when === "once" && args[0] === out && args[1] === fs.constants.O_DIRECTORY && ++holds === 2;
           if (!look && !after) come(args);
           const [failing, file] = sort.fails || [];
           if (name === failing && byNames(args[0]) === path.join(work, file)) throw Object.assign(new Error("EIO"), { code: "EIO" });
@@ -435,6 +445,29 @@ test("the way to the out folder is asked about right before each step of a run t
   assert.throws(() => during(() => finish(late, names, { stale: false, view })), /changed in \S+ while this run was going, so the run left the folder as it was\. Its files are in `\S+easycaptionkit-new`/);
   during(() => abandon(late));
   assert.deepEqual(taken, ["mkdirSync", "mkdirSync", "mkdirSync"]);
+});
+
+test("a folder above the out folder that another run made for its own, and took away again as it failed, is made anew by a run that had looked at it, and taken away again where that one fails too", () => {
+  const at = fs.mkdtempSync(path.join(folder, "beside-"));
+  const [out, other] = ["one", "two"].map((name) => path.join(at, "shared", name));
+  for (const ends of [abandon, (one) => finish(one, ["captions.srt"], { stale: false })]) {
+    const theirs = begin(other);
+    const way = writable(out);
+    abandon(theirs);
+    assert.deepEqual(fs.readdirSync(at), []);
+    const mine = begin(out, way);
+    put(mine.work, { "captions.srt": "mine" });
+    ends(mine);
+    assert.deepEqual(filesIn(at), ends === abandon ? [] : [path.join("shared", "one", "captions.srt")]);
+    assert.equal(fs.existsSync(path.join(at, "shared")), ends !== abandon);
+  }
+  // One the run made itself is not made again.
+  const way = writable(path.join(at, "new", "one"));
+  const mine = begin(path.join(at, "new", "one"), way);
+  fs.renameSync(path.join(at, "new"), path.join(at, "moved"));
+  assert.throws(() => finish(mine, [], { stale: false }), /something else took the place|is not there any more|was moved or removed/);
+  abandon(mine);
+  assert.deepEqual(fs.readdirSync(at).sort(), ["moved", "shared"]);
 });
 
 // The same for a run with a video, once for each way it draws the captions:

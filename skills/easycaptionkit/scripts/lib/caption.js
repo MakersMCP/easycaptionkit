@@ -58,10 +58,13 @@ const onWay = (dir, folder, paths = path) => (folder === paths.resolve(dir) ? "i
 // folder or around it. In 0.2.0 and before, a run went through any link, with
 // no --out given too, where a link had the name of the folder a run makes, and
 // up to 0.2.2 it went on in another folder, or behind a link to one, that came
-// to the name of the folder it was started in or of one on the way.
+// to the name of the folder it was started in or of one on the way. Until the
+// run has made its out folder it is asked with `made` false: a folder above that
+// one which another run made for its own, and took away again as it failed, is
+// then made anew.
 const wayOut = (dir, files = []) => holdWay(dir, { kit: "easycaptionkit", files: files.filter(Boolean), homeOf });
-function sure(way, said) {
-  const why = way.wrong();
+function sure(way, said, made = true) {
+  const why = way.wrong({ made });
   if (why) throw new Error(said + why);
 }
 const cannot = (dir) => `Cannot write to ${dir}: `;
@@ -75,7 +78,7 @@ const cannot = (dir) => `Cannot write to ${dir}: `;
 // `exists` and `lstat` stand in for Windows in the tests.)
 function writable(dir, { files = [], paths = path, exists = fs.existsSync, lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false }) } = {}) {
   const way = wayOut(dir, files);
-  sure(way, cannot(dir));
+  sure(way, cannot(dir), false);
   let at = paths.resolve(dir);
   while (!exists(at)) {
     let s = null;
@@ -777,7 +780,7 @@ function begin(given, way = wayOut(given)) {
   const dir = path.resolve(given);
   watchExit();
   // Asked once more, as the video was read since.
-  sure(way, cannot(given));
+  sure(way, cannot(given), false);
   // The first folder mkdir made, if it made any: a failed run removes
   // what it made, up to there. One that fails as it starts, as a work
   // folder the disk refuses, takes away what it made too, where it was
