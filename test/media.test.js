@@ -173,11 +173,11 @@ test("each format of the table is told by the file's own first bytes, also behin
       }
     }
   }
-  // Text, bytes with no mark, a document type no Matroska file has, a RIFF
-  // of another kind, a JPEG XL and a JPEG 2000 in their boxes, a raw H.264
-  // stream, a PSD, a multipart answer of no JPEG, a tag with nothing after
-  // it, and marks cut short.
-  const others = [latin("some notes\n"), Buffer.alloc(5000), Buffer.alloc(5000, 0xff), ebml("other"), latin("RIFF\0\0\0\0ACONanih"), Buffer.concat([box("JXL ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jxl \0\0\0\0jxl "))]), Buffer.concat([box("jP  ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jp2 \0\0\0\0jp2 "))]), Buffer.from([0, 0, 0, 1, 0x67, 0x42]), latin("8BPS\0\x01"), latin("--a\r\nContent-Type: text/html\r\n\r\nimage/jpeg"), id3(), latin("RIF"), Buffer.from([0x1a, 0x45]), latin("G")];
+  // Text, bytes with no mark, a document type no Matroska file has, a
+  // Matroska's header cut before its type, a RIFF of another kind, a JPEG XL
+  // and a JPEG 2000 in their boxes, a raw H.264 stream, a PSD, a multipart
+  // answer of no JPEG, a tag with nothing after it, and marks cut short.
+  const others = [latin("some notes\n"), Buffer.alloc(5000), Buffer.alloc(5000, 0xff), ebml("other"), ebml("matroska").subarray(0, 9), latin("RIFF\0\0\0\0ACONanih"), Buffer.concat([box("JXL ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jxl \0\0\0\0jxl "))]), Buffer.concat([box("jP  ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jp2 \0\0\0\0jp2 "))]), Buffer.from([0, 0, 0, 1, 0x67, 0x42]), latin("8BPS\0\x01"), latin("--a\r\nContent-Type: text/html\r\n\r\nimage/jpeg"), id3(), latin("RIF"), Buffer.from([0x1a, 0x45]), latin("G")];
   for (const [i, body] of others.entries()) {
     fs.writeFileSync(file, body);
     assert.throws(() => tell(file), none(file), `other ${i}: ${body.subarray(0, 8).toString("hex")}`);
