@@ -48,7 +48,7 @@ function longRefusal(name, size) {
 
 const libass = h.hasFfmpeg && / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
 
-test("a --params-once file whose parameters the kit takes is gone before the run looks at its video, its words or any folder and before it starts its first program, and a dry run starts none", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
+test("a --params-once file whose parameters the kit takes is gone before the run looks at its video, its words or any folder but those the file lies under, and before it starts its first program, and a dry run starts none", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
   const { video, words } = media();
   const spawns = /^\S+ (spawn|spawnSync|execFile|execFileSync|exec|execSync|fork) /;
   const jobs = [
@@ -395,6 +395,30 @@ test("--params-once and --params read only a regular file of the user who runs t
     assert.equal(first(r.stderr), `easycaptionkit: ${flag} ${asNamed(theirs)} belongs to another user: easycaptionkit reads parameters only from a file of the user it runs as${flag === "--params-once" ? `, and ${asNamed(theirs)} was left as it was` : ""}`);
   }
   assert.ok(fs.existsSync(theirs));
+});
+
+test("a --params-once file below a link of the project that leads out of it refuses the run with exit 2 before any work and is left as it was, by the name of a folder beside the project too, where the run removed a file wherever such a link led; --params goes through it, and --params-once takes the file by its real path", { skip: process.platform === "win32" && "Windows lets few users make a link that is not a junction" }, () => {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(dir, "led-")));
+  const project = path.join(root, "project");
+  const elsewhere = path.join(root, "elsewhere");
+  for (const at of [project, elsewhere]) fs.mkdirSync(at);
+  fs.symlinkSync("../elsewhere", path.join(project, "media"));
+  const text = JSON.stringify({ command: "styles" });
+  const job = path.join(elsewhere, "job.json");
+  fs.writeFileSync(job, text);
+  for (const value of ["media/job.json", path.join(project, "media", "job.json")]) {
+    const by = path.dirname(value);
+    const r = kit(["--params-once", value], { cwd: project });
+    assert.equal(r.status, 2, r.stdout);
+    assert.equal(r.stdout, "");
+    assert.equal(r.stderr, `easycaptionkit: --params-once ${asNamed(value)} is not read, as the flag removes the file it takes: ${asNamed(by)}, on its way, is a link that leads out of the folder easycaptionkit runs in, and ${asNamed(value)} was left as it was: give the file by its real path, or keep it with --params\n`);
+    assert.equal(fs.readFileSync(job, "utf8"), text);
+    const kept = kit(["--params", value], { cwd: project });
+    assert.equal(kept.status, 0, kept.stderr);
+    assert.equal(fs.readFileSync(job, "utf8"), text);
+  }
+  assert.equal(kit(["--params-once", job], { cwd: project }).status, 0);
+  assert.ok(!fs.existsSync(job));
 });
 
 test("a --params-once file that cannot be removed refuses the run with exit 2 before any work, and one swapped for another while it is opened, or between the read and the removal, is not read or not removed: the file there is left as it was, and the refusal says so", (t) => {
@@ -1300,6 +1324,7 @@ test("a refusal of the file of parameters or of its text, made before the object
     "and a `--params-once` file that has a second name (a hard link), that is replaced or written anew while it is read, or that cannot be removed refuses the run, and is left as it was, or, where its name was taken again meanwhile, or on a disk without hard links (FAT, exFAT), where it cannot be linked back, beside it under the private name the refusal gives.",
     "A file named `.<name>.params-` and 32 hex digits beside a file of parameters, `<name>` its name or the start of a long one, holds the parameters of a run killed in the instant of their removal, and is safe to remove unless a refusal named it, as it then holds what was at that name, which can be another file of yours;",
     "\"has another name too\" means the file has a second name, a hard link elsewhere or, on NTFS, the short DOS name Windows gives a long name: write the parameters to a new file, or keep this one with `--params`.",
+    "As it removes the file it takes, `--params-once` takes none through a link that leads out of the folder easycaptionkit runs in, through one that another user of the computer made in a folder that is not theirs, or through one that cannot be followed to its end: such a file is refused with exit code 2, before any work, and left as it was. A link of your own counts there too, such as `~/data` on another disk. Give the file by its real path, or, where a link cannot be followed to its end, one that is not below it, or give it to `--params`, which removes nothing and goes through a link on the way as the system does.",
   ]) assert.ok(readme.includes(words), words);
   const skill = fs.readFileSync(path.join(__dirname, "..", "skills", "easycaptionkit", "SKILL.md"), "utf8").replace(/\s+/g, " ");
   for (const words of [
@@ -1308,6 +1333,7 @@ test("a refusal of the file of parameters or of its text, made before the object
     'Where a refusal of a `--params-once` run says the file "was left as it was" or "was removed", at its end or within it, that is what became of it; one that says neither, as "no such file" or "was taken away while it was read", found no file there to leave, and one that says what was at its name "was left under the name" of a hidden file beside it gives where that is: tell the user.',
     "A file named `.<name>.params-` and 32 hex digits beside a parameters file (`<name>` its name, or the start of a long one) holds the parameters of a run killed in the instant of their removal: it is safe to remove, unless a refusal named it, as it then holds what was at that name, which can be a file of the user's: tell the user.",
     '"has another name too" means the parameters file has a second name, a hard link elsewhere or, on NTFS, its short DOS name: write the parameters to a new file.',
+    '"is not read, as the flag removes the file it takes" means the path of the file goes through a link that leads out of the folder easycaptionkit runs in, that another user made or that cannot be followed to its end: write the parameters to a new file in the folder you run it from, or give the file you wrote by its real path, and leave the link where it is.',
   ]) assert.ok(skill.includes(words), words);
   assert.doesNotMatch(skill, /ends by saying the file/);
 });

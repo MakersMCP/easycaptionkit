@@ -26,9 +26,12 @@ for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "exec", "e
 // name, a folder's real name among them, is.
 const kit = __dirname.replace(/test[\\/]fixtures$/, "skills");
 // The removal's own looks at the private name it moves the file to
-// (lib/params.js removeFile()) are the file of parameters too.
+// (lib/params.js removeFile()) are the file of parameters too, and so are
+// those at the folders it lies under, which tell whether a link leads there
+// (ledAway()).
 const aside = path.join(path.dirname(watch), `.${path.basename(watch)}.params-`);
-const noted = (what) => what !== log && what !== watch && !what.startsWith(aside) && !what.startsWith(kit);
+const above = (what) => watch.startsWith(what.endsWith(path.sep) ? what : `${what}${path.sep}`);
+const noted = (what) => what !== log && what !== watch && !above(what) && !what.startsWith(aside) && !what.startsWith(kit);
 for (const name of ["existsSync", "statSync", "lstatSync", "readdirSync", "opendirSync", "mkdirSync", "mkdtempSync", "accessSync", "readFileSync", "writeFileSync", "renameSync", "rmSync", "readlinkSync", "realpathSync"]) {
   const original = fs[name];
   fs[name] = function (...args) {
