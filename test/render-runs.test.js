@@ -479,7 +479,7 @@ test("a Chrome profile a run killed outright left in the temporary folder goes a
   const { clearOldProfiles } = require("../skills/easycaptionkit/scripts/lib/chrome");
   const { spawn } = require("node:child_process");
   const tmp = out("old-profiles");
-  fs.mkdirSync(tmp, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true, mode: 0o755 });
   const profile = (name, days) => {
     const dir = path.join(tmp, name);
     fs.mkdirSync(path.join(dir, "Default"), { recursive: true });
@@ -518,7 +518,7 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
   const { launch } = require("../skills/easycaptionkit/scripts/lib/chrome");
   const { stopAll } = require("../skills/easycaptionkit/scripts/lib/running");
   const tmp = path.join(h.dir, "close-tmp");
-  fs.mkdirSync(tmp, { recursive: true });
+  fs.mkdirSync(tmp, { recursive: true, mode: 0o755 });
   const before = process.env.TMPDIR;
   process.env.TMPDIR = tmp;
   // Chrome started through a script that writes down the environment it is given.
@@ -542,7 +542,8 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
     const given = `--user-data-dir=${tmp}${path.sep}`;
     assert.ok(command.includes(given), command);
     const profile = path.join(tmp, command.slice(command.indexOf(given) + given.length).split(/[\s/]/)[0]);
-    assert.ok(fs.readFileSync(told, "utf8").split("\n").includes(`CHROME_CONFIG_HOME=${path.join(profile, "config")}`), fs.readFileSync(told, "utf8"));
+    // The rest of the environment is the user's, and goes into no log.
+    assert.deepEqual(fs.readFileSync(told, "utf8").split("\n").filter((line) => line.startsWith("CHROME_CONFIG_HOME=")), [`CHROME_CONFIG_HOME=${path.join(profile, "config")}`]);
     // The handlers of every Chrome on the machine are looked through, those of the other test files too, and one can be
     // gone before its command line is read again.
     const commandOf = (pid) => {

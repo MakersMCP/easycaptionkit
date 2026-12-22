@@ -787,6 +787,7 @@ test("a program put in the folder a run starts in, or in the work folder fc-matc
   for (const lead of LEADS) {
     const p = startPlace();
     const work = path.join(p.at, "work");
+    fs.mkdirSync(work, { mode: 0o755 });
     for (const name of PLANTED) for (const folder of [p.start, path.join(p.start, "sub"), work, path.join(work, "sub")]) standInAt(folder, name, p.log);
     fs.mkdirSync(path.join(work, "easycaptionkit-chrome-abcdef"));
     const own = Object.fromEntries(PLANTED.map((name) => [name, standInAt(p.bin, name, p.log)]));
@@ -869,7 +870,7 @@ test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps and Chr
       const p = startPlace();
       const work = path.join(p.at, "work");
       const temp = path.join(p.at, "tmp");
-      fs.mkdirSync(temp);
+      for (const folder of [work, temp]) fs.mkdirSync(folder, { mode: 0o755 });
       for (const folder of [p.bin, p.start, path.join(p.start, "sub"), work, path.join(work, "sub")]) {
         fs.mkdirSync(folder, { recursive: true });
         fs.writeFileSync(path.join(folder, "kitprobe"), `#!/bin/sh\nprintf 'kitprobe|%s\\n' ${sq(folder)} >> ${sq(p.log)}\n`, { mode: 0o755 });

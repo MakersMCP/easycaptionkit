@@ -126,6 +126,7 @@ test("a profile that cannot be given its Local State, as on a full disk, starts 
 // in, from which a relative TMPDIR, TMP or TEMP names one.
 test("Chrome on Linux is told its profile as its temporary folder where its socket has room there, else the run's temporary folder, else the folder it starts in, and elsewhere the run's, or a short one", { skip }, () => {
   const { chromeTemp } = require(CHROME_JS);
+  const { statSync } = fs;
   const saved = process.env.TMPDIR;
   const told = (tmp, profile, platform = "linux") => {
     process.env.TMPDIR = tmp;
@@ -140,7 +141,13 @@ test("Chrome on Linux is told its profile as its temporary folder where its sock
     assert.equal(told(of(55), of(84)), ".");
     assert.equal(told(`/${"x".repeat(59)}`, "/unread", "darwin"), `/${"x".repeat(59)}`);
     assert.equal(told(`/${"x".repeat(60)}`, "/unread", "darwin"), "/tmp");
+    // Never one where others may give the folder it makes there another name: "/t", as one others may write in.
+    fs.statSync = (at, ...rest) => (at === "/t" ? { uid: process.getuid(), mode: 0o40777 } : statSync(at, ...rest));
+    assert.equal(told("/t", of(54)), of(54));
+    assert.equal(told("/t", of(55)), ".");
+    assert.equal(told("/t", "/unread", "darwin"), "/tmp");
   } finally {
+    fs.statSync = statSync;
     if (saved === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = saved;
   }
@@ -152,7 +159,7 @@ test("a relative TMPDIR, TMP or TEMP reaches Chrome as a whole path, as it is as
   fs.writeFileSync(chrome, `#!/bin/sh\nname=drew\n[ "$1" = --version ] && name=asked\nprintf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" "$(pwd -P)" "$@" > ${h.sq(folder)}/$name\n[ "$1" = --version ] && echo 'Chromium 140.0.0.0'\nexit 1\n`.replace("exit 1", '[ "$1" = --version ]'), { mode: 0o755 });
   const start = path.join(folder, "start", "in");
   fs.mkdirSync(start, { recursive: true });
-  fs.mkdirSync(path.join(folder, "start", "tmp"));
+  fs.mkdirSync(path.join(folder, "start", "tmp"), { mode: 0o755 });
   const script = `require(${JSON.stringify(CHROME_JS)}).launch({ width: 320, height: 240 }).then(() => console.log("started"), (err) => console.log(err.message));`;
   const r = spawnSync(process.execPath, ["-e", script], { cwd: start, encoding: "utf8", timeout: 60_000, env: { ...process.env, TMPDIR: "../tmp", TMP: "./of its own", TEMP: folder, CHROME_PATH: chrome } });
   assert.equal(r.stdout, "Chrome stopped (exit 1)\n", r.stderr);
@@ -172,6 +179,60 @@ test("a relative TMPDIR, TMP or TEMP reaches Chrome as a whole path, as it is as
   assert.ok([profile, tmp, "."].includes(drew[0]), drew[0]);
   assert.deepEqual(fs.readdirSync(tmp), []);
   assert.deepEqual(fs.readdirSync(start), []);
+});
+
+test("in a temporary folder where others may give what is there another name, Chrome is asked its version and starts in a folder inside the one made there, and what has that one's name by its end stays", { skip }, async () => {
+  const { chrome, folder, tmp } = standIn("shared-temp");
+  // As it is asked and as it is started to draw, it notes the folder it is in, and with "away" there gives the one in the
+  // temporary folder on the way to it another name, and puts a folder with a letter at its own.
+  const script = (name) => [
+    `at=$(pwd -P); echo "$at" >> ${h.sq(path.join(folder, "in"))}`,
+    `if [ -e ${h.sq(path.join(folder, "away"))} ]; then rest=\${at#"$(cd ${h.sq(tmp)} && pwd -P)"/}; mv ${h.sq(tmp)}/"\${rest%%/*}" ${h.sq(path.join(folder, "aside"))}.${name}; mkdir -p "$at"; echo mine > "$at/letter.txt"; fi`,
+  ];
+  fs.writeFileSync(chrome, ["#!/bin/sh", '[ "$1" = --version ] && {', ...script("asked"), "echo 'Chromium 140.0.0.0, a stand-in'; exit 0; }", ...script("drew"), "exit 1", ""].join("\n"), { mode: 0o755 });
+  const start = () => {
+    fs.rmSync(path.join(folder, "in"), { force: true });
+    const r = spawnSync(process.execPath, ["-e", `require(${JSON.stringify(CHROME_JS)}).launch({ width: 320, height: 240 }).then(() => console.log("started"), (err) => console.log(err.message));`], { encoding: "utf8", timeout: 60_000, env: { ...process.env, TMPDIR: tmp, CHROME_PATH: chrome } });
+    assert.equal(r.stdout, "Chrome stopped (exit 1)\n", r.stderr);
+    return fs.readFileSync(path.join(folder, "in"), "utf8").trim().split("\n").map((at) => path.relative(fs.realpathSync(tmp), at).replace(/-\w{6}(?=\/|$)/, "").replace(/\/[0-9a-f]{16}$/, "/<16 digits>"));
+  };
+  for (const [mode, inner] of [[0o1777, ""], [0o755, ""], [0o777, "/<16 digits>"], [0o775, "/<16 digits>"]]) {
+    fs.chmodSync(tmp, mode);
+    assert.deepEqual(start(), [`easycaptionkit-ask${inner}`, `easycaptionkit-chrome${inner}`], mode.toString(8));
+    assert.deepEqual(fs.readdirSync(tmp), [], mode.toString(8));
+  }
+  fs.writeFileSync(path.join(folder, "away"), "");
+  start();
+  assert.equal(holds(tmp).filter((name) => name.endsWith("letter.txt")).length, 2, holds(tmp).join("\n"));
+  fs.rmSync(tmp, { recursive: true });
+  // Nor does a run go into a folder that came to the name before it had one of its own there.
+  fs.mkdirSync(tmp);
+  fs.chmodSync(tmp, 0o777);
+  const { mkdirSync } = fs;
+  const { TMPDIR, CHROME_PATH } = process.env;
+  Object.assign(process.env, { TMPDIR: tmp, CHROME_PATH: chrome });
+  fs.unlinkSync(path.join(folder, "away"));
+  try {
+    const { chromeReady, launch } = require(CHROME_JS);
+    await chromeReady();
+    let outer = "";
+    fs.mkdirSync = (at, ...rest) => {
+      const made = mkdirSync(at, ...rest);
+      if (path.dirname(path.dirname(at)) === tmp) {
+        outer = path.dirname(at);
+        fs.renameSync(outer, path.join(folder, "aside.made"));
+        mkdirSync(outer);
+      }
+      return made;
+    };
+    await assert.rejects(launch(), (err) => err.message === `Chrome's profile could not be made in ${tmp}: another folder came in the place of ${outer} as it was made, in a temp folder where others may do that; set TMPDIR to a folder only you may write in`);
+  } finally {
+    fs.mkdirSync = mkdirSync;
+    for (const [key, value] of Object.entries({ TMPDIR, CHROME_PATH })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
 });
 
 test("a run stopped as Chrome is asked its version leaves no folder of the asking in the temporary folder", { skip: skip || (!h.hasFfmpeg && "needs ffmpeg") }, async () => {
@@ -313,6 +374,7 @@ test("the sweep of what killed runs left takes a folder by a profile's name only
   const { clearOldProfiles } = require(CHROME_JS);
   const root = path.join(h.dir, "sweep");
   const tmp = path.join(root, "tmp");
+  fs.mkdirSync(tmp, { recursive: true, mode: 0o755 });
   const victim = path.join(root, "photos");
   const planted = leftProfile(tmp, "easycaptionkit-chrome-Plant1", { at: victim, more: ["wedding.jpg"] });
   const left = leftProfile(tmp, "easycaptionkit-chrome-Left01", { named: "com.google.Chrome.Left01" });
@@ -327,6 +389,12 @@ test("the sweep of what killed runs left takes a folder by a profile's name only
   const before = holds(tmp);
   clearOldProfiles(tmp);
   assert.deepEqual(holds(tmp), before);
+  // Nor does any go where others may give another folder its name.
+  fs.chmodSync(tmp, 0o777);
+  clearOldProfiles(tmp, Date.now() + 2 * 24 * 3600 * 1000);
+  assert.deepEqual(holds(tmp), before);
+  for (const [text, whose] of [["README.md", "you clear"], ["skills/easycaptionkit/SKILL.md", "the user clears"]]) assert.match(fs.readFileSync(path.join(__dirname, "..", text), "utf8"), new RegExp(`except on Windows and in a temporary folder where others may give what is there another name[^.]*: there it stays until Windows or ${whose} it\\.`), text);
+  fs.chmodSync(tmp, 0o755);
   clearOldProfiles(tmp, Date.now() + 2 * 24 * 3600 * 1000);
   assert.deepEqual(holds(tmp), ["easycaptionkit-ask-Files1", path.join("easycaptionkit-ask-Files1", "a file"), "easycaptionkit-ask-toolong", "easycaptionkit-chrome-Notes1", path.join("easycaptionkit-chrome-Notes1", "notes.txt")]);
   assert.deepEqual([planted.profile, left.profile, left.folder].filter((folder) => fs.existsSync(folder)), []);
@@ -339,6 +407,7 @@ test("the sweep of what killed runs left takes a folder by a profile's name only
 test("a profile's Local State goes last, once nothing else is in it, so the sweep takes one whose removal was cut short, or that held a name that would not go", { skip }, () => {
   const { removeProfile, clearOldProfiles } = require(CHROME_JS);
   const tmp = path.join(h.dir, "cut-short");
+  fs.mkdirSync(tmp, { mode: 0o755 });
   const profile = path.join(tmp, "easycaptionkit-chrome-Half01");
   const lay = () => {
     for (const name of ["Default", "GrShaderCache", "config"]) {
@@ -361,6 +430,20 @@ test("a profile's Local State goes last, once nothing else is in it, so the swee
     fs.rmSync = real;
   }
   assert.deepEqual(seen, [["Local State"]]);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+  // Whether the profile's name is its own yet is asked before each step.
+  const { profile: asked, folder } = leftProfile(tmp, "easycaptionkit-chrome-Asked1");
+  const steps = [];
+  fs.rmSync = (at, options) => {
+    steps.push(at === asked ? "the profile" : path.dirname(at) === folder ? "Chrome's folder" : "a name in the profile");
+    return real(at, options);
+  };
+  try {
+    removeProfile(asked, "", () => Boolean(steps.push("asked")));
+  } finally {
+    fs.rmSync = real;
+  }
+  assert.deepEqual(steps, ["asked", "Chrome's folder", "Chrome's folder", "asked", "a name in the profile", "asked", "a name in the profile", "asked", "the profile"]);
   assert.deepEqual(fs.readdirSync(tmp), []);
   // The process ends at the n-th removal.
   for (let most = 0, ended = true; ended; most++) {
