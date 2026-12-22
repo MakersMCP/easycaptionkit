@@ -7,7 +7,7 @@ on:
 jobs:
   test:
     # The same tests as on every push, on Ubuntu 22.04's ffmpeg 4.4 (the
-    # oldest easycaptionkit works with, and the one the hosted service runs),
+    # oldest easycaptionkit works with),
     # on Ubuntu 24.04's 6.1 and on ubuntu-latest's; nothing is published
     # unless all of them pass.
     strategy:

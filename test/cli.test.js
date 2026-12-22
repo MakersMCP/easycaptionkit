@@ -268,11 +268,11 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
     fs.mkdirSync(work, { recursive: true });
     fs.rmSync(path.join(work, "dangle"), { force: true });
     fs.symlinkSync(path.join(work, "nowhere-target"), path.join(work, "dangle"));
-    for (const [out, said] of [["dangle/clip", "dangle"], ["dangle", "it"]]) {
+    for (const [out, said] of [["dangle/clip", `dangle is a link to ${path.join(work, "nowhere-target")}, which is not there`], ["dangle", "it is a link, and easycaptionkit writes to no folder through one: give the folder itself as --out"]]) {
       for (const args of [["subtitles", words, "--out", out], [__filename, "--words", words, "--out", out]]) {
         const r = run(args, { cwd: work });
         assert.equal(r.status, 1);
-        assert.equal(r.stderr, `easycaptionkit: Cannot write to ${out}: ${said} is a link to ${path.join(work, "nowhere-target")}, which is not there\n`);
+        assert.equal(r.stderr, `easycaptionkit: Cannot write to ${out}: ${said}\n`);
       }
     }
     // A name longer than a disk takes is refused as the options are taken
@@ -360,6 +360,28 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
     assert.match(fileTmp.stderr, /^easycaptionkit: TMPDIR is .*cli\.test\.js, which is a file, not a folder\. Set it to a folder, or unset it\n$/);
   }
   for (const name of ["cli-a", "cli-b", "cli-c", "cli-d", "cli-e", "cli-f", "cli-g"]) assert.equal(fs.existsSync(path.join(dir, name)), false, `${name} was made`);
+});
+
+// A brand kit someone sent can hold a link by the name brand.json to any
+// file. JSON.parse's own words quote what it could not read.
+test("a brand.json that is no JSON is refused by its name and the place in it, with nothing of what it holds, one that is a link to another file too", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
+  const words = write("broken-brand-words.json", { words: evenWords("one two three") });
+  const secret = write("broken-brand/private.txt", "API_KEY=abcd1234\nmore of a private file\n");
+  const cases = {
+    plain: [(file) => fs.writeFileSync(file, '{\n  "name": abcd1234\n}\n'), " at line 2, column 11: Unexpected token 'a'"],
+    link: [(file) => fs.symlinkSync(secret, file), " at line 1, column 1: Unexpected token 'A'"],
+    short: [(file) => fs.writeFileSync(file, '{"name": "abcd1234"'), " at line 1, column 20: Expected ',' or '}' after property value"],
+  };
+  for (const [name, [put, said]] of Object.entries(cases)) {
+    const kit = path.join(dir, "broken-brand", name);
+    fs.mkdirSync(kit);
+    put(path.join(kit, "brand.json"));
+    for (const given of [kit, path.join(kit, "brand.json")]) {
+      const r = run(["subtitles", words, "--brand", given, "--out", path.join(dir, "broken-brand", "out"), "--json"]);
+      const error = `Cannot read ${path.join(kit, "brand.json")}: it is not valid JSON${said}`;
+      assert.deepEqual([r.status, r.stderr, JSON.parse(r.stdout)], [1, `easycaptionkit: ${error}\n`, { ok: false, error }]);
+    }
+  }
 });
 
 test("a --brand or --fonts that is a pipe, or a kit folder whose brand.json or fonts.css is one, is refused at once, where a read waited in the system for a writer and no Ctrl-C or kill reached it; a fonts.json that is one is passed over", { skip: process.platform === "win32" && "needs mkfifo" }, () => {
@@ -743,6 +765,97 @@ test("on a disk that gives its files no numbers, as some network shares and FUSE
   const said = r.stdout.trim().split("\n");
   assert.deepEqual(said.slice(0, 2), ["ok", "ok"], r.stderr);
   assert.match(said[2], /captions\.srt is the captions\.srt this run would write in .*ino0\. Pick another --out$/);
+});
+
+// A project or an archive can bring a link. Through one a run wrote, and took
+// away the files of an earlier run, wherever it led.
+test("a link never leads a run's files, or its removal of the earlier ones, elsewhere: a folder to write to that is a link, given as --out or by the name of the folder a run makes, is refused before any work wherever it leads, and so is one below a link in the folder the run was started in that leads out of it; a link that stays in that folder and one on the way to it are gone through", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
+  const root = path.join(dir, "links");
+  const project = path.join(root, "project");
+  const elsewhere = path.join(root, "elsewhere");
+  fs.mkdirSync(path.join(project, "real"), { recursive: true });
+  fs.mkdirSync(path.join(elsewhere, "empty"), { recursive: true });
+  const words = path.join(project, "talk.json");
+  fs.writeFileSync(words, JSON.stringify({ words: evenWords("one two three") }));
+  // Earlier subtitles elsewhere, whose files a run there replaces.
+  assert.equal(run(["subtitles", words, "--out", path.join(elsewhere, "subs")]).status, 0);
+  const held = (at) => fs.readdirSync(at, { withFileTypes: true }).map((entry) => [entry.name, entry.isDirectory() ? held(path.join(at, entry.name)) : fs.lstatSync(path.join(at, entry.name)).mtimeMs]);
+  const before = held(elsewhere);
+  fs.symlinkSync(path.join(elsewhere, "subs"), path.join(project, "subs"));
+  const { defaultOut } = require("../skills/easycaptionkit/scripts/lib/paths");
+  const byDefault = [defaultOut({ command: "subtitles", words }), defaultOut({ video: __filename })];
+  // The caption's leads to an empty one, as a run goes past a folder with the captions of another file, to -2.
+  for (const [i, name] of byDefault.entries()) fs.symlinkSync(path.join(elsewhere, ["subs", "empty"][i]), path.join(project, name));
+  fs.symlinkSync("../elsewhere", path.join(project, "out"));
+  fs.symlinkSync("real", path.join(project, "inside"));
+  fs.symlinkSync("project", path.join(root, "alias"));
+  const given = "give the folder itself as --out";
+  const itself = `it is a link, and easycaptionkit writes to no folder through one: ${given}`;
+  const outOf = (at) => `${at}, on its way, is a link that leads out of the folder easycaptionkit runs in: ${given}`;
+  // A caption's video is not read before this, so any file stands for it.
+  const both = (at, options) => [["subtitles", words, ...at], [__filename, "--words", words, ...at]].map((args) => run(args, options));
+  for (const [cwd, at, why] of [
+    [project, "subs", itself],
+    [project, "subs/", itself],
+    [root, path.join(project, "subs"), itself],
+    [project, "inside", itself],
+    [project, "out/subs", outOf("out")],
+    [project, "out/new/subs", outOf("out")],
+    [project, path.join(project, "out", "subs"), outOf(path.join(project, "out"))],
+    [project, path.join(root, "alias", "out", "subs"), outOf(path.join(root, "alias", "out"))],
+  ]) {
+    for (const r of both(["--out", at], { cwd })) assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: Cannot write to ${at}: ${why}\n`], at);
+    assert.deepEqual(held(elsewhere), before, at);
+  }
+  for (const [i, r] of both([], { cwd: project }).entries()) assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: Cannot write to ${byDefault[i]}: ${itself}\n`]);
+  assert.deepEqual(held(elsewhere), before);
+  assert.deepEqual(fs.readdirSync(project).sort(), [...byDefault, "inside", "out", "real", "subs", "talk.json"].sort());
+  for (const [cwd, at, made] of [
+    [project, "inside/subs", path.join(project, "real", "subs")],
+    [path.join(root, "alias"), "own", path.join(project, "own")],
+    [dir, path.join(root, "alias", "third"), path.join(project, "third")],
+  ]) {
+    const r = run(["subtitles", words, "--out", at], { cwd });
+    assert.equal(r.status, 0, `${at}: ${r.stderr}`);
+    assert.ok(fs.existsSync(path.join(made, "captions.srt")), at);
+  }
+});
+
+test("a link another user put on the way to the folder is refused, where the folder that holds it is not that user's either, and one of the system's or of that folder's own user is gone through; a link put at the folder's name before the run begins to write is not gone through", { skip: process.platform === "win32" && "needs symbolic links and users" }, () => {
+  const { begin, abandon, writable } = require("../skills/easycaptionkit/scripts/lib/caption");
+  const root = path.join(dir, "links-users");
+  fs.mkdirSync(path.join(root, "shared"), { recursive: true });
+  fs.mkdirSync(path.join(root, "target"));
+  const way = path.join(root, "shared", "way");
+  fs.symlinkSync(path.join(root, "target"), way);
+  const at = path.join(way, "out");
+  // Each path as another user's by its number, as the system says of what one put there: this user cannot make one.
+  const owned = (uids, body) => {
+    const real = { lstatSync: fs.lstatSync, statSync: fs.statSync };
+    for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
+      const s = real[name](file, ...rest);
+      const uid = uids[path.resolve(String(file))];
+      return s && uid !== undefined ? Object.assign(s, { uid }) : s;
+    };
+    try {
+      return body();
+    } finally {
+      Object.assign(fs, real);
+    }
+  };
+  const me = process.getuid();
+  const [other, third] = [me + 1, me + 2];
+  owned({ [way]: other }, () => assert.throws(() => writable(at), { message: `Cannot write to ${at}: ${way}, on its way, is a link another user made: give the folder itself as --out` }));
+  owned({ [way]: other, [path.dirname(way)]: third }, () => assert.throws(() => writable(at), /is a link another user made/));
+  owned({ [way]: other, [path.dirname(way)]: other }, () => writable(at));
+  owned({ [way]: 0 }, () => writable(at));
+  writable(at);
+  // The video is read between the first look and the first file.
+  const late = path.join(root, "late");
+  writable(late);
+  fs.symlinkSync(path.join(root, "target"), late);
+  assert.throws(() => abandon(begin(late)), { message: `Cannot write to ${late}: it is a link, and easycaptionkit writes to no folder through one: give the folder itself as --out` });
+  assert.deepEqual(fs.readdirSync(path.join(root, "target")), []);
 });
 
 test("a link by one of the kit's names, even one to nothing, is no earlier run's file and stops the run", { skip: process.platform === "win32" && "needs symbolic links" }, () => {

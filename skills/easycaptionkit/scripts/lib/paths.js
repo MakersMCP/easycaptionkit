@@ -6,19 +6,22 @@
 // characters of UTF-16 on NTFS, on Linux too. So every path a run is
 // given is held, as a whole path from the folder it starts in, to what
 // leaves room for the longest path it then makes or reads inside it, and
-// every name given in it to 255 characters of UTF-16, before any work: in
-// build(), as the parameters are taken, so a --params-once file is left as
-// it was and a dry run says what the run would. What the system takes in a
-// path and its own disk in a name is asked once they are taken, still
-// before any work and in a dry run too (diskRefusal). The folder a run
-// starts in is there, so no name of it is held; one that was removed since
-// is told first (startRefusal). A web address given where a file is read is
-// no path, and is told as an address whatever a part of it holds
-// (caption.js notAddresses). Until 0.2.0 each path was held to 4096
-// bytes as given: a folder of 4096 bytes was taken and its dry run said a
-// run would work, an input of 4096 bytes was said to be no such file, and
-// a folder of 4048 to 4095 bytes failed in Node's words once the run had
-// made it, which stayed behind with the folders made above it.
+// every name given in it to 255 characters of UTF-16, before any work, as
+// the parameters are taken, so a --params-once file is left as it was and a
+// dry run says what the run would: what a value says by itself in build()
+// (givenRefusal), which looks at nothing but the values, and what the
+// folder the run starts in makes of it right after (startRefusal). What the
+// system takes in a path and its own disk in a name is asked once they are
+// taken, still before any work and in a dry run too (diskRefusal). The
+// folder a run starts in is there, so no name of it is held; one that was
+// removed since is told before any path is made whole from it. A web address
+// given where a file is read is no path, and is told as an address whatever
+// its length from that folder and whatever a part of it holds (caption.js
+// notAddresses). Until 0.2.0 each path was held to 4096 bytes as given: a
+// folder of 4096 bytes was taken and its dry run said a run would work, an
+// input of 4096 bytes was said to be no such file, and a folder of 4048 to
+// 4095 bytes failed in Node's words once the run had made it, which stayed
+// behind with the folders made above it.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -118,15 +121,12 @@ const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 // address, so no name in it is told. In --out it is the name of a folder.
 const isAddress = (value, bound) => bound !== BOUNDS.out && ADDRESS.test(value);
 
-// Why the path `value` cannot be taken, or "": its whole path past its
-// bound, or a name given in it past NAME_MOST characters. `label` names it
-// as the options do: "--out", or "The video".
+// Why the path `value` cannot be taken by what it holds itself, or "": it
+// is past its bound as it is given, or a name in it is past NAME_MOST
+// characters. `label` names it as the options do: "--out", or "The video".
 function refusal(label, value, bound) {
   const early = tooLong(label, value, bound);
-  if (early) return early;
-  const whole = path.resolve(String(value));
-  if (bytes(whole) > bound.most) return pastBound(label, value, bytes(whole), bound);
-  if (isAddress(value, bound)) return "";
+  if (early || isAddress(value, bound)) return early;
   // A name ends at the system's own separator: on Linux and macOS a \ is
   // a letter of it.
   const name = String(value)
@@ -163,7 +163,10 @@ function longForDisk(label, value, { own = 0 }) {
   const size = bytes(whole);
   const rest = size + own - bytes(at);
   if (past(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`)) return `${named(label)} is ${size} bytes as a whole path${own ? `, ${size + own} with what a run ${own === OWN_ROOM ? "makes" : "reads"} in it` : ""}, longer than the system takes; give one with a shorter path: ${cut(value)}`;
-  const name = names.find((each) => past(path.join(at, each)));
+  // A folder a run makes is made on that disk with every name in it. A file
+  // it reads can be on another, as one that is not mounted now, so the first
+  // name that is not there says all there is: the file is not there.
+  const name = (own === OWN_ROOM ? names : names.slice(0, 1)).find((each) => past(path.join(at, each)));
   return name === undefined ? "" : `${named(label)} holds a name of ${bytes(name)} bytes, longer than its disk takes; give one with shorter names: ${cut(name)}`;
 }
 
@@ -180,13 +183,26 @@ function pathsOf(options) {
   ].filter(([, value]) => value !== undefined);
 }
 
+// Why the paths of a caption or a subtitles run's options cannot be taken by
+// what they hold themselves, or "": one of pathsOf. Nothing but the options
+// is looked at, the folder the run starts in neither: build() asks this, and
+// makersmcp asks build() whether a hosted job's parameters are ones the kit
+// takes, from another folder than the job starts in.
+function givenRefusal(options) {
+  for (const [label, value, bound] of pathsOf(options)) {
+    const why = refusal(label, value, bound);
+    if (why) return why;
+  }
+  return "";
+}
+
 // Why no run can start in the folder this one was started in, or "": it was
 // removed since, its own path is longer than the system names, or the
 // system does not give it, as macOS where the terminal has no permission
 // for the folder. A run names files from it, and ended in Node's words
 // there, with whole paths too, once its files were made, after a dry run
 // that said it would work.
-function startRefusal() {
+function folderRefusal() {
   try {
     process.cwd();
     return "";
@@ -197,15 +213,17 @@ function startRefusal() {
   }
 }
 
-// Why the paths of a caption or a subtitles run's options cannot be taken,
-// or "": the folder the run was started in, one of pathsOf, or, without
-// --out, the folder a run makes by default in the folder it starts in.
-function pathsRefusal(options) {
-  const start = startRefusal();
-  if (start) return start;
+// Why a caption or a subtitles run with these options cannot start in the
+// folder it was started in, or "": that folder itself; the whole path one
+// of pathsOf has from there, past its bound; or, without --out, that of the
+// folder a run makes there by default.
+function startRefusal(options) {
+  const why = folderRefusal();
+  if (why) return why;
   for (const [label, value, bound] of pathsOf(options)) {
-    const why = refusal(label, value, bound);
-    if (why) return why;
+    if (isAddress(value, bound)) continue;
+    const size = bytes(path.resolve(String(value)));
+    if (size > bound.most) return pastBound(label, value, size, bound);
   }
   if (options.out !== undefined) return "";
   const whole = path.resolve(defaultOut(options));
@@ -226,4 +244,4 @@ function diskRefusal(options) {
   return options.out === undefined ? longForDisk("The folder a run makes here by default", defaultOut(options), BOUNDS.out) : "";
 }
 
-module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, OWN_ROOM, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, ADDRESS, slug, defaultOut, tooLong, pathsRefusal, diskRefusal };
+module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, OWN_ROOM, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, ADDRESS, slug, defaultOut, tooLong, givenRefusal, startRefusal, diskRefusal };

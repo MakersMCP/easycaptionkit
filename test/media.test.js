@@ -313,6 +313,14 @@ test("a sound or a still picture given as the video is said to be one, whatever 
     assert.equal(r.status, 1, r.stderr);
     assert.equal(r.stderr, `easycaptionkit: ${file} is a still picture, not a video\n`, name);
   }
+  // No other is told so, whatever its name has ffprobe print.
+  if (process.platform !== "win32") {
+    const cut = at("cut\nUnknown input format.mp4");
+    fs.writeFileSync(cut, Buffer.concat([box("ftyp", latin("isom\0\0\0\0")), box("mdat", Buffer.alloc(4000, 0x11))]));
+    const r = subtitles(cut, "cut-out");
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /Unknown input format\.mp4: ffmpeg does not know it as a video, or it is cut short\n$/);
+  }
   if (demuxers.has("webp_anim")) return;
   const moving = at("moving.webp");
   fs.writeFileSync(moving, vp8x(0x02));
@@ -354,6 +362,8 @@ const lists = (other) => [
   ["an IMF composition", '<?xml version="1.0"?>\n<CompositionPlaylist xmlns="http://www.smpte-ra.org/schemas/2067-3/2016"></CompositionPlaylist>\n'],
   ["an SDP description", "v=0\no=- 0 0 IN IP4 127.0.0.1\ns=x\nc=IN IP4 127.0.0.1\nt=0 0\nm=video 5004 RTP/AVP 96\n"],
   ["a VobSub index", "# VobSub index file, v7 (do not modify this line!)\nsize: 720x576\n"],
+  // ffmpeg looks for a mark in as much text as this.
+  ["a DASH manifest", `<?xml version="1.0"?>\n<!--${"x".repeat(1000 * 1024)}-->\n<MPD></MPD>\n`],
 ];
 
 test("a playlist, a manifest or any other list of files, whatever it is called and behind an ID3v2 tag too, is refused by both commands before ffprobe or ffmpeg is given it, so the files it names are never opened", { skip: standIns }, () => {
@@ -426,4 +436,53 @@ test("every start of ffprobe and ffmpeg that opens a file names its format, in a
     if (start[0] === "ffprobe" && start.some((word) => word.startsWith("-show"))) assert.ok(start.includes("-i"), start.join(" "));
   }
   for (const format of ["matroska", ...(libass || findChrome() ? ["mov", "apng", "lavfi"] : [])]) assert.ok(formats.has(format), [...formats].join(" "));
+});
+
+// An ID3v2 tag gives its size in bytes of seven bits. Some writers give it as
+// a plain number, and what follows then starts further on than ffmpeg reads
+// it: it finds the frames of an MP3 or an AAC all the same, where the kit
+// finds none and called the file no kind it reads.
+test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain number is told as one, with its sound read from the tag's end on, and nothing else is", () => {
+  const mp3 = frames([0xff, 0xfb, 0x90, 0x00], 417);
+  const aac = frames([0xff, 0xf1, 0x50, 0x80, 0x10, 0x1f, 0xfc], 128);
+  const tag = (length, size = u32(length)) => Buffer.concat([latin("ID3\x04\0\0"), size, latin("TIT2"), Buffer.alloc(length - 4)]);
+  const told = (name, ...parts) => {
+    const file = at(`plain-tag-${name}`);
+    fs.writeFileSync(file, Buffer.concat(parts));
+    try {
+      return tell(file);
+    } catch (err) {
+      assert.equal(err.message, none(file).message);
+      return null;
+    }
+  };
+  // 200 and 128 have a byte past 127, which no size of seven bits has; 300 is
+  // 1 and 44, which reads as a size too, of 172.
+  for (const length of [200, 128, 300, 1000, 70_000]) {
+    assert.deepEqual(told(`${length}.mp3`, tag(length), mp3), { format: "mp3", skip: 10 + length }, String(length));
+    assert.deepEqual(told(`${length}.aac`, tag(length), aac), { format: "aac", skip: 10 + length }, String(length));
+  }
+  assert.deepEqual(told("seven.mp3", tag(200, seven(200)), mp3), { format: "mp3", skip: 210 });
+  // Sound that starts anywhere but at the tag's end, a tag as long as the file
+  // or longer, and another kind behind such a tag are none.
+  assert.equal(told("late.mp3", tag(200), junk(20), mp3), null);
+  assert.equal(told("whole.mp3", tag(200)), null);
+  assert.equal(told("longer.mp3", tag(200, u32(9000)), mp3), null);
+  assert.equal(told("other.mkv", tag(200), ebml("matroska"), junk(400)), null);
+});
+
+test("ffmpeg's words are read without its colors, whatever the environment asks for", { skip }, async () => {
+  const { run: start } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const names = ["AV_LOG_FORCE_COLOR", "AV_LOG_FORCE_256COLOR", "TERM"];
+  const was = names.map((name) => process.env[name]);
+  try {
+    for (const [i, value] of ["1", "1", "xterm-256color"].entries()) process.env[names[i]] = value;
+    const r = await start(which("ffprobe"), ["-v", "error", "-f", "nosuchkind", "-i", "x"]);
+    assert.match(r.stderr, /^Unknown input format: 'nosuchkind'/);
+  } finally {
+    names.forEach((name, i) => {
+      if (was[i] === undefined) delete process.env[name];
+      else process.env[name] = was[i];
+    });
+  }
 });

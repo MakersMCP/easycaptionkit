@@ -24,7 +24,7 @@ const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
-const { stopAll } = require("./running");
+const { stopAll, removeFolder } = require("./running");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
 const version = require("./version");
 
@@ -43,16 +43,64 @@ const named = (dir) => (path.resolve(dir) === process.cwd() ? "this folder" : sh
 
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
+// Whether what `s`, an lstat, tells of was put in the folder `home` by one
+// whose place that is: this user, the system's own (root), or the user the
+// folder belongs to, as a service that lays out a folder for the next run.
+// Another user who may write there, as in a shared folder, is none of these.
+// Windows names no user of a file.
+function rightful(s, home) {
+  if (typeof process.getuid !== "function" || s.uid === process.getuid() || s.uid === 0) return true;
+  const folder = fs.statSync(home, { throwIfNoEntry: false });
+  return Boolean(folder) && s.uid === folder.uid;
+}
+
+// A folder on the way to `dir`, or `dir` itself, as a refusal names it: "it",
+// or as the --out names it.
+const onWay = (dir, folder, paths = path) => (folder === paths.resolve(dir) ? "it" : paths.isAbsolute(dir) ? folder : paths.relative(process.cwd(), folder) || folder);
+
+// Refuses a folder a run would write to through a link that can lead it
+// elsewhere, with musicfit's rule and in its words. A project or an archive
+// can bring a link, which git, tar and unzip make as this user, and through
+// it a run would write, and take away the files of an earlier run, wherever
+// it leads, with no --out given too, where the link has the name of the
+// folder a run makes. So no folder is written to through a link at its own
+// name, nor through one on its way that is in the folder easycaptionkit runs
+// in and leads out of it, nor through one another user put there. Any other
+// link on the way is the system's or the user's own, as /tmp is on a Mac.
+// One that leads nowhere is writable()'s to name.
+function noLink(dir) {
+  const target = path.resolve(dir);
+  const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
+  const refused = (why) => new Error(`Cannot write to ${dir}: ${why}: give the folder itself as --out`);
+  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
+    let s;
+    let home;
+    let to;
+    try {
+      s = fs.lstatSync(at, { throwIfNoEntry: false });
+      if (!s || !s.isSymbolicLink()) continue;
+      home = at === target ? "" : fs.realpathSync.native(path.dirname(at));
+      to = at === target ? "" : fs.realpathSync.native(at);
+    } catch {
+      continue;
+    }
+    if (at === target) throw refused("it is a link, and easycaptionkit writes to no folder through one");
+    const here = fs.realpathSync.native(process.cwd());
+    if (within(home, here) && !within(to, here)) throw refused(`${onWay(dir, at)}, on its way, is a link that leads out of the folder easycaptionkit runs in`);
+    if (!rightful(s, home)) throw refused(`${onWay(dir, at)}, on its way, is a link another user made`);
+  }
+}
+
 // The folder can be made and written, checked before any work: the
-// nearest folder that exists has to be one, and writable. A link on the
-// way to a folder that is not there is said so, as musicfit says it, and
-// so is a name longer than the disk takes, where making the folder would
-// fail at the end of the work. (`paths`, `exists` and `lstat` stand in for
-// Windows in the tests.)
+// nearest folder that exists has to be one, and writable. A link that could
+// lead the run elsewhere is refused (noLink()). A link on the way to a
+// folder that is not there is said so, as musicfit says it, and so is a name
+// longer than the disk takes, where making the folder would fail at the end
+// of the work. (`paths`, `exists` and `lstat` stand in for Windows in the
+// tests.)
 function writable(dir, { paths = path, exists = fs.existsSync, lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false }) } = {}) {
+  noLink(dir);
   let at = paths.resolve(dir);
-  // A folder on the way, named as the --out names it.
-  const named = (folder) => (folder === paths.resolve(dir) ? "it" : paths.isAbsolute(dir) ? folder : paths.relative(process.cwd(), folder) || folder);
   while (!exists(at)) {
     let s = null;
     try {
@@ -61,7 +109,7 @@ function writable(dir, { paths = path, exists = fs.existsSync, lstat = (at) => f
       if (err.code === "ENAMETOOLONG") throw new Error(`Cannot write to ${dir}: a name in it is longer than the disk takes`);
       // Else a file on the way, which is told below.
     }
-    if (s && s.isSymbolicLink()) throw new Error(`Cannot write to ${dir}: ${named(at)} is a link to ${fs.readlinkSync(at)}, which is not there`);
+    if (s && s.isSymbolicLink()) throw new Error(`Cannot write to ${dir}: ${onWay(dir, at, paths)} is a link to ${fs.readlinkSync(at)}, which is not there`);
     const up = paths.dirname(at);
     // A drive or network share that is not there is its own parent.
     if (up === at) throw new Error(`Cannot write to ${dir}: the drive or share is not there`);
@@ -162,6 +210,8 @@ function readOwn(file) {
 
 const ours = (file) => Boolean(readOwn(file).data);
 
+// ─── launch-film's timeline next to the film ──────────────────────────────
+
 const timelineOf = (videoFile) => videoFile.replace(/\.[^./\\]+$/, "") + ".timeline.json";
 
 // The most a launch-film timeline holds, a few KB for a film of a hundred
@@ -169,48 +219,72 @@ const timelineOf = (videoFile) => videoFile.replace(/\.[^./\\]+$/, "") + ".timel
 // else, and is not copied.
 const MOST_TIMELINE = 4 * 1024 * 1024;
 
-// A file's bytes, read only while they are no more than `most`: { bytes },
-// { big: true } when it holds more, or { error } when it cannot be read.
-// launch-film's timeline as the copy next to captioned.mp4 holds it: its
-// bytes as they are, unless they hold a control character but the tab and
-// the line breaks, DEL, a C1 control or a character that does not show,
-// which no file a run writes holds raw (kit lessons 3.18): then the same
-// JSON with those written as \u escapes, which launch-film reads as the
-// same values, or no copy, where it is no JSON. 0.1.7's copy held them as
-// the file next to the film did.
+// The timeline as the copy next to captioned.mp4 holds it, or null where
+// `bytes` are none: a JSON object with a list of clips, as every launch-film
+// writes and its check reads. The copy is the file's bytes as they are,
+// unless they hold a control character but the tab and the line breaks, DEL,
+// a C1 control or a character that does not show, which no file a run writes
+// holds raw (kit lessons 3.18), or are no UTF-8: then the same JSON with
+// those characters written as \u escapes, which launch-film reads as the
+// same values. 0.1.7's copy held them as the file next to the film did. A
+// text of more lists and objects than a words file may hold, or nested
+// deeper, is not parsed, as in readOwn().
 const TIMELINE_RAW = /[\u{0}-\u{8}\u{b}\u{c}\u{e}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}]/u;
 function timelineCopy(bytes) {
   const text = bytes.toString("utf8");
-  if (!TIMELINE_RAW.test(text)) return bytes;
+  if (jsonShape(text, { most: MOST_OPENED, deepest: DEEPEST }).over) return null;
   try {
-    return `${toJson(JSON.parse(text.replace(/^\u{feff}/u, "")), 2)}\n`;
+    const timeline = JSON.parse(text.replace(/^\u{feff}/u, ""));
+    if (!timeline || !Array.isArray(timeline.clips) || !timeline.clips.length) return null;
+    return TIMELINE_RAW.test(text) || !Buffer.from(text).equals(bytes) ? `${toJson(timeline, 2)}\n` : bytes;
   } catch {
     return null;
   }
 }
 
-function bytesOf(file, most) {
+// A size in bytes as people say it: 4.2 MB, 2.1 GB.
+const bytesText = (size) => (size >= 2 ** 30 ? `${(size / 2 ** 30).toFixed(1)} GB` : `${(size / 2 ** 20).toFixed(1)} MB`);
+
+// launch-film's timeline next to the film, which launch-film's check finds
+// the cuts in, read before any work: { copy }, what goes next to
+// captioned.mp4, { note } where the file by that name is not copied, with
+// why, or {} where there is no file by it. A link by that name is passed
+// over: a folder someone sent can hold one, and what it leads to, any file
+// the user can read, went into the folder that goes out with the video
+// until 0.2.0, whatever it held. It is opened as a file alone, no link
+// followed and no pipe waited for, as another can come in its place once it
+// was looked at.
+function timelineBeside(videoFile) {
+  const file = timelineOf(videoFile);
+  const note = (why) => ({ note: `${shown(path.basename(file))}, next to the video, ${why}, so it was not copied as captioned.timeline.json.` });
+  const linked = () => note("is a link, and easycaptionkit copies no file through one");
+  const big = (size) => note(`is ${bytesText(size)}, far more than a launch-film timeline holds`);
+  const there = lstatOf(file);
+  if (!there) return {};
+  if (there.isSymbolicLink()) return linked();
+  if (!there.isFile()) return {};
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
   let fd;
   try {
-    fd = fs.openSync(file, "r");
-    const chunks = [];
-    const chunk = Buffer.allocUnsafe(1 << 16);
-    let total = 0;
-    for (let n; (n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0; ) {
-      total += n;
-      if (total > most) return { big: true };
-      chunks.push(Buffer.from(chunk.subarray(0, n)));
-    }
-    return { bytes: Buffer.concat(chunks) };
+    fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile()) return {};
+    if (stat.size > MOST_TIMELINE) return big(stat.size);
+    // One byte past the most, so a file that grew meanwhile is told too.
+    const bytes = Buffer.alloc(MOST_TIMELINE + 1);
+    let size = 0;
+    for (let n; size < bytes.length && (n = fs.readSync(fd, bytes, size, bytes.length - size, null)) > 0; ) size += n;
+    if (size > MOST_TIMELINE) return big(size);
+    const copy = timelineCopy(bytes.subarray(0, size));
+    return copy ? { copy } : note("is no launch-film timeline, a JSON object with a list of clips");
   } catch (err) {
-    return { error: err };
+    if (err.code === "ENOENT") return {};
+    if (err.code === "ELOOP") return linked();
+    return note(`could not be read (${{ EACCES: "permission denied", EPERM: "permission denied" }[err.code] || shown(err.message)})`);
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
   }
 }
-
-// A size in bytes as people say it: 4.2 MB, 2.1 GB.
-const bytesText = (size) => (size >= 2 ** 30 ? `${(size / 2 ** 30).toFixed(1)} GB` : `${(size / 2 ** 20).toFixed(1)} MB`);
 
 // The files behind each input: a brand or font folder stands for the
 // files read from it.
@@ -537,7 +611,7 @@ function recover(dir, given) {
       fs.renameSync(path.join(before, file), path.join(dir, file));
       notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
     }
-    fs.rmSync(work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeFolder(work);
   }
   return notes;
 }
@@ -643,6 +717,8 @@ function watchExit() {
 function begin(given) {
   const dir = path.resolve(given);
   watchExit();
+  // Looked at once more, as the video was read since.
+  noLink(given);
   recover(dir, given);
   // The first folder mkdir made, if it made any: a failed run removes
   // what it made, up to there. One that fails as it starts, as a work
@@ -771,7 +847,7 @@ function finish(run, names, { stale = true, view = null } = {}) {
   if (last.folder === run.given) last.done = true;
   try {
     fs.renameSync(before, path.join(run.work, ".replaced"));
-    fs.rmSync(run.work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    removeFolder(run.work);
   } catch {
     // The files are in place; the next run into this folder removes it.
   }
@@ -779,9 +855,10 @@ function finish(run, names, { stale = true, view = null } = {}) {
 
 function abandon(run) {
   release(run);
-  if (!run.keep) {
+  // With no work folder yet, as where the disk refused it, there is none.
+  if (!run.keep && run.work) {
     try {
-      fs.rmSync(run.work, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      removeFolder(run.work);
     } catch {
       // Gone with the next run into this folder.
     }
@@ -1090,16 +1167,8 @@ async function captionVideo(videoFile, options) {
   if (color.kept) notes.push(`The video's color matrix is ${MATRICES[color.kept] || color.kept}, which ffmpeg converts no colors into, so captioned.mp4 keeps it, and the captions' colors are coded in ${MATRICES[color.matrix]}: a player that follows the video's matrix shows the captions in other colors.`);
   const lost = leftOut(video);
   if (lost) notes.push(lost);
-  // launch-film's timeline next to the film, looked at before any work: a
-  // file far bigger than one is passed over, and said.
-  const timeline = timelineOf(videoFile);
-  const timelineStat = statOf(timeline);
-  const tooBig = (size) => `${shown(path.basename(timeline))}, next to the video, is ${bytesText(size)}, far more than a launch-film timeline holds, so it was not copied as captioned.timeline.json.`;
-  let copyTimeline = Boolean(timelineStat && timelineStat.isFile());
-  if (copyTimeline && Number(timelineStat.size) > MOST_TIMELINE) {
-    notes.push(tooBig(Number(timelineStat.size)));
-    copyTimeline = false;
-  }
+  const timeline = timelineBeside(videoFile);
+  if (timeline.note) notes.push(timeline.note);
   // Frames at a steady rate where the video has too few for the captions,
   // said here once the result shows which captions are on its frames.
   const fill = ffmpeg.fillFor(video, states);
@@ -1210,19 +1279,14 @@ async function captionVideo(videoFile, options) {
       if (drawn.failedFonts.length) notes.push(`Chrome could not load the font ${[...new Set(drawn.failedFonts)].join(", ")}; the next font in the list drew the captions.`);
       if (drawn.shrunk) notes.push(`${drawn.shrunk} ${drawn.shrunk === 1 ? `${unit[0]} was` : `${unit[1]} were`} wider than the safe space and drawn smaller to fit, ${drawn.shrunk === 1 ? "at" : "the smallest at"} ${percentOf(drawn.smallest)}% of the size.`);
     }
-    // launch-film's check finds the cuts in a timeline next to the film. It
-    // is written as the other files are, so it takes the umask and the
-    // folder's default ACL, where a copy would keep the mode of the file it
-    // copies.
+    // The timeline is written as the other files are, so it takes the umask
+    // and the folder's default ACL, where a copy would keep the mode of the
+    // file it copies.
     const names = ["captioned.mp4", "captions.ass"];
-    const found = copyTimeline ? bytesOf(timeline, MOST_TIMELINE) : {};
-    const copy = found.bytes ? timelineCopy(found.bytes) : null;
-    if (copy) {
-      fs.writeFileSync(path.join(run.work, "captioned.timeline.json"), copy);
+    if (timeline.copy) {
+      fs.writeFileSync(path.join(run.work, "captioned.timeline.json"), timeline.copy);
       names.push("captioned.timeline.json");
-    } else if (found.bytes) notes.push(`${shown(path.basename(timeline))}, next to the video, holds control characters or characters that do not show and is no JSON, so it was not copied as captioned.timeline.json.`);
-    else if (found.big) notes.push(tooBig(Number((statOf(timeline) || { size: 0 }).size)));
-    else if (found.error && found.error.code !== "ENOENT") notes.push(`${shown(path.basename(timeline))}, next to the video, could not be read (${{ EACCES: "permission denied", EPERM: "permission denied" }[found.error.code] || shown(found.error.message)}), so it was not copied as captioned.timeline.json.`);
+    }
     fs.writeFileSync(path.join(run.work, "captions.srt"), srt(cues));
     fs.writeFileSync(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(options.words)}` }));
     names.push("captions.srt", "captions.vtt");

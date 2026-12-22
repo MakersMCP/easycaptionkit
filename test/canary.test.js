@@ -105,7 +105,7 @@ test("the canary of I9: captioning with Chrome and with libass, subtitles with a
   // The video, with launch-film's timeline beside it, and the words, the canary in their names and the words.
   const video = at("clip CANARY.mp4");
   h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=3", "-f", "lavfi", "-i", "sine=f=440:d=3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-c:a", "aac", "-shortest", video]);
-  fs.writeFileSync(at("clip CANARY.timeline.json"), JSON.stringify({ fps: 30, cuts: [45] }));
+  fs.writeFileSync(at("clip CANARY.timeline.json"), JSON.stringify({ fps: 30, clips: [{ id: "one", at: 0 }, { id: "two", at: 1.5 }] }));
   const words = at("words CANARY.json");
   fs.writeFileSync(words, JSON.stringify({ words: h.evenWords(`open the ${canary} board \u{65e5}\u{672c}`, { start: 0.2 }) }));
   // A brand kit whose heading and body fonts are asked for by name, and a font kit whose family, file and free font

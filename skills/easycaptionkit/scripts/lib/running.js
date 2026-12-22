@@ -6,6 +6,8 @@
 // so no ffmpeg keeps encoding into a deleted file and no Chrome profile is
 // left in the temporary folder.
 
+const fs = require("node:fs");
+
 const children = new Map();
 const folders = new Map();
 
@@ -42,6 +44,28 @@ function untrackFolder(dir) {
 // to before it ends.
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+// Removes a folder with all in it, and looks whether it is gone: Node 24's
+// rmSync gives up without an error, and leaves the folder, once something in
+// it goes before it comes to it, as the files of a Chrome that is ending do,
+// and its own retries do not wait. What is still used, or goes meanwhile, is
+// tried again, 50 ms later and then 50 ms more each time, for some 2 s in
+// all. A folder that stays is an error, as rmSync gives it, or with its
+// name alone where rmSync gave none.
+const AGAIN = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOENT", "ENOTEMPTY", "EPERM"]);
+function removeFolder(dir, tries = 9) {
+  for (let n = 1; ; n++) {
+    let failure = null;
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (err) {
+      failure = err;
+    }
+    if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return;
+    if (n >= tries || (failure && !AGAIN.has(failure.code))) throw failure || new Error(`${dir} could not be removed`);
+    sleep(50 * n);
+  }
+}
+
 function stopAll() {
   const killed = children.size > 0;
   for (const [, stop] of children) stop();
@@ -59,4 +83,4 @@ function stopAll() {
   folders.clear();
 }
 
-module.exports = { track, trackFolder, untrackFolder, stopAll, kill, sleep };
+module.exports = { track, trackFolder, untrackFolder, removeFolder, stopAll, kill, sleep };

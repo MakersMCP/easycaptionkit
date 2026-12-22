@@ -201,3 +201,162 @@ test("the README names the three holds where it speaks of the browser, says what
   assert.ok(readme.includes("on Linux, Google Chrome's own package sets the sandbox up, and a container has to let it start, as Docker does with `--security-opt seccomp=unconfined`. Chrome asks no DNS over HTTPS server by itself, as its profile's Local State turns DNS over HTTPS off, `--disable-features` names `DnsOverHttpsUpgrade` and `--host-resolver-rules` fails every name and address it would reach; with easycaptionkit 0.1.5, where the machine's resolver was one Chrome knows a DNS over HTTPS server for, such as Google's, Cloudflare's, Quad9's, OpenDNS's or an ISP's like Comcast's, over IPv4 or IPv6, Chrome 155 asked that resolver for the server's address from about 5 seconds after it started and made requests to that server that go past the proxy that keeps it offline. It has been tested with Google Chrome only"), "the sentence on DNS over HTTPS");
   assert.ok(readme.includes("the browser runs offline with the font files there, and nothing leaves your machine."), "the sentence on the network");
 });
+
+test("Chrome is started with WebRTC kept to the proxy, which sends no UDP of its own", { skip }, async () => {
+  const { args } = await started("webrtc-chrome");
+  assert.deepEqual(args.filter((a) => a.startsWith("--webrtc-")), ["--webrtc-ip-handling-policy=disable_non_proxied_udp"]);
+});
+
+// A disk that gives every folder the same mode, as an NTFS one on Linux, gives
+// the profile it too, though mkdtemp asks for 700. Chrome ends as it starts
+// where the folder it makes for its socket has another.
+test("Chrome is told a short temporary folder on another disk where its profile's has given it a mode of its own, and the profile where it has the one asked for", { skip }, () => {
+  const { chromeTemp } = require(CHROME_JS);
+  const profile = fs.mkdtempSync(path.join(h.dir, "mode-"));
+  const saved = process.env.TMPDIR;
+  const disk = fs.statSync(profile).dev;
+  const other = ["/tmp", "/var/tmp"].find((dir) => {
+    try {
+      fs.accessSync(dir, fs.constants.W_OK);
+      return fs.statSync(dir).dev !== disk;
+    } catch {
+      return false;
+    }
+  });
+  process.env.TMPDIR = h.dir;
+  try {
+    const fits = Buffer.byteLength(profile) <= 54;
+    if (fits) assert.equal(chromeTemp(profile, { platform: "linux" }), profile);
+    for (const mode of [0o777, 0o755, 0o770]) {
+      fs.chmodSync(profile, mode);
+      for (const platform of ["linux", "darwin"]) assert.equal(chromeTemp(profile, { platform }), other || h.dir, `${mode.toString(8)} ${platform}`);
+    }
+    fs.chmodSync(profile, 0o700);
+    assert.notEqual(chromeTemp(profile, { platform: "linux" }), other || "/tmp");
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+});
+
+// What a folder holds, each by its path from there, no link followed.
+function holds(folder, under = "") {
+  return fs.readdirSync(path.join(folder, under), { withFileTypes: true })
+    .flatMap((entry) => [path.join(under, entry.name), ...(entry.isDirectory() ? holds(folder, path.join(under, entry.name)) : [])])
+    .sort();
+}
+
+// A profile as one Chrome left it as it was killed, in `tmp`: its links lead
+// to a folder of the socket by `named`, in `at`, that holds `more` too.
+function leftProfile(tmp, name, { at = tmp, named = "com.google.Chrome.aB3xYz", cookie = "1234567890", folderCookie = cookie, more = [] } = {}) {
+  const profile = path.join(tmp, name);
+  fs.mkdirSync(profile, { recursive: true });
+  fs.writeFileSync(path.join(profile, "Local State"), "{}");
+  const folder = path.join(at, named);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "SingletonSocket"), "");
+  fs.symlinkSync(folderCookie, path.join(folder, "SingletonCookie"));
+  for (const file of more) fs.writeFileSync(path.join(folder, file), "the user's own");
+  fs.symlinkSync(path.join(folder, "SingletonSocket"), path.join(profile, "SingletonSocket"));
+  fs.symlinkSync(cookie, path.join(profile, "SingletonCookie"));
+  return { profile, folder };
+}
+
+test("a profile's links take away the folder of its own Chrome's socket alone: a folder elsewhere, one by another name, one of another Chrome and one behind a link stay as they are, and in the socket's own nothing goes but what Chrome made", { skip }, () => {
+  const { removeProfile, socketFolder } = require(CHROME_JS);
+  const root = path.join(h.dir, "planted");
+  const tmp = path.join(root, "tmp");
+  const elsewhere = path.join(root, "elsewhere");
+  const own = leftProfile(tmp, "easycaptionkit-chrome-Own001");
+  assert.equal(socketFolder(own.profile), own.folder);
+  removeProfile(own.profile);
+  assert.deepEqual(holds(tmp), []);
+  for (const [label, options] of [
+    ["elsewhere", { at: elsewhere, more: ["thesis.txt"] }],
+    ["another name", { named: "my-project", more: ["thesis.txt"] }],
+    ["a name that starts as Chrome's", { named: "com.google.Chrome.aB3xYz.of.mine" }],
+    ["another Chrome's", { folderCookie: "987" }],
+  ]) {
+    const { profile, folder } = leftProfile(tmp, "easycaptionkit-chrome-Odd001", options);
+    const before = holds(folder);
+    assert.equal(socketFolder(profile), "", label);
+    removeProfile(profile);
+    assert.equal(fs.existsSync(profile), false, label);
+    assert.deepEqual(holds(folder), before, label);
+    fs.rmSync(folder, { recursive: true });
+  }
+  // A link by the name of the socket's folder, to a folder made as one.
+  const through = leftProfile(tmp, "easycaptionkit-chrome-Odd002", { at: elsewhere });
+  fs.symlinkSync(through.folder, path.join(tmp, "com.google.Chrome.linked"));
+  fs.rmSync(path.join(through.profile, "SingletonSocket"));
+  fs.symlinkSync(path.join(tmp, "com.google.Chrome.linked", "SingletonSocket"), path.join(through.profile, "SingletonSocket"));
+  removeProfile(through.profile);
+  assert.deepEqual(holds(through.folder), ["SingletonCookie", "SingletonSocket"]);
+  assert.deepEqual(holds(tmp), ["com.google.Chrome.linked"]);
+  // Given as it was read while Chrome was up, and a link since.
+  fs.mkdirSync(path.join(tmp, "easycaptionkit-chrome-Odd003"));
+  removeProfile(path.join(tmp, "easycaptionkit-chrome-Odd003"), path.join(tmp, "com.google.Chrome.linked"));
+  assert.deepEqual(holds(through.folder), ["SingletonCookie", "SingletonSocket"]);
+  fs.unlinkSync(path.join(tmp, "com.google.Chrome.linked"));
+  // What is not Chrome's in the folder stays, and the folder with it.
+  const kept = leftProfile(tmp, "easycaptionkit-chrome-Own002", { more: ["notes.txt"] });
+  removeProfile(kept.profile);
+  assert.deepEqual(holds(tmp), ["com.google.Chrome.aB3xYz", path.join("com.google.Chrome.aB3xYz", "notes.txt")]);
+});
+
+test("the sweep of what killed runs left takes a folder by a profile's name only with the file each profile has, an empty one, and the empty folder Chrome was asked its version in, and never goes where a planted profile's links lead", { skip }, () => {
+  const { clearOldProfiles } = require(CHROME_JS);
+  const root = path.join(h.dir, "sweep");
+  const tmp = path.join(root, "tmp");
+  const victim = path.join(root, "photos");
+  const planted = leftProfile(tmp, "easycaptionkit-chrome-Plant1", { at: victim, more: ["wedding.jpg"] });
+  const left = leftProfile(tmp, "easycaptionkit-chrome-Left01", { named: "com.google.Chrome.Left01" });
+  const mine = path.join(tmp, "easycaptionkit-chrome-Notes1");
+  fs.mkdirSync(mine);
+  fs.writeFileSync(path.join(mine, "notes.txt"), "the user's own");
+  for (const name of ["easycaptionkit-chrome-Empty1", "easycaptionkit-ask-Empty1", "easycaptionkit-ask-toolong"]) fs.mkdirSync(path.join(tmp, name));
+  const asked = path.join(tmp, "easycaptionkit-ask-Files1");
+  fs.mkdirSync(asked);
+  fs.writeFileSync(path.join(asked, "a file"), "");
+  // Nothing is a day old yet.
+  const before = holds(tmp);
+  clearOldProfiles(tmp);
+  assert.deepEqual(holds(tmp), before);
+  clearOldProfiles(tmp, Date.now() + 2 * 24 * 3600 * 1000);
+  assert.deepEqual(holds(tmp), ["easycaptionkit-ask-Files1", path.join("easycaptionkit-ask-Files1", "a file"), "easycaptionkit-ask-toolong", "easycaptionkit-chrome-Notes1", path.join("easycaptionkit-chrome-Notes1", "notes.txt")]);
+  assert.deepEqual([planted.profile, left.profile, left.folder].filter((folder) => fs.existsSync(folder)), []);
+  assert.deepEqual(holds(victim), ["com.google.Chrome.aB3xYz", ...["SingletonCookie", "SingletonSocket", "wedding.jpg"].map((name) => path.join("com.google.Chrome.aB3xYz", name))]);
+});
+
+// Node 24's rmSync ends with no error, and the folder there, once a name in it
+// goes away while it walks, as Chrome's helpers remove files as they end.
+test("a folder rmSync leaves behind without a word, or finds busy, is removed again until it is gone, and one that cannot be is told", { skip }, () => {
+  const { removeFolder } = require("../skills/easycaptionkit/scripts/lib/running");
+  const real = fs.rmSync;
+  const folder = path.join(h.dir, "left-behind");
+  const asked = (answers) => {
+    fs.mkdirSync(path.join(folder, "in"), { recursive: true });
+    let calls = 0;
+    fs.rmSync = (dir, options) => {
+      const answer = answers[calls++];
+      if (answer) throw Object.assign(new Error(`${answer}: no`), { code: answer });
+      return answer === "" ? undefined : real(dir, options);
+    };
+    try {
+      removeFolder(folder);
+      return [calls, fs.existsSync(folder)];
+    } catch (err) {
+      return [calls, fs.existsSync(folder), err.message];
+    } finally {
+      fs.rmSync = real;
+    }
+  };
+  assert.deepEqual(asked([undefined]), [1, false]);
+  assert.deepEqual(asked(["", "", undefined]), [3, false]);
+  assert.deepEqual(asked(["EBUSY", "ENOTEMPTY", undefined]), [3, false]);
+  assert.deepEqual(asked(["EACCES"]), [1, true, "EACCES: no"]);
+  assert.deepEqual(asked(Array(9).fill("")), [9, true, `${folder} could not be removed`]);
+  assert.deepEqual(asked(Array(9).fill("EBUSY")), [9, true, "EBUSY: no"]);
+  fs.rmSync(folder, { recursive: true });
+  removeFolder(folder);
+});

@@ -182,7 +182,9 @@ function forFfmpeg(args, cwd) {
 
 // Runs a program to its end, in the folder `cwd` when given, or in the
 // folder of a picture it writes, which forFfmpeg names, with PATH's
-// absolute folders alone on its PATH (program.js wholePath). A run that
+// absolute folders alone on its PATH (program.js wholePath), and with its
+// colors off whatever the environment asks for, as AV_LOG_FORCE_COLOR does:
+// a color's code stands before the words the kit looks for. A run that
 // prints nothing for `quiet` ms is stopped, so a stuck ffmpeg is an
 // error, not a hang, unless what `busy` gives, as the size and the time of
 // the file it writes, changed in that time: ffmpeg prints nothing while it
@@ -204,7 +206,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     };
     let child;
     try {
-      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd, env: wholePath(process.env) }));
+      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd, env: { ...wholePath(process.env), NO_COLOR: "1", AV_LOG_FORCE_NOCOLOR: "1" } }));
     } catch (err) {
       reject(failed(err));
       return;
@@ -288,8 +290,10 @@ async function probe(file, bins, kind = null) {
   const { code, stdout, stderr } = result;
   if (code !== 0) {
     // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
-    // one of an animated WebP.
-    if (/^Unknown input format/m.test(stderr)) throw new Error(`Cannot read ${file}: this ffmpeg cannot read a file of its kind: it has no ${format} demuxer${format === "webp_anim" ? ", as ffmpeg 9 has" : ""}. Turn it into an MP4 first`);
+    // one of an animated WebP. It says so before it writes anything, where
+    // one that opened the file has started its JSON: a line break in the
+    // file's name or in its own words starts no such line of ffprobe's.
+    if (!stdout && /^Unknown input format/m.test(stderr)) throw new Error(`Cannot read ${file}: this ffmpeg cannot read a file of its kind: it has no ${format} demuxer${format === "webp_anim" ? ", as ffmpeg 9 has" : ""}. Turn it into an MP4 first`);
     if (!result.signal && /Invalid data found|could not find codec|moov atom not found/i.test(stderr)) throw new Error(`Cannot read ${file}: ffmpeg does not know it as a video, or it is cut short`);
     throw new Error(`Cannot read ${file}: ${whyFailed(result, "ffprobe")}`);
   }

@@ -21,6 +21,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
 const h = require("./helpers");
+const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { OUT_MOST, BRAND_MOST, FONTS_MOST, PATH_MOST, DEFAULT_ROOM, OUT_ROOM, OWN_ROOM } = require("../skills/easycaptionkit/scripts/lib/paths");
 
 const posix = process.platform !== "win32";
@@ -261,7 +262,7 @@ test("a name its own disk does not take, here of 256 bytes, is told before any w
   const caption = { video: "v.mp4", words: "w.json" };
   for (const [label, params] of [
     ["The video's path", { ...caption, video: over }],
-    ["--words", { ...caption, words: path.join("new", over) }],
+    ["--words", { ...caption, words: over }],
     ["--brand", { ...caption, brand: over }],
     ["--fonts", { ...caption, fonts: path.join(root, over, "kit") }],
     ["--out", { ...caption, out: over }],
@@ -472,5 +473,47 @@ test("Chrome is asked its version and started with only PATH's whole folders, in
     assert.deepEqual(ran.filter((line) => line.startsWith("kitprobe ")), [`kitprobe ${bin}`, `kitprobe ${bin}`], ran.join("\n"));
     // Nothing of the run is left: no out folder, no folder of its own.
     assert.deepEqual(fs.readdirSync(at).sort(), ["bin", "chrome", "ran.log", "start"]);
+  }
+});
+
+test("a web address given where a run reads a file is told as an address from a start folder that would make its whole path too long, and a file that is read below a folder that is not there is told as not there, whatever its own name", { skip: !posix && "the paths here are Linux's" }, () => {
+  const start = deep(path.join(h.dir, "address-start"), 3700);
+  fs.mkdirSync(start, { recursive: true });
+  const signed = `https://bucket.s3.amazonaws.com/${"part/".repeat(80)}demo.mp4?X-Amz-Signature=0123456789abcdef`;
+  assert.ok(bytes(path.join(start, signed)) > PATH_MOST);
+  for (const dry of [[], ["--dry-run"]]) {
+    const r = h.run([signed, "--words", "w.json", "--out", path.join(h.dir, "address-out"), ...dry], { cwd: start });
+    assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: Cannot read ${signed}: easycaptionkit reads files, not addresses, so download it first\n`]);
+  }
+  // 256 bytes in 129 characters: past what this disk takes in a name, and no
+  // name another disk could not take.
+  if (takes(h.dir, nameOf(256))) return;
+  const gone = path.join(h.dir, "not-mounted", nameOf(256));
+  const words = h.write("not-mounted.json", { words: h.evenWords("one two") });
+  for (const [args, said] of [[[gone, "--words", words], `Cannot read ${gone}: no such file`], [["subtitles", gone], `Cannot read ${gone}: no such file`]]) {
+    const r = h.run([...args, "--out", path.join(h.dir, "not-mounted-out")]);
+    assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: ${said}\n`]);
+  }
+  // The folder a run makes is made on that disk, with every name in it.
+  const r = h.run(["subtitles", words, "--out", path.join(h.dir, "not-mounted", nameOf(256))]);
+  assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: ${pastDisk("--out", nameOf(256))}\n`]);
+});
+
+// Chrome looks at the mode of the folder it makes for its socket, and ends as
+// it starts where that is not the 700 it asked for.
+test("a caption is drawn by Chrome with TMPDIR on an NTFS disk, which gives every folder the same mode, and nothing of the run stays there", { skip: NO_NTFS || (!h.hasFfmpeg && "needs ffmpeg") || (!findChrome() && "needs Chrome") }, (t) => {
+  const root = path.join(h.dir, "ntfs-temp");
+  const mount = ntfs(root);
+  if (!mount) return t.skip("ntfs-3g could not mount the image here");
+  try {
+    const video = h.video({ width: 360, height: 640, seconds: 1 });
+    const words = h.write("ntfs-temp.json", { words: h.evenWords("drawn there", { start: 0.1, each: 0.3, gap: 0.05 }) });
+    const out = path.join(root, "out");
+    const r = h.run([video, "--words", words, "--out", out, "--json"], { env: { ...process.env, TMPDIR: mount } });
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(fs.readdirSync(out).sort(), OUTPUT_NAMES);
+    assert.deepEqual(fs.readdirSync(mount), []);
+  } finally {
+    spawnSync("fusermount", ["-u", "-z", mount]);
   }
 });

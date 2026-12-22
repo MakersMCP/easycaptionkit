@@ -7,7 +7,7 @@ const { PLACES, PLACE_NAMES } = require("./lib/places");
 const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, terminal, soundText, fromStart, namedFromStart } = require("./lib/report");
 const { variableFace, sameName } = require("./lib/look");
 const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
-const { BOUNDS, tooLong, pathsRefusal, diskRefusal, defaultOut } = require("./lib/paths");
+const { BOUNDS, tooLong, givenRefusal, startRefusal, diskRefusal, defaultOut } = require("./lib/paths");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -312,14 +312,24 @@ function build(r) {
   return held(options);
 }
 
-// The options of a caption or a subtitles run, once the folder it starts in
-// is there, each path in them, as a whole path from there, leaves room for
-// what the run makes or reads inside it, and no name given in one is longer
-// than 255 characters; else refused before any work (lib/paths.js), a dry
-// run too. What the system and its own disk take is asked once the
-// parameters are taken (main).
+// The options of a caption or a subtitles run, once each path in them, as it
+// is given, leaves room for what the run makes or reads inside it, and no
+// name given in one is longer than 255 characters; else refused before any
+// work (lib/paths.js), a dry run too.
 function held(options) {
-  const why = pathsRefusal(options);
+  const why = givenRefusal(options);
+  if (why) throw new Error(why);
+  return options;
+}
+
+// The options build() made, once the folder the run starts in is there and
+// each path in them has room as a whole path from there; else refused with
+// them, a dry run too, and a --params-once file is left. build() itself
+// looks at no folder: it says of the parameters alone whether they are ones
+// the kit takes. What the system and its own disk take is asked once the
+// parameters are taken (main).
+function startable(options) {
+  const why = options.help || options.version || options.command === "styles" ? "" : startRefusal(options);
   if (why) throw new Error(why);
   return options;
 }
@@ -521,16 +531,17 @@ async function main() {
   try {
     // The parameters as one JSON object, read and taken before any other
     // work: readObject and build check their values' forms and open
-    // nothing, and a --params-once file goes once they are taken, before
-    // any file, folder or program is looked at, and stays, as the refusal
-    // says, where the kit refuses them (lib/params.js takeParams()).
+    // nothing, startable their paths from the folder the run starts in, and
+    // a --params-once file goes once they are taken, before any file, folder
+    // or program is looked at, and stays, as the refusal says, where the kit
+    // refuses them (lib/params.js takeParams()).
     form = paramsForm(argv, VALUED);
     if (form) {
       options = await takeParams(form, (object) => {
         json = object.json === true;
-        return build(readObject(object));
+        return startable(build(readObject(object)));
       });
-    } else options = parse(argv);
+    } else options = startable(parse(argv));
   } catch (err) {
     // Asked for JSON, a caller reading stdout gets it for a wrong argument
     // too, as for any other failure. The usage of the flags follows on

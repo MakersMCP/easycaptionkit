@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { pathToFileURL } = require("node:url");
-const { readAtMost, sizeText } = require("./files");
+const { readAtMost, jsonProblem, sizeText } = require("./files");
 const { ARABIC: ARABIC_LETTER } = require("./text");
 const { findProgram, wholePath } = require("./program");
 const { PATH_MOST, NAME_MOST } = require("./paths");
@@ -178,7 +178,9 @@ function readBrand(given) {
   try {
     data = JSON.parse(text);
   } catch (err) {
-    throw new Error(`Cannot read ${file}: ${err.message}`);
+    // JSON.parse's own words quote the text, which is the user's, as a link
+    // by that name can lead to any file.
+    throw new Error(`Cannot read ${file}: it is not valid JSON${jsonProblem(err, text)}`);
   }
   if (!object(data)) throw new Error(`Cannot read ${file}: it holds no brand kit`);
   const colors = (Array.isArray(data.colors) ? data.colors : [])

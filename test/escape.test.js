@@ -78,7 +78,7 @@ test("no control character, bidi control or invisible character of a name, a fon
   // controls, DEL and U+202E as they are.
   const video = at(`clip ${H}.mp4`);
   h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=f=440:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-c:a", "aac", "-shortest", video]);
-  fs.writeFileSync(at(`clip ${H}.timeline.json`), JSON.stringify({ fps: 30, cuts: [30], note: H }));
+  fs.writeFileSync(at(`clip ${H}.timeline.json`), JSON.stringify({ fps: 30, clips: [{ id: "one", at: 0 }, { id: "two", at: 1 }], note: H }));
   // The words, the set in their text.
   const words = at(`words ${H}.json`);
   fs.writeFileSync(words, JSON.stringify({ words: h.evenWords(`open ${H} board ${H2} done`, { start: 0.2 }) }));

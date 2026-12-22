@@ -18,7 +18,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
 const { findProgram, wholePath } = require("./program");
-const { track, trackFolder, untrackFolder, kill, sleep } = require("./running");
+const { track, trackFolder, untrackFolder, removeFolder, kill, sleep } = require("./running");
 
 // The end of each message that says no Chrome draws here: libass draws
 // without one, and draws a font of fonts.css only where this ffmpeg's
@@ -64,8 +64,17 @@ const CHROME = {
     } catch (err) {
       throw Object.assign(new Error(tempProblem() || `Chrome could not be asked its version: no folder could be made for it in ${tempFolder()} (${err.message})`), { unusable: true });
     }
-    // A run stopped as Chrome is asked takes the folder away too.
-    const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+    // A run stopped as Chrome is asked takes the folder away too, and one
+    // killed outright leaves it to a later run (see clearOldProfiles()). A
+    // folder that stays, as one a wrapper still writes in, is left to that
+    // run too, and stops none that Chrome answered.
+    const remove = (dir) => {
+      try {
+        removeFolder(dir);
+      } catch {
+        // Left to a later run.
+      }
+    };
     const dir = trackFolder(made, remove);
     return {
       env: browserEnv(),
@@ -187,15 +196,26 @@ function tempProblem(tmp = tempFolder()) {
 // The room is that of a folder's name of up to 36 letters, where Chromium's
 // own, org.chromium.Chromium.XXXXXX, has 28. Elsewhere it is the run's
 // temporary folder, and a short one where that is long.
+//
+// Chrome ends as it starts where the folder it makes there is open to
+// others, as on a disk that gives every folder the same mode, whatever it
+// was made with: an NTFS disk on Linux, a network share. The profile was
+// made with mode 700, so where it has another its disk is such a one, and
+// so is that of the run's temporary folder: Chrome is told a short one then
+// too, on another disk where one is there.
 const fits = (folder) => Buffer.byteLength(folder) + 1 + 36 + "/SingletonSocket".length <= 107;
+const SHORT = ["/tmp", "/var/tmp"];
 function chromeTemp(profile, { platform = process.platform } = {}) {
   const tmp = tempFolder();
-  if (platform === "linux") return fits(profile) ? profile : fits(tmp) ? tmp : ".";
-  if (platform === "win32" || tmp.length <= 60) return tmp;
-  for (const dir of ["/tmp", "/var/tmp"]) {
+  if (platform === "win32") return tmp;
+  const made = fs.statSync(profile, { throwIfNoEntry: false });
+  const open = Boolean(made) && (made.mode & 0o777) !== 0o700;
+  if (!open && platform === "linux") return fits(profile) ? profile : fits(tmp) ? tmp : ".";
+  if (!open && tmp.length <= 60) return tmp;
+  for (const dir of SHORT) {
     try {
       fs.accessSync(dir, fs.constants.W_OK);
-      return dir;
+      if (!open || fs.statSync(dir).dev !== made.dev) return dir;
     } catch {
       // Not this one.
     }
@@ -203,18 +223,59 @@ function chromeTemp(profile, { platform = process.platform } = {}) {
   return tmp;
 }
 
-// A profile, and the folder of the socket Chrome links from it, which a
-// Chrome that was killed leaves behind.
-function removeProfile(profile) {
-  for (const link of ["SingletonSocket", "SingletonCookie"]) {
+// The folder of the socket Chrome links from a profile, SingletonSocket to
+// /tmp/com.google.Chrome.XXXXXX/SingletonSocket, or "": a Chrome that was
+// killed, or that is killed as it closes, leaves it behind. It is taken for
+// one only where it is as Chrome makes it for this profile: by such a name,
+// right in the folder the profile is in or in one of SHORT, where Chrome is
+// told to make it (chromeTemp()), a folder and no link, this user's own,
+// with the cookie the profile has. So a folder by a profile's name with
+// links of its own, as one put in the temporary folder, leads to no other
+// folder: until 0.2.0 any folder by such a name went, wherever it was, with
+// all in it.
+const SOCKET_FOLDER = /^(?:com\.google\.Chrome|org\.chromium\.Chromium|com\.microsoft\.Edge|com\.brave\.Browser)\.\w+$/;
+function socketFolder(profile) {
+  const cookie = (dir) => fs.readlinkSync(path.join(dir, "SingletonCookie"));
+  const real = (dir) => {
     try {
-      const folder = path.dirname(path.resolve(profile, fs.readlinkSync(path.join(profile, link))));
-      if (/^(?:com\.google\.Chrome|org\.chromium\.Chromium|com\.microsoft\.Edge|com\.brave\.Browser)\.\w+$/.test(path.basename(folder))) fs.rmSync(folder, { recursive: true, force: true });
+      return fs.realpathSync(dir);
     } catch {
-      // No link: Chrome cleaned up after itself, or never got that far.
+      return "";
     }
+  };
+  try {
+    const socket = path.resolve(profile, fs.readlinkSync(path.join(profile, "SingletonSocket")));
+    const folder = path.dirname(socket);
+    if (path.basename(socket) !== "SingletonSocket" || !SOCKET_FOLDER.test(path.basename(folder))) return "";
+    if (![path.dirname(profile), ...SHORT].some((dir) => real(dir) && real(dir) === real(path.dirname(folder)))) return "";
+    const stat = fs.lstatSync(folder);
+    return stat.isDirectory() && mine(stat) && cookie(folder) === cookie(profile) ? folder : "";
+  } catch {
+    // No link: Chrome cleaned up after itself, or never got that far.
+    return "";
   }
-  fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
+// Whether what a stat tells of is this user's own.
+const mine = (stat) => !process.getuid || stat.uid === process.getuid();
+
+// A profile, and the folder of its socket, `socket`, as it was read while
+// Chrome was up, else as the profile's link names it: of that folder only
+// the two names Chrome makes in it, and the folder once it is empty. It is
+// looked at once more, as Chrome removes it as it closes, and another user
+// can put a link by its name in a shared temporary folder then.
+function removeProfile(profile, socket = "") {
+  const folder = socket || socketFolder(profile);
+  try {
+    const stat = folder && fs.lstatSync(folder);
+    if (stat && stat.isDirectory() && mine(stat)) {
+      for (const name of ["SingletonSocket", "SingletonCookie"]) fs.rmSync(path.join(folder, name), { force: true });
+      fs.rmdirSync(folder);
+    }
+  } catch {
+    // Gone, as Chrome removed it.
+  }
+  removeFolder(profile);
 }
 
 // The processes of a Chrome that are still going: each one whose command
@@ -267,10 +328,15 @@ function commandLines() {
 // The profiles that runs killed outright (kill -9, or the system as
 // memory ran out) left in the temporary folder, where they stay, since
 // such a run cannot tidy up: each of this user's that no process names
-// and that has not changed for a day goes as the next Chrome starts.
-// Another user's stays, as the system would not let it go. On Windows,
-// where no command lines are read, they stay.
+// and that has not changed for a day goes as the next Chrome starts. A
+// profile is known by the Local State each one has, which launch() writes
+// first, or holds nothing yet; the folder Chrome was asked its version in,
+// easycaptionkit-ask-, goes where it is empty. A folder by such a name with
+// anything else in it is no run's, and stays, as another user's does, as
+// the system would not let it go. On Windows, where no command lines are
+// read, they stay.
 const DAY = 24 * 3600 * 1000;
+const STATE = "Local State";
 function clearOldProfiles(tmp = tempFolder(), now = Date.now()) {
   if (process.platform === "win32") return;
   let names = [];
@@ -280,20 +346,22 @@ function clearOldProfiles(tmp = tempFolder(), now = Date.now()) {
     return;
   }
   const old = names
-    .filter((name) => /^easycaptionkit-chrome-\w{6}$/.test(name))
+    .filter((name) => /^easycaptionkit-(?:chrome|ask)-\w{6}$/.test(name))
     .map((name) => path.join(tmp, name))
     .filter((dir) => {
       const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
-      return stat && stat.isDirectory() && now - stat.mtimeMs > DAY && (!process.getuid || stat.uid === process.getuid());
+      return stat && stat.isDirectory() && now - stat.mtimeMs > DAY && mine(stat);
     });
   if (!old.length) return;
   const commands = commandLines().map(([, command]) => command);
   for (const dir of old) {
     if (commands.some((command) => command.includes(path.basename(dir)))) continue;
     try {
-      removeProfile(dir);
+      const state = path.basename(dir).startsWith("easycaptionkit-chrome-") && fs.lstatSync(path.join(dir, STATE), { throwIfNoEntry: false });
+      if (state && state.isFile()) removeProfile(dir);
+      else fs.rmdirSync(dir);
     } catch {
-      // Another user's, or gone already.
+      // Not empty, another user's, or gone already.
     }
   }
 }
@@ -352,12 +420,16 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   } catch (err) {
     throw failed(tempProblem() || `Chrome's profile could not be made in ${tempFolder()}: ${err.message}`, { start: true });
   }
-  const profile = trackFolder(made, removeProfile);
+  // The folder of Chrome's socket, once Chrome is up: as it closes it removes
+  // the profile's link to it first, so one killed right then leaves a folder
+  // that nothing leads to.
+  let socket = "";
+  const profile = trackFolder(made, (dir) => removeProfile(dir, socket));
   const temp = chromeTemp(profile);
   const drop = () => {
     untrackFolder(profile);
     try {
-      removeProfile(profile);
+      removeProfile(profile, socket);
     } catch {
       // Left for the system's temp cleanup.
     }
@@ -383,7 +455,7 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   // browser, as it fails addresses as well as names. A profile that cannot
   // be given the file starts no Chrome.
   try {
-    fs.writeFileSync(path.join(profile, "Local State"), JSON.stringify({ dns_over_https: { mode: "off" } }));
+    fs.writeFileSync(path.join(profile, STATE), JSON.stringify({ dns_over_https: { mode: "off" } }));
   } catch (err) {
     drop();
     throw failed(`Chrome's profile could not be made in ${tempFolder()}: its Local State, which turns Chrome's own DNS over HTTPS off, could not be written (${err.message})`, { start: true });
@@ -423,6 +495,10 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     // rule to a later --host-resolver-rules, as Chrome reads the last.
     "--host-resolver-rules=MAP * ^NOTFOUND",
     "--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
+    // WebRTC sends UDP past a proxy, to an address as well as to a name,
+    // unless it is held to one that carries UDP, which this one does not. No
+    // page of the kit's uses it.
+    "--webrtc-ip-handling-policy=disable_non_proxied_udp",
     "--remote-debugging-pipe", `--user-data-dir=${profile}`, `--window-size=${width},${height}`, "about:blank",
   ];
   // A helper process left running writes into the profile after it is
@@ -521,6 +597,7 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   try {
     await send("Browser.getVersion");
     answered = true;
+    socket = socketFolder(profile);
   } catch (err) {
     stop();
     await gone;
@@ -594,4 +671,4 @@ async function openPage(browser, file, { width, height, transparent = false }) {
   return page;
 }
 
-module.exports = { CHROME, findChrome, chromeReady, chromeProblem, tempProblem, launch, evaluate, openPage, whyStopped, chromeTemp, clearOldProfiles };
+module.exports = { CHROME, findChrome, chromeReady, chromeProblem, tempProblem, launch, evaluate, openPage, whyStopped, chromeTemp, socketFolder, removeProfile, clearOldProfiles };

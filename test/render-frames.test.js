@@ -236,7 +236,7 @@ test("a launch-film timeline next to the film is written with the run's umask, a
   const film = path.join(folder, "film.mp4");
   fs.copyFileSync(blackVideo("black-umask.mp4", { width: 360, height: 640, seconds: 2 }), film);
   const timeline = path.join(folder, "film.timeline.json");
-  fs.writeFileSync(timeline, JSON.stringify({ cuts: [1] }));
+  fs.writeFileSync(timeline, JSON.stringify({ clips: [{ id: "one", at: 0 }, { id: "two", at: 1 }] }));
   fs.chmodSync(timeline, 0o664);
   const words = h.write("umask-words.json", { words: h.evenWords("a film with its cuts", { start: 0.2 }) });
   const r = spawnSync("sh", ["-c", 'umask 077 && exec "$0" "$@"', process.execPath, h.CLI, film, "--words", words, "--style", "line", "--out", path.join(folder, "out")], { encoding: "utf8", timeout: 600_000 });
@@ -262,6 +262,50 @@ test("a file by a launch-film timeline's name far bigger than one is passed over
   assert.ok(fs.statSync(path.join(folder, "out", "captioned.mp4")).size > 0);
   assert.ok(c.notes.includes(`film.timeline.json, next to the video, is ${process.platform === "win32" ? "5.0 MB" : "2.5 GB"}, far more than a launch-film timeline holds, so it was not copied as captioned.timeline.json.`), c.notes.join(" | "));
   fs.rmSync(timeline, { force: true });
+});
+
+// A folder someone sent can hold, beside the video, a link by the timeline's
+// name to any file the user can read. Until 0.2.0 what it led to went into the
+// folder that goes out with the video.
+test("a file beside the video goes with captioned.mp4 as its timeline only where it is one, a JSON object with a list of clips, and never through a link: any other is passed over and said, and nothing it holds is written", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "needs symbolic links") }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const root = out("beside");
+  const film = h.video({ width: 360, height: 640, seconds: 1 });
+  const words = h.write("beside-words.json", { words: h.evenWords("cut to it", { start: 0.1, each: 0.2, gap: 0.05 }) });
+  const secret = path.join(root, "private.txt");
+  const real = path.join(root, "real.json");
+  const text = '{"fps": 30, "clips": [{"id": "one", "at": 0}, {"id": "two", "at": 0.5}]}\n';
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(secret, "the words of a private file\n");
+  fs.writeFileSync(real, text);
+  const link = "is a link, and easycaptionkit copies no file through one, so it was not copied as captioned.timeline.json.";
+  const none = "is no launch-film timeline, a JSON object with a list of clips, so it was not copied as captioned.timeline.json.";
+  const cases = {
+    "to-text": [(file) => fs.symlinkSync(secret, file), link],
+    "to-timeline": [(file) => fs.symlinkSync(real, file), link],
+    "to-nothing": [(file) => fs.symlinkSync(path.join(root, "nothing"), file), link],
+    text: [(file) => fs.copyFileSync(secret, file), none],
+    "no-clips": [(file) => fs.writeFileSync(file, '{"token": "the words of a private file"}'), none],
+    "empty-clips": [(file) => fs.writeFileSync(file, '{"clips": [], "token": "the words of a private file"}'), none],
+    list: [(file) => fs.writeFileSync(file, '[{"clips": [1]}]'), none],
+    deep: [(file) => fs.writeFileSync(file, `{"clips": ${"[".repeat(100_000)}${"]".repeat(100_000)}}`), none],
+    folder: [(file) => fs.mkdirSync(file), ""],
+    pipe: [(file) => assert.equal(spawnSync("mkfifo", [file]).status, 0), ""],
+    true: [(file) => fs.writeFileSync(file, text), "", text],
+    // Its bytes are no UTF-8, as a tool that writes Latin-1 leaves them.
+    latin: [(file) => fs.writeFileSync(file, Buffer.from('{"clips": [{"id": "caf\u00e9"}]}', "latin1")), "", '{\n  "clips": [\n    {\n      "id": "caf\ufffd"\n    }\n  ]\n}\n'],
+  };
+  for (const [name, [put, said, copy]] of Object.entries(cases)) {
+    const folder = path.join(root, name);
+    fs.mkdirSync(folder);
+    fs.copyFileSync(film, path.join(folder, "film.mp4"));
+    put(path.join(folder, "film.timeline.json"));
+    const c = caption([path.join(folder, "film.mp4"), "--words", words, "--libass", "--for", "square", "--out", path.join(folder, "out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" }, timeout: 120_000 });
+    const beside = path.join(folder, "out", "captioned.timeline.json");
+    assert.equal(fs.existsSync(beside) ? fs.readFileSync(beside, "utf8") : null, copy === undefined ? null : copy, name);
+    assert.deepEqual(c.notes.filter((note) => /timeline/.test(note)), said ? [`film.timeline.json, next to the video, ${said}`] : [], name);
+    for (const file of files(path.join(folder, "out"))) assert.ok(!fs.readFileSync(path.join(folder, "out", file)).includes("private file"), `${name}: ${file}`);
+  }
 });
 
 test("a video cut short after its header is captioned as far as its frames go, with the sheet's frames in it", { skip }, () => {
