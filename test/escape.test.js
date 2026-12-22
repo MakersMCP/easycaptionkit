@@ -24,13 +24,15 @@ const { spawnSync } = require("node:child_process");
 const h = require("./helpers");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 
-// The hostile set, each piece between two letters of its own, so a leak is
-// found in any file, a picture's or a video's bytes too.
-const H = "Q\u{1b}[31mR\u{1b}[2JS\u{1b}]52;c;cHduZWQ=\u{7}T\u{1b}]0;title\u{7}U\u{9b}31mV\u{9d}0;t\u{9c}W\u{7f}X\u{85}Y\u{202e}Z";
+// The hostile set, each piece between letters of its own, so a leak is
+// found in any file, a picture's or a video's bytes too. A piece is four
+// bytes or more: three of them stood by chance in the sheet.png that Ubuntu
+// 24.04's ffmpeg draws (GitHub, 2026-12-22).
+const H = "Q\u{1b}[31mR\u{1b}[2JS\u{1b}]52;c;cHduZWQ=\u{7}T\u{1b}]0;title\u{7}U\u{9b}31mV\u{9d}0;t\u{9c}WD\u{7f}LX\u{85}Y\u{202e}Z";
 // The same without C0, DEL, ; and angle brackets, for the names of fonts,
 // which take none of them.
 const H2 = "U\u{9b}31mV\u{9d}0t\u{9c}W\u{85}Y\u{202e}Z";
-const PIECES = ["Q\u{1b}[31mR", "R\u{1b}[2JS", "S\u{1b}]52;c;cHduZWQ=\u{7}T", "T\u{1b}]0;title\u{7}U", "U\u{9b}31mV", "V\u{9d}0", "\u{9c}W", "W\u{7f}X", "X\u{85}Y", "Y\u{202e}Z"].map((piece) => Buffer.from(piece, "utf8"));
+const PIECES = ["Q\u{1b}[31mR", "R\u{1b}[2JS", "S\u{1b}]52;c;cHduZWQ=\u{7}T", "T\u{1b}]0;title\u{7}U", "U\u{9b}31mV", "V\u{9d}0", "t\u{9c}W", "D\u{7f}LX", "X\u{85}Y", "Y\u{202e}Z"].map((piece) => Buffer.from(piece, "utf8"));
 // What no text the kit writes holds: C0 but the tab and the line feed, DEL,
 // C1, and the bidi and invisible characters of 3.18.
 const RAW = /[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}\u{ad}\u{61c}\u{200b}\u{200e}\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/u;
@@ -190,12 +192,12 @@ test("captions.ass, captions.vtt and captions.srt hold no control character or c
   const font = assFont(look, { family: "Inter", file: path.join(h.FIXTURES, "inter-latin-400.ttf"), index: 0 }, { fallback: give });
   const text = ass(cues, words, { states: states(cues, words, "line"), style: "line", look, place, font, title: `clip ${H}.mp4` });
   assert.equal(rawIn(text), "");
-  assert.match(text, /^Title: clip Q \[31mR \[2JS \]52;c;cHduZWQ= T \]0;title U 31mV 0;t W X Y\?Z\.mp4$/m);
+  assert.match(text, /^Title: clip Q \[31mR \[2JS \]52;c;cHduZWQ= T \]0;title U 31mV 0;t WD LX Y\?Z\.mp4$/m);
   assert.match(text, /^Style: Caption,Fam U 31mV 0t W Y\?Z,/m);
   // The fallback's family can go in no override tag, so the letter is left to libass.
   assert.doesNotMatch(text, /\\fnMach/);
   for (const made of [vtt(cues, { note: `easycaptionkit test, from words ${H}.json` }), srt(cues)]) assert.equal(rawIn(made), "");
-  assert.match(vtt(cues, { note: `from ${H}.json` }), /^NOTE from Q \[31mR \[2JS \]52;c;cHduZWQ= T \]0;title U 31mV 0;t W X Y\?Z\.json$/m);
+  assert.match(vtt(cues, { note: `from ${H}.json` }), /^NOTE from Q \[31mR \[2JS \]52;c;cHduZWQ= T \]0;title U 31mV 0;t WD LX Y\?Z\.json$/m);
 });
 
 test("a word keeps its letters, and its control characters and the characters that do not show go, a next line as a space, as words.json and every subtitle file then hold it", () => {
@@ -206,15 +208,15 @@ test("a word keeps its letters, and its control characters and the characters th
   const texts = read.words.map((w) => w.text);
   // The word of the set keeps its letters, its next line a space; a joiner Persian or an emoji needs and a
   // variation selector after its emoji stay; a word of hidden characters alone is no word.
-  assert.deepEqual(texts, ["aQ[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWX YZb", "\u{645}\u{200c}\u{646}", "\u{1f468}\u{200d}\u{1f469}\u{2764}\u{fe0f}", "xyz"]);
+  assert.deepEqual(texts, ["aQ[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWDLX YZb", "\u{645}\u{200c}\u{646}", "\u{1f468}\u{200d}\u{1f469}\u{2764}\u{fe0f}", "xyz"]);
   // A line cut into words, as a segment with no words of its own is: the next line parts two words.
   const segments = path.join(h.dir, "esc-segments.json");
   fs.writeFileSync(segments, JSON.stringify({ segments: [{ start: 0.1, end: 1.5, text: `open ${H} board`, words: [] }] }));
-  assert.deepEqual(readWords(segments).words.map((w) => w.text), ["open", "Q[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWX", "YZ", "board"]);
+  assert.deepEqual(readWords(segments).words.map((w) => w.text), ["open", "Q[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWDLX", "YZ", "board"]);
   // And a subtitle file's line.
   const srt = path.join(h.dir, "esc-words.srt");
   fs.writeFileSync(srt, `1\n00:00:00,100 --> 00:00:01,500\nopen ${H} board\n`);
-  assert.deepEqual(readWords(srt).words.map((w) => w.text), ["open", "Q[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWX", "YZ", "board"]);
+  assert.deepEqual(readWords(srt).words.map((w) => w.text), ["open", "Q[31mR[2JS]52;c;cHduZWQ=T]0;titleU31mV0;tWDLX", "YZ", "board"]);
 });
 
 test("JSON escapes every character that does not show, and a name shows each as a ?, but a joiner or a variation selector where the letter before it needs one", () => {
@@ -225,7 +227,7 @@ test("JSON escapes every character that does not show, and a name shows each as 
   assert.equal(rawIn(json), "");
   assert.deepEqual(JSON.parse(json), { name: `a${hidden}b`, H });
   assert.equal(shown(`a${hidden}b`), "a??????? ?????????b");
-  assert.equal(shown(H), "Q [31mR [2JS ]52;c;cHduZWQ= T ]0;title U 31mV 0;t W X Y?Z");
+  assert.equal(shown(H), "Q [31mR [2JS ]52;c;cHduZWQ= T ]0;title U 31mV 0;t WD LX Y?Z");
   for (const kept of ["\u{645}\u{200c}\u{646}", "\u{1f468}\u{200d}\u{1f469}", "\u{2764}\u{fe0f}", "\u{8fbb}\u{e0100}", "\u{1820}\u{180b}"]) assert.equal(shown(kept), kept);
   assert.equal(shown("a\u{200d}b\u{fe0f}"), "a?b?");
 });
