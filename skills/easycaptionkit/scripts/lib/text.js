@@ -112,10 +112,31 @@ const scriptsIn = (texts) => SCRIPTS.filter((name) => texts.some((text) => SCRIP
 // Syriac, Thaana, NKo and the others Unicode gives that direction.
 const RTL = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}\p{Script=Hanifi_Rohingya}\p{Script=Yezidi}\p{Script=Mende_Kikakui}]/u;
 
+// Where a zero width joiner or non joiner (U+200D, U+200C) is needed, as the
+// lookarounds of a pattern. Anywhere else one shows nothing, and a row of
+// them can spell words no screen shows. The scripts written from right to
+// left, those of India and South East Asia and Mongolian need one beside a
+// letter, a mark or a digit of theirs, on either side, as Persian parts a
+// word after a digit or a Latin name too, and an emoji needs the joiner
+// between two of its parts. A mark or a sign that such a script shares with
+// Latin, Greek, Cyrillic or Chinese, as the diaeresis of an ä written as two
+// characters, needs none, and neither does a letter no screen shows.
+const scripts = (names) => names.map((name) => `\\p{Script_Extensions=${name}}`).join("");
+const JOINING = scripts(["Arabic", "Hebrew", "Syriac", "Thaana", "Nko", "Adlam", "Mandaic", "Mongolian", "Phags_Pa", "Devanagari", "Bengali", "Gurmukhi", "Gujarati", "Oriya", "Tamil", "Telugu", "Kannada", "Malayalam", "Sinhala", "Tibetan", "Myanmar", "Khmer", "Balinese", "Javanese", "Chakma", "Meetei_Mayek", "Newa", "Tirhuta"]);
+const NEEDS_JOINER = String.raw`(?![\ufff9-\ufffb\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}${scripts(["Latin", "Greek", "Cyrillic", "Han"])}])[${JOINING}]`;
+const JOINS = [
+  String.raw`(?<=${NEEDS_JOINER})[\u200c\u200d]`,
+  String.raw`(?<![\u200c\u200d])[\u200c\u200d](?=${NEEDS_JOINER})`,
+  String.raw`(?<=[\p{Extended_Pictographic}\p{Emoji_Modifier}]\ufe0f?)\u200d(?=\p{Extended_Pictographic})`,
+].join("|");
+const UNNEEDED_JOINER = new RegExp(`(?=[\\u200c\\u200d])(?!${JOINS})[\\u200c\\u200d]`, "gu");
+const NEEDED_HERE = new RegExp(JOINS, "uy");
+
 // Text from outside, a words file's words above all, without the characters
 // that do not show, which can hide words from a person who reads the kit's
 // files while an agent reads them, or turn the words around (kit lessons
-// 3.18; easybrandkit's withoutHidden, lib/text.js at 1219c04, as it is). A byte order mark is a space, as between two words.
+// 3.18; easybrandkit's withoutHidden, lib/text.js at 1219c04, but for the
+// joiners). A byte order mark is a space, as between two words.
 // Unicode tags spell ASCII no screen shows, so they go, but for the tag
 // sequences of the flags of England, Scotland and Wales. Every other default
 // ignorable character goes too (as the soft hyphen, the Hangul fillers, the
@@ -128,10 +149,9 @@ const RTL = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaan
 // Japanese names need it, Mongolian's free variation selectors after a
 // Mongolian letter, and its vowel separator between two. One after any other
 // character, or a run of them, which can carry bytes no screen shows, goes.
-// The zero width joiner and non joiner stay, one at a time, after a letter
-// outside ASCII, a mark such as a virama, an emoji or an emoji's skin tone,
-// as Persian, the scripts of India and emoji need them. Each text is cleaned
-// as a whole, so one that starts with a joiner or a selector loses it.
+// The zero width joiner and non joiner stay, one at a time, where a script or
+// an emoji needs them (JOINS). Each text is cleaned as a whole, so one that
+// starts with a selector loses it.
 function withoutHidden(text) {
   return String(text)
     .replace(/\ufeff/g, " ")
@@ -140,7 +160,7 @@ function withoutHidden(text) {
     .replace(/(\p{Extended_Pictographic}|[#*0-9])([\ufe0e\ufe0f])|(\p{Ideographic})([\ufe00-\ufe0f\u{e0100}-\u{e01ef}])|[\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu, (all, emoji, presentation, ideograph, variant) => (emoji ? emoji + presentation : ideograph ? ideograph + variant : ""))
     .replace(/((?=\p{L})\p{Script=Mongolian})([\u180b-\u180d\u180f])|((?=\p{L})\p{Script=Mongolian})\u180e(?=(?=\p{L})\p{Script=Mongolian})|[\u180b-\u180f]/gu, (all, letter, variant, before) => (letter ? letter + variant : before ? `${before}\u180e` : ""))
     .replace(/([\u200c\u200d])[\u200c\u200d]+/gu, "$1")
-    .replace(/(?<=[\u0000-\u007f])[\u200c\u200d]|(?<![\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]/gu, "");
+    .replace(UNNEEDED_JOINER, "");
 }
 
 // A name as a report, a subtitle file or a terminal shows it: a file's or
@@ -153,20 +173,23 @@ function withoutHidden(text) {
 // characters and the format controls of Egyptian hieroglyphs) is a ?, so
 // a name turns no text around and hides nothing, and one that differs by
 // such a character is seen to differ, as a path is never cleaned of it.
-// A joiner after a letter outside ASCII, a mark, an emoji or a skin tone,
-// and a variation selector after the character it is made for, stay, as
-// withoutHidden keeps them, so a Persian or an emoji name shows as it is.
+// A joiner where a script or an emoji needs it, and a variation selector
+// after the character it is made for, stay, as withoutHidden keeps them, so a
+// Persian or an emoji name shows as it is.
 const LINE_OR_CONTROL = /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}]+/gu;
 const HIDDEN = /[\p{Default_Ignorable_Code_Point}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}]/gu;
-function keptHidden(c, before) {
-  const p = Array.from(before).pop() || "";
+function keptHidden(c, at, all) {
+  if (c === "\u{200c}" || c === "\u{200d}") {
+    NEEDED_HERE.lastIndex = at;
+    return NEEDED_HERE.test(all);
+  }
+  const p = Array.from(all.slice(Math.max(0, at - 2), at)).pop() || "";
   if (!p) return false;
-  if (c === "\u{200c}" || c === "\u{200d}") return !/^[\u{0}-\u{7f}]$/u.test(p) && /[\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u.test(p);
   if (c === "\u{fe0e}" || c === "\u{fe0f}") return /\p{Extended_Pictographic}|[#*0-9]|\p{Ideographic}/u.test(p);
   if (/[\u{fe00}-\u{fe0d}\u{e0100}-\u{e01ef}]/u.test(c)) return /\p{Ideographic}/u.test(p);
   if (/[\u{180b}-\u{180f}]/u.test(c)) return /(?=\p{L})\p{Script=Mongolian}/u.test(p);
   return false;
 }
-const shown = (name) => String(name).replace(LINE_OR_CONTROL, " ").replace(HIDDEN, (c, at, all) => (keptHidden(c, all.slice(Math.max(0, at - 2), at)) ? c : "?"));
+const shown = (name) => String(name).replace(LINE_OR_CONTROL, " ").replace(HIDDEN, (c, at, all) => (keptHidden(c, at, all) ? c : "?"));
 
 module.exports = { clusters, width, characters, spaced, join, endsSentence, endsClause, cjkLanguage, arabicIn, scriptsIn, withoutHidden, shown, SPACELESS, ARABIC, RTL };

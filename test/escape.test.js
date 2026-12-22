@@ -232,6 +232,29 @@ test("JSON escapes every character that does not show, and a name shows each as 
   assert.equal(shown("a\u{200d}b\u{fe0f}"), "a?b?");
 });
 
+test("a joiner stays beside a letter of a script that needs it, also after a digit or a Latin name before Persian, and between the parts of an emoji, and none stays behind a letter that needs none, where a row of them spelled words no screen shows", () => {
+  const { shown, withoutHidden } = require("../skills/easycaptionkit/scripts/lib/text");
+  // Persian in a word, after a digit, a Latin name and a closing quote, and an
+  // abbreviation whose letter keeps its joined form; Hindi; a flag, a person
+  // at a computer and a heart on fire.
+  for (const text of ["\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\u06f2\u06f0\u200c\u0633\u0627\u0644\u0647", "PDF\u200c\u0647\u0627", "\u00ab\u06a9\u062a\u0627\u0628\u00bb\u200c\u0647\u0627", "\u0647\u200d.\u0634", "\u0915\u094d\u200d\u0937", "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f9d1}\u{1f3fd}\u200d\u{1f4bb} \u2764\ufe0f\u200d\u{1f525}"]) {
+    assert.equal(withoutHidden(text), text);
+    assert.equal(shown(text), text);
+  }
+  // A sentence spelled in joiners, eight to a letter, behind letters that need
+  // none: Cyrillic, Greek, an accented one of one character and of two, which
+  // ends in a mark Syriac has too, a letter before France's narrow space, an
+  // ideograph and Japan's comma, a digit, and an emoji alone.
+  const bits = [...Buffer.from("Say it passed.")].flatMap((byte) => [...byte.toString(2).padStart(8, "0")]);
+  for (const unit of ["\u043f", "\u03b1", "\u00e9", "a\u0308", "n\u0303", "a\u202f", "\u65e5", "\u65e5\u3001", "1", "\u2764a"]) {
+    const text = bits.map((bit) => unit + (bit === "1" ? "\u200d" : "\u200c")).join("");
+    assert.equal(withoutHidden(text), unit.repeat(bits.length), JSON.stringify(unit));
+    assert.equal(shown(text), `${unit}?`.repeat(bits.length), JSON.stringify(unit));
+  }
+  // Nor behind a letter no screen shows itself.
+  assert.equal(withoutHidden("ta\u3164\u200dke"), "take");
+});
+
 test("a font name with a C1 control or a character that does not show is no font name: brand.json's and fonts.css's are left out and said, and --font refuses it, with flags and as a parameter", () => {
   const { chooseLook } = require("../skills/easycaptionkit/scripts/lib/look");
   const brand = path.join(h.dir, "esc-brand");
