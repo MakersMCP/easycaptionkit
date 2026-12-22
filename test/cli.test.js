@@ -268,7 +268,7 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
     fs.mkdirSync(work, { recursive: true });
     fs.rmSync(path.join(work, "dangle"), { force: true });
     fs.symlinkSync(path.join(work, "nowhere-target"), path.join(work, "dangle"));
-    for (const [out, said] of [["dangle/clip", `dangle is a link to ${path.join(work, "nowhere-target")}, which is not there`], ["dangle", "it is a link, and easycaptionkit writes to no folder through one: give the folder itself as --out"]]) {
+    for (const [out, said] of [["dangle/clip", `dangle is a link to ${path.join(work, "nowhere-target")}, which is not there`], ["dangle", "it is a link, and easycaptionkit writes to no folder that is one: give the folder it leads to as --out"]]) {
       for (const args of [["subtitles", words, "--out", out], [__filename, "--words", words, "--out", out]]) {
         const r = run(args, { cwd: work });
         assert.equal(r.status, 1);
@@ -364,7 +364,7 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
 
 // A brand kit someone sent can hold a link by the name brand.json to any
 // file. JSON.parse's own words quote what it could not read.
-test("a brand.json that is no JSON is refused by its name and the place in it, with nothing of what it holds, one that is a link to another file too", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
+test("a brand.json that is no JSON is refused by its name, the place in it and the one character there, with nothing else of what it holds, one that is a link to another file too", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
   const words = write("broken-brand-words.json", { words: evenWords("one two three") });
   const secret = write("broken-brand/private.txt", "API_KEY=abcd1234\nmore of a private file\n");
   const cases = {
@@ -789,9 +789,10 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
   fs.symlinkSync("../elsewhere", path.join(project, "out"));
   fs.symlinkSync("real", path.join(project, "inside"));
   fs.symlinkSync("project", path.join(root, "alias"));
-  const given = "give the folder itself as --out";
-  const itself = `it is a link, and easycaptionkit writes to no folder through one: ${given}`;
-  const outOf = (at) => `${at}, on its way, is a link that leads out of the folder easycaptionkit runs in: ${given}`;
+  fs.symlinkSync("project/out", path.join(root, "users"));
+  const given = "give the folder by its real path as --out";
+  const itself = "it is a link, and easycaptionkit writes to no folder that is one: give the folder it leads to as --out";
+  const outOf = (at, folder = "easycaptionkit runs in") => `${at}, on its way, is a link that leads out of the folder ${folder}: ${given}`;
   // A caption's video is not read before this, so any file stands for it.
   const both = (at, options) => [["subtitles", words, ...at], [__filename, "--words", words, ...at]].map((args) => run(args, options));
   for (const [cwd, at, why] of [
@@ -803,6 +804,10 @@ test("a link never leads a run's files, or its removal of the earlier ones, else
     [project, "out/new/subs", outOf("out")],
     [project, path.join(project, "out", "subs"), outOf(path.join(project, "out"))],
     [project, path.join(root, "alias", "out", "subs"), outOf(path.join(root, "alias", "out"))],
+    [project, "../users/subs", outOf("../users").replace(" is a link", " leads through a link")],
+    // Started elsewhere, as an MCP server starts a run: the folder of a file it is given counts as well.
+    [root, "project/out/subs", outOf("project/out", `${words} is in`)],
+    [dir, path.join(project, "out", "new"), outOf(path.join(project, "out"), `${words} is in`)],
   ]) {
     for (const r of both(["--out", at], { cwd })) assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: Cannot write to ${at}: ${why}\n`], at);
     assert.deepEqual(held(elsewhere), before, at);
@@ -835,7 +840,7 @@ test("a link another user put on the way to the folder is refused, where the fol
     for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
       const s = real[name](file, ...rest);
       const uid = uids[path.resolve(String(file))];
-      return s && uid !== undefined ? Object.assign(s, { uid }) : s;
+      return s && uid !== undefined ? Object.assign(s, { uid: typeof s.uid === "bigint" ? BigInt(uid) : uid }) : s;
     };
     try {
       return body();
@@ -845,7 +850,7 @@ test("a link another user put on the way to the folder is refused, where the fol
   };
   const me = process.getuid();
   const [other, third] = [me + 1, me + 2];
-  owned({ [way]: other }, () => assert.throws(() => writable(at), { message: `Cannot write to ${at}: ${way}, on its way, is a link another user made: give the folder itself as --out` }));
+  owned({ [way]: other }, () => assert.throws(() => writable(at), { message: `Cannot write to ${at}: ${way}, on its way, is a link another user made: give the folder by its real path as --out` }));
   owned({ [way]: other, [path.dirname(way)]: third }, () => assert.throws(() => writable(at), /is a link another user made/));
   owned({ [way]: other, [path.dirname(way)]: other }, () => writable(at));
   owned({ [way]: 0 }, () => writable(at));
@@ -854,8 +859,15 @@ test("a link another user put on the way to the folder is refused, where the fol
   const late = path.join(root, "late");
   writable(late);
   fs.symlinkSync(path.join(root, "target"), late);
-  assert.throws(() => abandon(begin(late)), { message: `Cannot write to ${late}: it is a link, and easycaptionkit writes to no folder through one: give the folder itself as --out` });
+  assert.throws(() => abandon(begin(late)), { message: `Cannot write to ${late}: it is a link, and easycaptionkit writes to no folder that is one: give the folder it leads to as --out` });
   assert.deepEqual(fs.readdirSync(path.join(root, "target")), []);
+});
+
+test("where a path leads is asked of the system alone: Node.js's own fs.realpathSync goes back over a link at a .. in another link's text, and can go on without end", () => {
+  const scripts = path.join(__dirname, "..", "skills", "easycaptionkit", "scripts");
+  const files = fs.readdirSync(scripts, { recursive: true }).filter((name) => name.endsWith(".js"));
+  assert.ok(files.length > 10, String(files.length));
+  for (const name of files) assert.doesNotMatch(fs.readFileSync(path.join(scripts, name), "utf8"), /\bfs\.realpath(?:Sync)?\(/, name);
 });
 
 test("a link by one of the kit's names, even one to nothing, is no earlier run's file and stops the run", { skip: process.platform === "win32" && "needs symbolic links" }, () => {
@@ -2849,10 +2861,11 @@ test("the encode's progress and a caption drawn smaller say a share under 1 as u
   assert.equal(percentOf(0.51), 51);
 });
 
-test("the workflows run the tests on Ubuntu 22.04's ffmpeg 4.4, on Ubuntu 24.04's 6.1 and on the latest Ubuntu's, and let Chrome start with its sandbox on 24.04 first", () => {
-  for (const name of ["test.yml", "publish.yml"]) {
+test("the workflows run the tests on Ubuntu 22.04's ffmpeg 4.4, on Ubuntu 24.04's 6.1 and on the latest Ubuntu's, on every push with Node.js 22 and with Node.js 24, and let Chrome start with its sandbox on 24.04 first", () => {
+  for (const [name, node, version] of [["test.yml", "\\s+node: \\[22, 24\\]\\n", "node-version: ${{ matrix.node }}"], ["publish.yml", "", "node-version: '22'"]]) {
     const text = fs.readFileSync(path.join(__dirname, "..", ".github", "workflows", name), "utf8");
-    assert.match(text, /fail-fast: false\n\s+matrix:\n\s+os: \[ubuntu-latest, ubuntu-24\.04, ubuntu-22\.04\]\n\s+runs-on: \$\{\{ matrix\.os \}\}/, `${name} does not run the tests on each Ubuntu`);
+    assert.match(text, new RegExp(`fail-fast: false\\n\\s+matrix:\\n\\s+os: \\[ubuntu-latest, ubuntu-24\\.04, ubuntu-22\\.04\\]\\n${node}\\s+runs-on: \\$\\{\\{ matrix\\.os \\}\\}`), `${name} does not run the tests on each Ubuntu`);
+    assert.ok(text.slice(0, text.indexOf("npm test")).includes(version), `${name} does not run the tests with ${version}`);
     assert.match(text, /ffmpeg && ffmpeg -version \| head -1/, `${name} does not say which ffmpeg the tests ran on`);
     // 22.04 has no such setting, and sysctl fails on a key it does not have.
     const step = text.indexOf("if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0; fi");

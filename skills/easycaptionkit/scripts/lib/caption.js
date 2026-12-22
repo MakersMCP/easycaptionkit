@@ -25,6 +25,7 @@ const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll, removeFolder } = require("./running");
+const { throughLink } = require("./links");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
 const version = require("./version");
 
@@ -43,52 +44,17 @@ const named = (dir) => (path.resolve(dir) === process.cwd() ? "this folder" : sh
 
 const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`);
 
-// Whether what `s`, an lstat, tells of was put in the folder `home` by one
-// whose place that is: this user, the system's own (root), or the user the
-// folder belongs to, as a service that lays out a folder for the next run.
-// Another user who may write there, as in a shared folder, is none of these.
-// Windows names no user of a file.
-function rightful(s, home) {
-  if (typeof process.getuid !== "function" || s.uid === process.getuid() || s.uid === 0) return true;
-  const folder = fs.statSync(home, { throwIfNoEntry: false });
-  return Boolean(folder) && s.uid === folder.uid;
-}
-
 // A folder on the way to `dir`, or `dir` itself, as a refusal names it: "it",
 // or as the --out names it.
 const onWay = (dir, folder, paths = path) => (folder === paths.resolve(dir) ? "it" : paths.isAbsolute(dir) ? folder : paths.relative(process.cwd(), folder) || folder);
 
 // Refuses a folder a run would write to through a link that can lead it
-// elsewhere, with musicfit's rule and in its words. A project or an archive
-// can bring a link, which git, tar and unzip make as this user, and through
-// it a run would write, and take away the files of an earlier run, wherever
-// it leads, with no --out given too, where the link has the name of the
-// folder a run makes. So no folder is written to through a link at its own
-// name, nor through one on its way that is in the folder easycaptionkit runs
-// in and leads out of it, nor through one another user put there. Any other
-// link on the way is the system's or the user's own, as /tmp is on a Mac.
-// One that leads nowhere is writable()'s to name.
-function noLink(dir) {
-  const target = path.resolve(dir);
-  const within = (at, folder) => at === folder || at.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep);
-  const refused = (why) => new Error(`Cannot write to ${dir}: ${why}: give the folder itself as --out`);
-  for (let at = target; path.dirname(at) !== at; at = path.dirname(at)) {
-    let s;
-    let home;
-    let to;
-    try {
-      s = fs.lstatSync(at, { throwIfNoEntry: false });
-      if (!s || !s.isSymbolicLink()) continue;
-      home = at === target ? "" : fs.realpathSync.native(path.dirname(at));
-      to = at === target ? "" : fs.realpathSync.native(at);
-    } catch {
-      continue;
-    }
-    if (at === target) throw refused("it is a link, and easycaptionkit writes to no folder through one");
-    const here = fs.realpathSync.native(process.cwd());
-    if (within(home, here) && !within(to, here)) throw refused(`${onWay(dir, at)}, on its way, is a link that leads out of the folder easycaptionkit runs in`);
-    if (!rightful(s, home)) throw refused(`${onWay(dir, at)}, on its way, is a link another user made`);
-  }
+// elsewhere (links.js); `files` are those the run was given. In 0.2.0 and
+// before, a run went through any, with no --out given too, where a link had
+// the name of the folder a run makes.
+function noLink(dir, files = []) {
+  const why = throughLink(dir, { kit: "easycaptionkit", files: files.filter(Boolean) });
+  if (why) throw new Error(`Cannot write to ${dir}: ${why}`);
 }
 
 // The folder can be made and written, checked before any work: the
@@ -98,8 +64,8 @@ function noLink(dir) {
 // longer than the disk takes, where making the folder would fail at the end
 // of the work. (`paths`, `exists` and `lstat` stand in for Windows in the
 // tests.)
-function writable(dir, { paths = path, exists = fs.existsSync, lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false }) } = {}) {
-  noLink(dir);
+function writable(dir, { files = [], paths = path, exists = fs.existsSync, lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false }) } = {}) {
+  noLink(dir, files);
   let at = paths.resolve(dir);
   while (!exists(at)) {
     let s = null;
@@ -718,11 +684,11 @@ function watchExit() {
 // says which process owns it. If the run is stopped with Ctrl-C or a
 // kill, the programs it started, its work folder and the folders it made
 // go too, and the run ends by that signal.
-function begin(given) {
+function begin(given, files = []) {
   const dir = path.resolve(given);
   watchExit();
   // Looked at once more, as the video was read since.
-  noLink(given);
+  noLink(given, files);
   recover(dir, given);
   // The first folder mkdir made, if it made any: a failed run removes
   // what it made, up to there. One that fails as it starts, as a work
@@ -1114,7 +1080,8 @@ async function captionVideo(videoFile, options) {
   const folder = outFolder(options, `easycaptionkit-${slug(videoFile)}`, { kind: "video", file: videoFile }, options.words);
   const dir = folder.dir;
   const origin = originOf(dir, options.words);
-  writable(dir);
+  const given = [videoFile, options.words, options.brand, options.fonts];
+  writable(dir, { files: given });
   const notes = recover(path.resolve(dir), dir);
   const view = guard(dir, { video: videoFile, timeline: timelineOf(videoFile), words: options.words, brand: options.brand, fonts: options.fonts }, { options });
   const useLibass = Boolean(options.libass);
@@ -1187,7 +1154,7 @@ async function captionVideo(videoFile, options) {
   const fillAt = notes.length;
 
   await heard();
-  const run = begin(dir);
+  const run = begin(dir, given);
   try {
     const out = path.join(run.work, "captioned.mp4");
     let drawn = null;
@@ -1517,7 +1484,8 @@ async function makeSubtitles(wordsFile, options) {
   const folder = outFolder(options, `easycaptionkit-subtitles-${slug(options.video || wordsFile)}`, source, wordsFile);
   const dir = folder.dir;
   const origin = originOf(dir, wordsFile);
-  writable(dir);
+  const given = [wordsFile, options.video, options.brand, options.fonts];
+  writable(dir, { files: given });
   const notes = recover(path.resolve(dir), dir);
   const view = guard(dir, { words: wordsFile, video: options.video, brand: options.brand, fonts: options.fonts }, { subtitles: true, options });
   // The video is read with ffprobe alone, which is asked its version first;
@@ -1563,7 +1531,7 @@ async function makeSubtitles(wordsFile, options) {
   // names, as it is asked through a file in the run's work folder (see
   // look's fcMatch).
   await heard();
-  const run = begin(dir);
+  const run = begin(dir, given);
   try {
     // A font asked for by name is what this machine gives for it.
     const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight, { folder: run.work });

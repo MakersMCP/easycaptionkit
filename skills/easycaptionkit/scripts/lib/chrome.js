@@ -238,7 +238,7 @@ function socketFolder(profile) {
   const cookie = (dir) => fs.readlinkSync(path.join(dir, "SingletonCookie"));
   const real = (dir) => {
     try {
-      return fs.realpathSync(dir);
+      return fs.realpathSync.native(dir);
     } catch {
       return "";
     }

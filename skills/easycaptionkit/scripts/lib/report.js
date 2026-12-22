@@ -278,7 +278,7 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
   if (!script) return NPX;
   const real = (file) => {
     try {
-      return fs.realpathSync(file);
+      return fs.realpathSync.native(file);
     } catch {
       return path.resolve(file);
     }
