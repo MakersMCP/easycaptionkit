@@ -62,7 +62,7 @@ const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // `n` frames of `length` bytes, each starting with `header`.
 const frames = (header, length, n = 4) => Buffer.concat(Array(n).fill(Buffer.concat([Buffer.from(header), Buffer.alloc(length - header.length, 0x11)])));
 const ebml = (type) => Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80 | (7 + type.length), 0x42, 0x86, 0x81, 1, 0x42, 0x82, 0x80 | type.length]), latin(type)]);
-const packetsOf = (size, first = 0) => Buffer.concat([Buffer.alloc(first), ...Array(6).fill(Buffer.concat([Buffer.from([0x47]), Buffer.alloc(size - 1, 0xff)]))]);
+const packetsOf = (size, first = 0) => Buffer.concat([Buffer.alloc(first), ...Array(6).fill(Buffer.concat([Buffer.from([0x47, 1, 0, 0x10]), Buffer.alloc(size - 4, 0xff)]))]);
 // Bytes of no kind, as a part of a packet or a recorder's own head can be.
 const junk = (length) => Buffer.alloc(length, 0x55);
 // A start code of an MPEG video, with a few bytes of what it starts.
@@ -214,6 +214,16 @@ test("a stream whose own start lies after other bytes, as far in as ffmpeg looks
   // their own codes, or an AVS stream, whose codes are of the same form.
   const holds = Buffer.concat([code(0xb3), code(0), code(1), code(0x20), code(0xb6)]);
   for (const head of [Buffer.concat([junk(1 << 20), ts]), Buffer.concat([junk(1 << 20), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(65537), mxf]), Buffer.alloc(5000, 0x47), Buffer.concat([packet(0xe0), junk(500)]), Buffer.from([0, 0, 1, 9, 0x10, 0, 0, 1, 0x27, 0x42, 0, 0x1e, 0, 0, 1, 0x65, 0x88]), Buffer.concat([junk(9), code(0xe0), holds]), Buffer.concat([junk(9), code(0xb0), code(0xb3), code(0), code(1), code(0xb6), code(0)])]) assert.throws(() => told(head), none(file));
+  // Nor fifteen that look like packets in the middle of other bytes, nor a
+  // long page that holds a letter G at the distance of a packet, however often.
+  for (const size of [188, 192, 204]) {
+    const some = junk(300_000);
+    for (let n = 0; n < 15; n++) some.write("\x47\x01\x00\x10", 9000 + n * size, "latin1");
+    assert.throws(() => told(some), none(file), `fifteen ${size} apart`);
+    const page = Buffer.from(`<!DOCTYPE html>\n${"a page of text, ".repeat(20_000)}`);
+    for (let n = 0; n < 60; n++) page.write("Gxx1", 9000 + n * size, "latin1");
+    assert.throws(() => told(page), none(file), `a page with letters ${size} apart`);
+  }
   const line = (n) => `#EXTINF:6.0,\nhttps://example.com/G/${String(n).padStart(4, "0")}.ts?token=`;
   for (const size of [188, 192, 204]) {
     const list = `#EXTM3U\n${Array.from({ length: 20 }, (_, n) => `${line(n).padEnd(size - 1, "Gx")}\n`).join("")}`;
