@@ -13,7 +13,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
-const { track } = require("./running");
+const { track, kill } = require("./running");
 const { findProgram, programPath, placesOf, isBare, wholePath } = require("./program");
 
 const WINDOWS = process.platform === "win32";
@@ -94,9 +94,17 @@ function onPath(name, { skip = () => false } = {}) {
 const RELATIVE = "a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH";
 
 // The error for a relative path in `spec`'s setting, before any work.
-function relativeSetting(spec, value) {
+// `needs` says what the run needs and why it reads the setting.
+function relativeSetting(spec, value, needs = `easycaptionkit needs ${spec.name}`) {
   const why = `${spec.variable} is ${value}, ${RELATIVE}`;
-  return Object.assign(new Error(`easycaptionkit needs ${spec.name}, and ${why}. ${spec.advice.variable}`), { unusable: true, why });
+  return Object.assign(new Error(`${needs}, and ${why}. ${spec.advice.variable}`), { unusable: true, why });
+}
+
+// Refuses a relative path in the setting of a program that the run does not
+// start and looks for another one next to.
+function wholeSetting(spec, needs) {
+  const value = process.env[spec.variable] || "";
+  if (value && !isBare(value) && programPath(value).relative) throw relativeSetting(spec, value, needs);
 }
 
 // Whether a file, not a folder, is at a path, as Windows looks for one.
@@ -187,8 +195,14 @@ function barred(file) {
 function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = undefined } = {}) {
   return new Promise((resolve) => {
     let child;
+    // Ends it, and its pipes with it: one that hands its output on to a
+    // program that goes on running may never close them.
+    const stop = () => {
+      kill(child);
+      for (const pipe of [child.stdout, child.stderr]) if (pipe) pipe.destroy();
+    };
     try {
-      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: env || wholePath(process.env), ...(cwd ? { cwd } : {}) }));
+      child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: env || wholePath(process.env), ...(cwd ? { cwd } : {}) }), stop);
     } catch (err) {
       resolve({ err });
       return;
@@ -215,16 +229,9 @@ function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = 
         size += chunk.length;
       });
     }
-    // A program that hands its output on to one that goes on running may
-    // never close it, so the answer is not waited for past the limit.
+    // The answer is not waited for past the limit.
     timer = setTimeout(() => {
-      try {
-        child.kill("SIGKILL");
-      } catch {
-        // Gone already.
-      }
-      child.stdout.destroy();
-      child.stderr.destroy();
+      stop();
       end({ late: true });
     }, limit);
     child.on("close", (code, signal) => end({ code, signal, stdout: Buffer.concat(said.stdout).toString("utf8"), stderr: Buffer.concat(said.stderr).toString("utf8") }));
@@ -450,7 +457,10 @@ async function find(spec, limit = LIMIT) {
   if (!result.file && !result.passed && !value) result = await through(knownPlaces(spec));
   if (result.file) return result;
   if (result.passed) throw unusable(spec, result.passed.place, result.passed.words);
-  if (value) throw Object.assign(new Error(`easycaptionkit needs ${spec.name}, and ${spec.variable} names ${value}, which is not on PATH. ${spec.advice.variable}`), { unusable: true, why: `${spec.variable} names ${value}, which is not on PATH` });
+  if (value) {
+    const why = `${spec.variable} names ${value}, which is in no folder your PATH gives as a whole path`;
+    throw Object.assign(new Error(`easycaptionkit needs ${spec.name}, and ${why}. ${spec.advice.variable}`), { unusable: true, why });
+  }
   throw Object.assign(new Error(spec.none), { unusable: true, why: `no ${spec.name} was found` });
 }
 
@@ -499,4 +509,4 @@ async function probe(spec, place, args, what, limit = LIMIT) {
   throw unusable(spec, place, `failed when asked ${what} (${asked}): ${r.err ? unstartable(place.file, r.err) : happened(r)}`);
 }
 
-module.exports = { exe, enterable, onPath, quoted, happened, unstartable, find, locate, probe, startFailure, LIMIT };
+module.exports = { exe, enterable, onPath, quoted, happened, unstartable, find, locate, wholeSetting, probe, startFailure, LIMIT };

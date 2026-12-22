@@ -2,16 +2,19 @@
 
 // How long a path a run takes can be, and the names it makes. Linux takes
 // no path of 4096 bytes or more, as PATH_MAX counts the NUL that ends it.
-// What a name may be is its disk's to say: 255 bytes on ext4 and APFS, 255
+// What a name may be is its disk's to say: 255 bytes on ext4, 255
 // characters of UTF-16 on NTFS, on Linux too. So every path a run is
 // given is held, as a whole path from the folder it starts in, to what
 // leaves room for the longest path it then makes or reads inside it, and
-// every name given in it to the 255 characters no disk goes past, before
-// any work: in build(), as the parameters are taken, so a --params-once
-// file is left as it was and a dry run says what the run would. What its
-// own disk takes in a name is asked once they are taken, still before any
-// work and in a dry run too (diskRefusal). The folder a run starts in is
-// there, so no name of it is held. Until 0.2.0 each path was held to 4096
+// every name given in it to 255 characters of UTF-16, before any work: in
+// build(), as the parameters are taken, so a --params-once file is left as
+// it was and a dry run says what the run would. What the system takes in a
+// path and its own disk in a name is asked once they are taken, still
+// before any work and in a dry run too (diskRefusal). The folder a run
+// starts in is there, so no name of it is held; one that was removed since
+// is told first (startRefusal). A web address given where a file is read is
+// no path, and is told as an address whatever a part of it holds
+// (caption.js notAddresses). Until 0.2.0 each path was held to 4096
 // bytes as given: a folder of 4096 bytes was taken and its dry run said a
 // run would work, an input of 4096 bytes was said to be no such file, and
 // a folder of 4048 to 4095 bytes failed in Node's words once the run had
@@ -24,7 +27,7 @@ const { cut } = require("./params");
 
 const PATH_MOST = 4095;
 // The most characters of a name given in a path, and the most bytes of a
-// name the kit makes, which every disk but eCryptfs's then takes.
+// name the kit makes.
 const NAME_MOST = 255;
 
 // The work folder a run makes in its folder, .easycaptionkit-work-<pid>-
@@ -38,6 +41,11 @@ const WORK_NAME_MOST = ".easycaptionkit-work-".length + 10 + 1 + 8;
 // .before, or in easycaptionkit-new-99 beside it.
 const OUT_ROOM = 1 + WORK_NAME_MOST + "/fonts/".length + NAME_MOST;
 const OUT_MOST = PATH_MOST - OUT_ROOM;
+// The most a run's own names take there, the file above in the work
+// folder's .before: the room asked of the system (longForDisk), so one with
+// a lower bound than Linux's, as macOS, refuses no folder for a longer
+// font's name than the look has.
+const OWN_ROOM = 1 + WORK_NAME_MOST + "/.before/captioned.timeline.json".length;
 // A folder a run makes by default is named from the file, -2 to -99 after
 // the name where an earlier one is another file's (caption.js
 // defaultFolder).
@@ -87,9 +95,9 @@ const defaultOut = (options) => (options.command === "subtitles" ? `easycaptionk
 const AS_FILE = { most: PATH_MOST, what: "a file", why: "the most a system takes" };
 const BOUNDS = {
   file: AS_FILE,
-  brand: { most: BRAND_MOST, what: "a brand kit", why: "as a run reads brand/brand.json in it" },
-  fonts: { most: FONTS_MOST, what: "a font kit", why: "as a run reads fonts.json in it" },
-  out: { most: OUT_MOST, what: "a folder", why: `as a run makes files up to ${OUT_ROOM} bytes deeper in it` },
+  brand: { most: BRAND_MOST, own: PATH_MOST - BRAND_MOST, what: "a brand kit", why: "as a run reads brand/brand.json in it" },
+  fonts: { most: FONTS_MOST, own: PATH_MOST - FONTS_MOST, what: "a font kit", why: "as a run reads fonts.json in it" },
+  out: { most: OUT_MOST, own: OWN_ROOM, what: "a folder", why: `as a run makes files up to ${OUT_ROOM} bytes deeper in it` },
 };
 
 // The words for a path given as `label` past its bound, `n` bytes long.
@@ -103,6 +111,13 @@ const tooLong = (label, value, bound) => (bytes(value) > bound.most ? pastBound(
 // A path's label where a name of it is told: "--out", "The video's path".
 const named = (label) => `${label}${label.startsWith("The ") ? "'s path" : ""}`;
 
+// A name like https://example.com/demo.mp4.
+const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
+// Whether a web address is given where a run reads a file: a signed one can
+// hold a part longer than a disk takes in a name, and is no less an
+// address, so no name in it is told. In --out it is the name of a folder.
+const isAddress = (value, bound) => bound !== BOUNDS.out && ADDRESS.test(value);
+
 // Why the path `value` cannot be taken, or "": its whole path past its
 // bound, or a name given in it past NAME_MOST characters. `label` names it
 // as the options do: "--out", or "The video".
@@ -111,6 +126,7 @@ function refusal(label, value, bound) {
   if (early) return early;
   const whole = path.resolve(String(value));
   if (bytes(whole) > bound.most) return pastBound(label, value, bytes(whole), bound);
+  if (isAddress(value, bound)) return "";
   // A name ends at the system's own separator: on Linux and macOS a \ is
   // a letter of it.
   const name = String(value)
@@ -120,15 +136,15 @@ function refusal(label, value, bound) {
   return "";
 }
 
-// Why the disk of the path `value` does not take it, or "": a name in it
-// longer than that disk takes, or the whole path, as macOS takes none of
-// 1024 bytes. The disk is asked with lstat, which answers ENAMETOOLONG
-// where making the file would and makes nothing; a name past a folder that
-// is not there is not looked at, so each is asked for right under the
-// nearest one that is. No disk takes less than 143 bytes in a name,
-// eCryptfs's, so a shorter one is not at fault.
-const NAME_LEAST = 143;
-function longForDisk(label, value) {
+// Why the disk of the path `value` does not take it, or "": the whole path,
+// with the room a run takes in a folder (`own`), longer than the system
+// takes, as macOS takes none of 1024 bytes, or a name in it longer than that
+// disk takes. The disk is asked with lstat, which answers ENAMETOOLONG where
+// making the file would and makes nothing; a name past a folder that is not
+// there is not looked at, so each is asked for right under the nearest one
+// that is. The system answers the same for a whole path, so one as long, but
+// of names of one letter, is asked first.
+function longForDisk(label, value, { own = 0 }) {
   const past = (file) => {
     try {
       fs.lstatSync(file);
@@ -144,9 +160,11 @@ function longForDisk(label, value) {
     names.unshift(path.basename(at));
     at = path.dirname(at);
   }
+  const size = bytes(whole);
+  const rest = size + own - bytes(at);
+  if (past(`${at}${`${path.sep}a`.repeat(rest >> 1)}${"a".repeat(rest % 2)}`)) return `${named(label)} is ${size} bytes as a whole path${own ? `, ${size + own} with what a run ${own === OWN_ROOM ? "makes" : "reads"} in it` : ""}, longer than the system takes; give one with a shorter path: ${cut(value)}`;
   const name = names.find((each) => past(path.join(at, each)));
-  if (name !== undefined && bytes(name) > NAME_LEAST) return `${named(label)} holds a name of ${bytes(name)} bytes, longer than its disk takes; give one with shorter names: ${cut(name)}`;
-  return name !== undefined || past(whole) ? `${named(label)} is ${bytes(whole)} bytes as a whole path, longer than the system takes; give one with a shorter path: ${cut(value)}` : "";
+  return name === undefined ? "" : `${named(label)} holds a name of ${bytes(name)} bytes, longer than its disk takes; give one with shorter names: ${cut(name)}`;
 }
 
 // The paths of a caption or a subtitles run's options with the bound of
@@ -162,10 +180,29 @@ function pathsOf(options) {
   ].filter(([, value]) => value !== undefined);
 }
 
+// Why no run can start in the folder this one was started in, or "": it was
+// removed since, its own path is longer than the system names, or the
+// system does not give it, as macOS where the terminal has no permission
+// for the folder. A run names files from it, and ended in Node's words
+// there, with whole paths too, once its files were made, after a dry run
+// that said it would work.
+function startRefusal() {
+  try {
+    process.cwd();
+    return "";
+  } catch (err) {
+    if (err.code === "ENOENT") return "The folder easycaptionkit was started in is not there any more: run it from one that is there";
+    if (["ENOBUFS", "ERANGE", "ENAMETOOLONG"].includes(err.code)) return "The folder easycaptionkit was started in has a path longer than the system takes: run it from a folder nearer the root";
+    return `The system does not give the path of the folder easycaptionkit was started in (${err.code || err.message}): run it from another folder`;
+  }
+}
+
 // Why the paths of a caption or a subtitles run's options cannot be taken,
-// or "": one of pathsOf, or, without --out, the folder a run makes by
-// default in the folder it starts in.
+// or "": the folder the run was started in, one of pathsOf, or, without
+// --out, the folder a run makes by default in the folder it starts in.
 function pathsRefusal(options) {
+  const start = startRefusal();
+  if (start) return start;
   for (const [label, value, bound] of pathsOf(options)) {
     const why = refusal(label, value, bound);
     if (why) return why;
@@ -182,11 +219,11 @@ function pathsRefusal(options) {
 // parameters are taken, before any work and in a dry run too. A file with
 // such a name was said not to be there, and a folder failed as it was made.
 function diskRefusal(options) {
-  for (const [label, value] of pathsOf(options)) {
-    const why = longForDisk(label, value);
+  for (const [label, value, bound] of pathsOf(options)) {
+    const why = isAddress(value, bound) ? "" : longForDisk(label, value, bound);
     if (why) return why;
   }
-  return options.out === undefined ? longForDisk("The folder a run makes here by default", defaultOut(options)) : "";
+  return options.out === undefined ? longForDisk("The folder a run makes here by default", defaultOut(options), BOUNDS.out) : "";
 }
 
-module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, slug, defaultOut, tooLong, pathsRefusal, diskRefusal };
+module.exports = { PATH_MOST, NAME_MOST, WORK_NAME_MOST, OUT_ROOM, OUT_MOST, OWN_ROOM, DEFAULT_ROOM, BRAND_MOST, FONTS_MOST, BOUNDS, ADDRESS, slug, defaultOut, tooLong, pathsRefusal, diskRefusal };

@@ -58,13 +58,23 @@ const CHROME = {
   ask: process.platform !== "win32",
   // Asked its version as it is started to draw (see browserEnv()).
   startIn: () => {
-    let dir;
+    let made;
     try {
-      dir = fs.mkdtempSync(path.join(os.tmpdir(), "easycaptionkit-ask-"));
+      made = fs.mkdtempSync(path.join(tempFolder(), "easycaptionkit-ask-"));
     } catch (err) {
-      throw Object.assign(new Error(tempProblem() || `Chrome could not be asked its version: no folder could be made for it in ${os.tmpdir()} (${err.message})`), { unusable: true });
+      throw Object.assign(new Error(tempProblem() || `Chrome could not be asked its version: no folder could be made for it in ${tempFolder()} (${err.message})`), { unusable: true });
     }
-    return { env: browserEnv(), cwd: dir, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+    // A run stopped as Chrome is asked takes the folder away too.
+    const remove = (dir) => fs.rmSync(dir, { recursive: true, force: true });
+    const dir = trackFolder(made, remove);
+    return {
+      env: browserEnv(),
+      cwd: dir,
+      done: () => {
+        untrackFolder(dir);
+        remove(dir);
+      },
+    };
   },
   none: `easycaptionkit needs Chrome to draw the captions, and none was found. Install Google Chrome or Chromium, or set CHROME_PATH to one. ${LIBASS}`,
   advice: {
@@ -84,16 +94,37 @@ const CHROME = {
 // that name put there ran in its place. It starts in a folder of the run's
 // own too, never the folder the user runs the kit from, which can hold
 // files downloaded from anywhere: the profile as it draws, a folder made
-// for the asking as it is asked its version.
-const browserEnv = (more = {}) => wholePath({ ...process.env, ...more });
+// for the asking as it is asked its version. So a variable that names a
+// temporary folder from the folder the run was started in is handed as a
+// whole path.
+const browserEnv = (more = {}) => wholePath({ ...process.env, ...tempsWhole(), ...more });
+
+// The variables a temporary folder is named by, as Node's os.tmpdir() reads
+// them, in its order.
+const TEMP_NAMES = process.platform === "win32" ? ["TEMP", "TMP"] : ["TMPDIR", "TMP", "TEMP"];
+
+// A path as a whole one, or as it is where the folder it is read from was
+// removed since the run was started, so that nothing is there.
+function whole(folder) {
+  try {
+    return path.resolve(folder);
+  } catch {
+    return folder;
+  }
+}
+
+// The run's temporary folder, and each of the variables that names one from
+// the folder the run was started in, all as whole paths.
+const tempFolder = () => whole(os.tmpdir());
+const tempsWhole = () => Object.fromEntries(TEMP_NAMES.filter((name) => process.env[name] && !path.isAbsolute(process.env[name])).map((name) => [name, whole(process.env[name])]));
 
 // The Chrome a run would take, by what is at its place alone, not run, or
 // "" where there is none.
 const findChrome = () => programs.locate(CHROME);
 
-// The Chrome that answered, for the CHROME_PATH, the PATH and the folder
-// the run works with now: a run asks it once, and every Chrome it starts
-// to draw is that one. A failure is not kept, so a later call asks again.
+// The Chrome that answered, for the CHROME_PATH and the PATH the run works
+// with now: a run asks it once, and every Chrome it starts to draw is that
+// one. A failure is not kept, so a later call asks again.
 let checked = null;
 
 // The Chrome a run draws with, found and asked its version before any work,
@@ -129,8 +160,8 @@ const failed = (message, { start = false, signal = null } = {}) => Object.assign
 // sentence without its end, or "" when it is a folder this run can write:
 // TMPDIR names a folder that is not there, a file, or one that cannot be
 // written.
-function tempProblem(tmp = os.tmpdir()) {
-  const variable = process.platform === "win32" ? "TEMP" : "TMPDIR";
+function tempProblem(tmp = tempFolder()) {
+  const variable = TEMP_NAMES[0];
   let stat;
   try {
     stat = fs.statSync(tmp);
@@ -146,12 +177,21 @@ function tempProblem(tmp = os.tmpdir()) {
   return "";
 }
 
-// Chrome makes a socket in a folder under TMPDIR, and the path of a socket
-// can be only about 100 characters long, so a long TMPDIR stops Chrome at
-// start. It gets a short one then.
-function chromeTemp() {
-  const tmp = os.tmpdir();
-  if (process.platform === "win32" || tmp.length <= 60) return tmp;
+// The temporary folder Chrome is told, by TMPDIR: it makes a folder of its
+// own there for the socket of its lock, whose path can be 107 bytes long on
+// Linux and 103 on macOS, and does not start where the socket's is longer.
+// On Linux it is the profile where the socket has room there, so that all
+// Chrome leaves there goes with the profile, else the run's temporary
+// folder where it has room there, and else ".", the folder Chrome starts
+// in, which is its profile again and leaves room however long the path is.
+// The room is that of a folder's name of up to 36 letters, where Chromium's
+// own, org.chromium.Chromium.XXXXXX, has 28. Elsewhere it is the run's
+// temporary folder, and a short one where that is long.
+const fits = (folder) => Buffer.byteLength(folder) + 1 + 36 + "/SingletonSocket".length <= 107;
+function chromeTemp(profile, { platform = process.platform } = {}) {
+  const tmp = tempFolder();
+  if (platform === "linux") return fits(profile) ? profile : fits(tmp) ? tmp : ".";
+  if (platform === "win32" || tmp.length <= 60) return tmp;
   for (const dir of ["/tmp", "/var/tmp"]) {
     try {
       fs.accessSync(dir, fs.constants.W_OK);
@@ -168,7 +208,7 @@ function chromeTemp() {
 function removeProfile(profile) {
   for (const link of ["SingletonSocket", "SingletonCookie"]) {
     try {
-      const folder = path.dirname(fs.readlinkSync(path.join(profile, link)));
+      const folder = path.dirname(path.resolve(profile, fs.readlinkSync(path.join(profile, link))));
       if (/^(?:com\.google\.Chrome|org\.chromium\.Chromium|com\.microsoft\.Edge|com\.brave\.Browser)\.\w+$/.test(path.basename(folder))) fs.rmSync(folder, { recursive: true, force: true });
     } catch {
       // No link: Chrome cleaned up after itself, or never got that far.
@@ -231,7 +271,7 @@ function commandLines() {
 // Another user's stays, as the system would not let it go. On Windows,
 // where no command lines are read, they stay.
 const DAY = 24 * 3600 * 1000;
-function clearOldProfiles(tmp = os.tmpdir(), now = Date.now()) {
+function clearOldProfiles(tmp = tempFolder(), now = Date.now()) {
   if (process.platform === "win32") return;
   let names = [];
   try {
@@ -303,16 +343,17 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     throw failed(err.message, { start: true });
   }
   const refused = (err) => failed(programs.startFailure(chrome, err, "Chrome").message, { start: true });
-  const temp = chromeTemp();
   clearOldProfiles();
-  // A profile Chrome cannot have is a Chrome that cannot start.
+  // A profile Chrome cannot have is a Chrome that cannot start. Its path is
+  // whole, as Chrome starts in it.
   let made;
   try {
-    made = fs.mkdtempSync(path.join(os.tmpdir(), "easycaptionkit-chrome-"));
+    made = fs.mkdtempSync(path.join(tempFolder(), "easycaptionkit-chrome-"));
   } catch (err) {
-    throw failed(tempProblem() || `Chrome's profile could not be made in ${os.tmpdir()}: ${err.message}`, { start: true });
+    throw failed(tempProblem() || `Chrome's profile could not be made in ${tempFolder()}: ${err.message}`, { start: true });
   }
   const profile = trackFolder(made, removeProfile);
+  const temp = chromeTemp(profile);
   const drop = () => {
     untrackFolder(profile);
     try {
@@ -345,7 +386,7 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     fs.writeFileSync(path.join(profile, "Local State"), JSON.stringify({ dns_over_https: { mode: "off" } }));
   } catch (err) {
     drop();
-    throw failed(`Chrome's profile could not be made in ${os.tmpdir()}: its Local State, which turns Chrome's own DNS over HTTPS off, could not be written (${err.message})`, { start: true });
+    throw failed(`Chrome's profile could not be made in ${tempFolder()}: its Local State, which turns Chrome's own DNS over HTTPS off, could not be written (${err.message})`, { start: true });
   }
   const args = [
     "--headless=new", "--hide-scrollbars", "--mute-audio", "--no-first-run", "--no-default-browser-check",

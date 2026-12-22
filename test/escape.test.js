@@ -170,9 +170,9 @@ test("no control character, bidi control or invisible character of a name, a fon
   }
 });
 
-test("the README says what reaches no terminal and no file raw, and what 0.1.7 did", () => {
+test("the README says what reaches no terminal and no file raw", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(readme.includes("Text from outside, the words and the names of files, folders and fonts, reaches no terminal and no file the run writes with a control character or a character that does not show, such as a bidi control, a zero width character or a Unicode tag, which could clear a terminal, set its title or turn a caption around: the words leave them out and keep the letters they were written with, a name shows each as a space or a `?` on the terminal, in CAPTIONS.md and in the subtitle files, and JSON writes them as `\\u` escapes, which read back the same. A font name that holds one is no font name, and launch-film's timeline is copied with them escaped. 0.1.7 printed and wrote them as they were."));
+  assert.ok(readme.includes("Text from outside, the words and the names of files, folders and fonts, reaches no terminal and no file the run writes with a control character or a character that does not show, such as a bidi control, a zero width character or a Unicode tag, which could clear a terminal, set its title or turn a caption around: the words leave them out and keep the letters they were written with, a name shows each as a space or a `?` on the terminal, in CAPTIONS.md and in the subtitle files, and JSON writes them as `\\u` escapes, which read back the same. A font name that holds one is no font name, and launch-film's timeline is copied with them escaped."));
 });
 
 test("captions.ass, captions.vtt and captions.srt hold no control character or character that does not show from a name: the title, a NOTE, the family a Style line names and a fallback font's family, which goes in no tag then", { skip: spawnSync("fc-match", ["--version"], { stdio: "ignore" }).status !== 0 && "needs a font with Cyrillic letters, found by fontconfig" }, () => {

@@ -45,7 +45,7 @@ const FFPROBE = (ffmpeg) => ({
   names: [exe("ffprobe")],
   known: KNOWN,
   first: () => (ffmpeg ? [{ file: path.join(path.dirname(ffmpeg), exe("ffprobe")), name: "ffprobe", where: `next to ${ffmpeg}`, next: true }].filter((place) => place.file !== ffmpeg) : []),
-  none: `easycaptionkit needs ffprobe, and none was found${ffmpeg ? ` next to ${ffmpeg} or` : ""} on PATH. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.`,
+  none: `easycaptionkit needs ffprobe, and none was found ${ffmpeg ? `next to ${ffmpeg} or ` : ""}in a folder your PATH gives as a whole path. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.`,
   advice: {
     variable: `Set FFPROBE_PATH to an ffprobe that runs, or unset it and install ffmpeg, which comes with ffprobe (${INSTALL}).`,
     next: "Set FFPROBE_PATH to an ffprobe that runs.",
@@ -68,8 +68,11 @@ async function ready(limit = programs.LIMIT) {
 
 // ffprobe alone, for a run that reads a video and starts no ffmpeg: found
 // and asked as ready() does, next to the ffmpeg the run would take, which
-// is not run, so nothing at ffmpeg's path stops it.
+// is not run, so nothing at ffmpeg's path stops it. A relative path in
+// FFMPEG_PATH is refused, as ready() refuses it, where that is how ffprobe
+// is found: another ffprobe was taken there without a word.
 async function readyProbe(limit = programs.LIMIT) {
+  if (!process.env.FFPROBE_PATH) programs.wholeSetting(FFMPEG, "easycaptionkit needs ffprobe, which it looks for next to ffmpeg");
   const ffprobe = await programs.find(FFPROBE(programs.locate(FFMPEG)), limit);
   return { ffprobe: ffprobe.file, places: { ffprobe: ffprobe.place } };
 }

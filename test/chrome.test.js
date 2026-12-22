@@ -116,6 +116,78 @@ test("a profile that cannot be given its Local State, as on a full disk, starts 
   assert.deepEqual(fs.readdirSync(tmp), [], "the profile stayed");
 });
 
+// Chrome makes a socket in its temporary folder, whose path takes 107 bytes
+// on Linux, and starts in its profile, not in the folder the run was started
+// in, from which a relative TMPDIR, TMP or TEMP names one.
+test("Chrome on Linux is told its profile as its temporary folder where its socket has room there, else the run's temporary folder, else the folder it starts in, and elsewhere the run's, or a short one", { skip }, () => {
+  const { chromeTemp } = require(CHROME_JS);
+  const saved = process.env.TMPDIR;
+  const told = (tmp, profile, platform = "linux") => {
+    process.env.TMPDIR = tmp;
+    return chromeTemp(profile, { platform });
+  };
+  const of = (bytes) => `/${"é".repeat(Math.floor((bytes - 1) / 2))}${(bytes - 1) % 2 ? "x" : ""}`;
+  try {
+    for (const bytes of [54, 55]) assert.equal(Buffer.byteLength(of(bytes)), bytes);
+    assert.equal(told("/t", of(54)), of(54));
+    assert.equal(told("/t", of(55)), "/t");
+    assert.equal(told(of(54), of(83)), of(54));
+    assert.equal(told(of(55), of(84)), ".");
+    assert.equal(told(`/${"x".repeat(59)}`, "/unread", "darwin"), `/${"x".repeat(59)}`);
+    assert.equal(told(`/${"x".repeat(60)}`, "/unread", "darwin"), "/tmp");
+  } finally {
+    if (saved === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = saved;
+  }
+});
+
+test("a relative TMPDIR, TMP or TEMP reaches Chrome as a whole path, as it is asked its version and as it starts, and its profile is one folder, by its whole path, in which it starts", { skip }, () => {
+  const { folder, chrome } = standIn("relative-temp");
+  // The stand-in writes down what it is told, in the folder of its files.
+  fs.writeFileSync(chrome, `#!/bin/sh\nname=drew\n[ "$1" = --version ] && name=asked\nprintf '%s\\n' "$TMPDIR" "$TMP" "$TEMP" "$(pwd -P)" "$@" > ${h.sq(folder)}/$name\n[ "$1" = --version ] && echo 'Chromium 140.0.0.0'\nexit 1\n`.replace("exit 1", '[ "$1" = --version ]'), { mode: 0o755 });
+  const start = path.join(folder, "start", "in");
+  fs.mkdirSync(start, { recursive: true });
+  fs.mkdirSync(path.join(folder, "start", "tmp"));
+  const script = `require(${JSON.stringify(CHROME_JS)}).launch({ width: 320, height: 240 }).then(() => console.log("started"), (err) => console.log(err.message));`;
+  const r = spawnSync(process.execPath, ["-e", script], { cwd: start, encoding: "utf8", timeout: 60_000, env: { ...process.env, TMPDIR: "../tmp", TMP: "./of its own", TEMP: folder, CHROME_PATH: chrome } });
+  assert.equal(r.stdout, "Chrome stopped (exit 1)\n", r.stderr);
+  const real = fs.realpathSync(folder);
+  const tmp = path.join(folder, "start", "tmp");
+  const told = (name) => fs.readFileSync(path.join(folder, name), "utf8").split("\n");
+  const [askedTemp, ...asked] = told("asked");
+  assert.equal(askedTemp, tmp);
+  assert.deepEqual(asked.slice(0, 2), [path.join(start, "of its own"), folder]);
+  assert.ok(path.basename(asked[2]).startsWith("easycaptionkit-ask-"), asked[2]);
+  const drew = told("drew");
+  const profile = drew.find((line) => line.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+  assert.equal(path.dirname(profile), tmp);
+  assert.equal(drew[3], path.join(real, path.relative(folder, profile)));
+  assert.deepEqual(drew.slice(1, 3), [path.join(start, "of its own"), folder]);
+  // Its temporary folder, by the rule above, is a whole path or the one it starts in.
+  assert.ok([profile, tmp, "."].includes(drew[0]), drew[0]);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+  assert.deepEqual(fs.readdirSync(start), []);
+});
+
+test("a run stopped as Chrome is asked its version leaves no folder of the asking in the temporary folder", { skip: skip || (!h.hasFfmpeg && "needs ffmpeg") }, async () => {
+  const { spawn } = require("node:child_process");
+  const video = h.video({ width: 320, height: 240, seconds: 1, sound: "none" });
+  const words = h.write("stopped-asking.json", { words: h.evenWords("one two", { start: 0.1, each: 0.2, gap: 0.05 }) });
+  await Promise.all(["SIGINT", "SIGTERM", "SIGHUP"].map(async (signal) => {
+    const { folder, chrome, tmp } = standIn(`stopped-asking-${signal}`);
+    const asked = path.join(folder, "asked");
+    fs.writeFileSync(chrome, `#!/bin/sh\necho asked > ${h.sq(asked)}\nexec sleep 60\n`, { mode: 0o755 });
+    const child = spawn(process.execPath, [h.CLI, video, "--words", words, "--out", path.join(folder, "out")], { env: { ...process.env, TMPDIR: tmp, CHROME_PATH: chrome }, stdio: "ignore" });
+    const ended = new Promise((resolve) => child.once("exit", (code, by) => resolve(by)));
+    for (let waited = 0; waited < 30_000 && !fs.existsSync(asked); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(fs.readdirSync(tmp).length, 1, "Chrome is asked in a folder of its own");
+    child.kill(signal);
+    assert.equal(await ended, signal);
+    assert.deepEqual(fs.readdirSync(tmp), [], signal);
+    assert.equal(fs.existsSync(path.join(folder, "out")), false);
+  }));
+});
+
 test("Chrome starts with a resolver rule that fails every name and address it would reach, 127.0.0.1 too, where a proxy that a Chrome policy names may listen, and its requests still go to the kit's proxy", { skip }, async () => {
   const { args } = await started("rule-chrome");
   // Leaving 127.0.0.1 out of the rule let Chrome 155 hand its own requests to a proxy on 127.0.0.1 that a Chrome

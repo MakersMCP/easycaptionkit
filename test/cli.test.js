@@ -175,7 +175,7 @@ test("a dry run checks every option and reads, writes and starts nothing", () =>
   const r = run(["no-such-video.mp4", "--words", "no-such-words.json", "--for", "youtube", "--size", "20", "--max-chars", "80", "--lines", "3", "--out", out, "--dry-run"], { env: { ...process.env, FFMPEG_PATH: "/nonexistent/ffmpeg", CHROME_PATH: "/nonexistent/chrome" } });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /Would caption no-such-video\.mp4/);
-  assert.match(r.stdout, /Nothing was read or written/);
+  assert.ok(r.stdout.endsWith("\nNo video or words were read, and nothing was written: this was a dry run.\n"), r.stdout);
   assert.equal(fs.existsSync(out), false);
   const j = run(["subtitles", "w.json", "--dry-run", "--json"]);
   assert.equal(j.status, 0);
@@ -298,7 +298,7 @@ test("files that are not there, a folder that cannot be written, a link to nowhe
   assert.equal(folderFfmpeg.stderr, `easycaptionkit: easycaptionkit needs ffmpeg, and FFMPEG_PATH points to ${dir}, which is a folder. ${ADVICE.FFMPEG_PATH}\n`);
   if (hasFfmpeg) {
     const noProbe = run([__filename, "--words", words, "--out", path.join(dir, "cli-c")], { env: { ...process.env, FFPROBE_PATH: "ffprobe-of-no-one" } });
-    assert.equal(noProbe.stderr, `easycaptionkit: easycaptionkit needs ffprobe, and FFPROBE_PATH names ffprobe-of-no-one, which is not on PATH. ${ADVICE.FFPROBE_PATH}\n`);
+    assert.equal(noProbe.stderr, `easycaptionkit: easycaptionkit needs ffprobe, and FFPROBE_PATH names ffprobe-of-no-one, which is in no folder your PATH gives as a whole path. ${ADVICE.FFPROBE_PATH}\n`);
   }
   if (process.platform !== "win32" && hasFfmpeg) {
     const which = (name) => require("node:child_process").spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
@@ -1978,11 +1978,11 @@ test("one word says so in the singular, and a file name with a line break stays 
   assert.match(gone.stderr, /^easycaptionkit: Cannot read .*gone \]0;title \.mp4: no such file\n$/);
   const json = run([path.join(dir, "gone\n.mp4"), "--words", name, "--json"]);
   assert.match(JSON.parse(json.stdout).error, /gone\n\.mp4: no such file$/);
-  const forged = run(["clip\nNothing was read or written: this was a dry run.\u001b[31m\u009b31m.mp4", "--words", name, "--brand", "kit\u001b]0;x\u0007", "--dry-run"]);
+  const forged = run(["clip\nNo video or words were read, and nothing was written: this was a dry run.\u001b[31m\u009b31m.mp4", "--words", name, "--brand", "kit\u001b]0;x\u0007", "--dry-run"]);
   assert.equal(forged.status, 0, forged.stderr);
   assert.doesNotMatch(forged.stdout, /[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/);
-  assert.match(forged.stdout, /^Would caption clip Nothing was read or written: this was a dry run\. \[31m \d*m?\.mp4 with the words in /);
-  assert.equal(forged.stdout.split("\n").filter((line) => line === "Nothing was read or written: this was a dry run.").length, 1);
+  assert.match(forged.stdout, /^Would caption clip No video or words were read, and nothing was written: this was a dry run\. \[31m \d*m?\.mp4 with the words in /);
+  assert.equal(forged.stdout.split("\n").filter((line) => line === "No video or words were read, and nothing was written: this was a dry run.").length, 1);
 });
 
 test("CAPTIONS.md names the font the captions were drawn with: the first of the list this machine has, the ones that filled in, or libass's by name", () => {
@@ -2752,7 +2752,7 @@ test("the workflows run the tests on Ubuntu 22.04's ffmpeg 4.4, on Ubuntu 24.04'
 
 test("the help says when a run stops before any work, and names every variable the kit reads", () => {
   const help = run(["--help"]).stdout;
-  assert.match(help.replace(/\s+/g, " "), /Set FFMPEG_PATH and CHROME_PATH to pick them, and FFPROBE_PATH for an ffprobe that is not next to ffmpeg or on PATH\./);
+  assert.match(help.replace(/\s+/g, " "), /Set FFMPEG_PATH and CHROME_PATH to pick them, each as a whole path or a name on PATH, and FFPROBE_PATH for an ffprobe that is not next to ffmpeg or on PATH\./);
   // As the help wraps it.
   const said = help.replace(/\s+/g, " ");
   assert.match(said, /A subtitles run also stops at a folder that holds the captioned video of an earlier run\./);

@@ -1297,6 +1297,33 @@ test("a stopped run ends its ffmpeg and Chrome and leaves no Chrome profile; Chr
   assert.deepEqual(fs.readdirSync(tmp).filter((n) => n.startsWith("easycaptionkit-chrome-")), []);
 });
 
+// Chrome starts in its profile, so a relative TMPDIR named another folder
+// there: a run could not start, or left Chrome's profiles behind for good.
+test("a run draws with a relative TMPDIR and with one of any length, whole or relative, and leaves nothing in it or beside it", { skip: skip || (process.platform !== "linux" && "the paths here are Linux's") }, async () => {
+  const { spawn } = require("node:child_process");
+  const video = h.video({ width: 360, height: 640, seconds: 1 });
+  const words = h.write("temps.json", { words: h.evenWords("drawn anywhere", { start: 0.1, each: 0.3, gap: 0.05 }) });
+  const deep = Array(12).fill("d".repeat(250)).join("/");
+  const cases = { near: "./tmp", up: "../tmp", farther: `../${deep}`, whole: null };
+  await Promise.all(Object.entries(cases).map(async ([name, given]) => {
+    const folder = path.join(h.dir, `temps-${name}`);
+    const start = path.join(folder, "start");
+    const tmp = given ? path.resolve(start, given) : path.join(folder, deep);
+    fs.mkdirSync(start, { recursive: true });
+    fs.mkdirSync(tmp, { recursive: true });
+    const listed = () => fs.readdirSync(folder, { recursive: true }).sort();
+    const before = listed();
+    const to = path.join(h.dir, `temps-${name}-out`);
+    let err = "";
+    const child = spawn(process.execPath, [h.CLI, video, "--words", words, "--out", to], { cwd: start, env: { ...process.env, TMPDIR: given || tmp }, stdio: ["ignore", "ignore", "pipe"] });
+    child.stderr.on("data", (d) => (err += d));
+    const code = await new Promise((resolve) => child.once("close", resolve));
+    assert.equal(code, 0, `${name}: ${err}`);
+    assert.ok(fs.existsSync(path.join(to, "captioned.mp4")), name);
+    assert.deepEqual(listed(), before, name);
+  }));
+});
+
 // The processes whose command line names `text`, as an ffmpeg names the
 // file it writes and Chrome its profile.
 function holding(text) {

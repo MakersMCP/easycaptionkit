@@ -25,7 +25,7 @@ const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll } = require("./running");
-const { slug, NAME_MOST } = require("./paths");
+const { slug, NAME_MOST, ADDRESS } = require("./paths");
 const version = require("./version");
 
 const TOOL = `easycaptionkit ${version}`;
@@ -88,7 +88,6 @@ function mustExist(file, what) {
 // download of the address is not, so the refusal names the kit. `inputs`
 // are { video, words, brand, fonts }, in the order they are told; a dry
 // run tells them too, from their names and whether a file has one.
-const ADDRESS = /^[a-z][a-z0-9+.-]*:\/\//i;
 const KIT_OF = { brand: ["--brand", "an easybrandkit folder or its brand.json", "easybrandkit"], fonts: ["--fonts", "an easyfontkit folder or its fonts.css", "easyfontkit"] };
 function notAddresses(inputs) {
   for (const [role, name] of Object.entries(inputs)) {
@@ -1039,7 +1038,14 @@ async function captionVideo(videoFile, options) {
   // said, ffmpeg's first.
   const chrome = useLibass ? null : chromeReady();
   if (chrome) chrome.catch(() => {});
-  const tools = await ffmpeg.ready();
+  let tools;
+  try {
+    tools = await ffmpeg.ready();
+  } catch (err) {
+    // A Chrome slow to answer is not waited for.
+    stopAll();
+    throw err;
+  }
   if (chrome) await chrome;
   const bins = { ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe, places: tools.places };
   const [video, caps] = await Promise.all([ffmpeg.readVideo(videoFile, bins), ffmpeg.capabilities(bins, tools.version)]);

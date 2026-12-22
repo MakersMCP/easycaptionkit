@@ -305,9 +305,9 @@ test("an ffmpeg, ffprobe or Chrome that cannot be started or does not answer as 
   });
   await t.test("a name that is not on PATH", () => {
     assert.ok(!has("no-program-by-this-name"));
-    refused({ FFMPEG_PATH: "no-program-by-this-name" }, [clip, "--words", words, "--libass"], `easycaptionkit needs ffmpeg, and FFMPEG_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFMPEG_PATH}`);
-    refused({ FFPROBE_PATH: "no-program-by-this-name" }, ["subtitles", words, "--video", clip], `easycaptionkit needs ffprobe, and FFPROBE_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.FFPROBE_PATH}`);
-    refused({ CHROME_PATH: "no-program-by-this-name" }, [clip, "--words", words], `easycaptionkit needs Chrome, and CHROME_PATH names no-program-by-this-name, which is not on PATH. ${ADVICE.CHROME_PATH}`);
+    refused({ FFMPEG_PATH: "no-program-by-this-name" }, [clip, "--words", words, "--libass"], `easycaptionkit needs ffmpeg, and FFMPEG_PATH names no-program-by-this-name, which is in no folder your PATH gives as a whole path. ${ADVICE.FFMPEG_PATH}`);
+    refused({ FFPROBE_PATH: "no-program-by-this-name" }, ["subtitles", words, "--video", clip], `easycaptionkit needs ffprobe, and FFPROBE_PATH names no-program-by-this-name, which is in no folder your PATH gives as a whole path. ${ADVICE.FFPROBE_PATH}`);
+    refused({ CHROME_PATH: "no-program-by-this-name" }, [clip, "--words", words], `easycaptionkit needs Chrome, and CHROME_PATH names no-program-by-this-name, which is in no folder your PATH gives as a whole path. ${ADVICE.CHROME_PATH}`);
   });
   await t.test("a name found on PATH that is not the program asked for", { skip: notOnPath }, () => {
     const PATH = `${at("failing")}${path.delimiter}${base.PATH}`;
@@ -393,8 +393,8 @@ test("with no program by its names on PATH or where package managers put it, a r
     process.env.PATH = empty;
     for (const name of ["FFMPEG_PATH", "FFPROBE_PATH", "CHROME_PATH"]) delete process.env[name];
     await assert.rejects(programs.find({ ...FFMPEG, known: [] }), { message: `easycaptionkit needs ffmpeg, and none was found. Install it (${INSTALL}) or set FFMPEG_PATH to one.`, why: "no ffmpeg was found" });
-    await assert.rejects(programs.find({ ...FFPROBE(path.join(empty, "ffmpeg")), known: [] }), { message: `easycaptionkit needs ffprobe, and none was found next to ${path.join(empty, "ffmpeg")} or on PATH. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.` });
-    await assert.rejects(programs.find({ ...FFPROBE(""), known: [] }), { message: `easycaptionkit needs ffprobe, and none was found on PATH. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.` });
+    await assert.rejects(programs.find({ ...FFPROBE(path.join(empty, "ffmpeg")), known: [] }), { message: `easycaptionkit needs ffprobe, and none was found next to ${path.join(empty, "ffmpeg")} or in a folder your PATH gives as a whole path. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.` });
+    await assert.rejects(programs.find({ ...FFPROBE(""), known: [] }), { message: `easycaptionkit needs ffprobe, and none was found in a folder your PATH gives as a whole path. Install ffmpeg, which comes with ffprobe (${INSTALL}), or set FFPROBE_PATH to one.` });
     if (linux) await assert.rejects(programs.find(CHROME), { message: `easycaptionkit needs Chrome to draw the captions, and none was found. Install Google Chrome or Chromium, or set CHROME_PATH to one. ${LIBASS}`, why: "no Chrome was found" });
   } finally {
     for (const [name, value] of Object.entries(saved)) {
@@ -439,6 +439,45 @@ test("an ffmpeg, ffprobe or Chrome that gives no answer in time when asked its v
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
+  }
+});
+
+// A run asks Chrome its version while it asks ffmpeg: one that ffmpeg stopped
+// went on to the end of Chrome's answer, 120 s at most.
+test("a run that an ffmpeg stops waits for no answer of a slow Chrome, and leaves none running and no folder of the asking", { skip: !posix && "the stand-ins are shell scripts" }, () => {
+  const folder = path.join(dir, "slow-chrome");
+  const tmp = path.join(folder, "tmp");
+  fs.mkdirSync(tmp, { recursive: true });
+  const chrome = path.join(folder, "chrome");
+  const ended = path.join(folder, "ended");
+  fs.writeFileSync(chrome, `#!/bin/sh\nsleep 20\necho ended > ${sq(ended)}\necho "Google Chrome 999.0.0.0"\n`, { mode: 0o755 });
+  const clip = write("slow-chrome.mp4", "");
+  const words = write("slow-chrome.json", { words: evenWords("one two") });
+  const began = Date.now();
+  const r = run([clip, "--words", words, "--out", path.join(folder, "out")], { env: { ...base, TMPDIR: tmp, CHROME_PATH: chrome, FFMPEG_PATH: path.join(folder, "no-ffmpeg") } });
+  const took = Date.now() - began;
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /^easycaptionkit: easycaptionkit needs ffmpeg, and FFMPEG_PATH points to /);
+  assert.ok(took < 10_000, `${took} ms`);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+  assert.equal(fs.existsSync(ended), false);
+});
+
+// A subtitles run with a video takes the ffprobe next to the ffmpeg of
+// FFMPEG_PATH: a relative path there was passed over, and another ffprobe
+// taken, without a word.
+test("a relative path in FFMPEG_PATH is refused by a subtitles run too, which looks for ffprobe next to it, but where FFPROBE_PATH names ffprobe itself or the run reads no video", { skip: !hasFfmpeg && "needs ffmpeg" }, () => {
+  const folder = path.join(dir, "relative-ffmpeg");
+  fs.mkdirSync(folder, { recursive: true });
+  const clip = video({ width: 320, height: 240, seconds: 1, sound: "none" });
+  const words = write("relative-ffmpeg.json", { words: evenWords("one two", { start: 0.1, each: 0.2, gap: 0.05 }) });
+  const subtitles = (out, more, env) => run(["subtitles", words, ...more, "--out", path.join(folder, out)], { cwd: folder, env: { ...base, FFMPEG_PATH: "./tools/ffmpeg", ...env } });
+  const refused = subtitles("a", ["--video", clip], {});
+  assert.equal(refused.stderr, `easycaptionkit: easycaptionkit needs ffprobe, which it looks for next to ffmpeg, and FFMPEG_PATH is ./tools/ffmpeg, a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH. ${ADVICE.FFMPEG_PATH}\n`);
+  assert.equal(refused.status, 1);
+  for (const [out, more, env] of [["b", ["--video", clip], { FFPROBE_PATH: real("ffprobe") }], ["c", [], {}]]) {
+    const taken = subtitles(out, more, env);
+    assert.equal(taken.status, 0, taken.stderr);
   }
 });
 

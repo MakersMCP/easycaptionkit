@@ -447,10 +447,10 @@ function inKit(dir, given) {
   const rel = path.relative(dir, full);
   if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   const name = rel.split(path.sep).join("/");
-  // A path no disk takes, longer than PATH_MOST bytes, with a name past
-  // NAME_MOST characters or with one its own disk says is too long, names
-  // no file, which a fonts.css can do: there is none, as for a file that is
-  // not there, where the lookup failed in Node's words.
+  // A path longer than PATH_MOST bytes, with a name past NAME_MOST
+  // characters or with one its own disk says is too long, names no file,
+  // which a fonts.css can do: there is none, as for a file that is not
+  // there, where the lookup failed in Node's words.
   if (Buffer.byteLength(full) > PATH_MOST || rel.split(path.sep).some((part) => part.length > NAME_MOST)) return { file: "", name };
   let at = dir;
   for (const part of rel.split(path.sep)) {

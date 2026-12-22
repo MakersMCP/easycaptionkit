@@ -2,9 +2,8 @@
 
 // The paths a run takes, held as whole paths from the folder it starts in
 // to what leaves room for what it makes or reads in them, and every name
-// given in them to the 255 characters any disk takes and to what its own
-// disk takes, before any work (lib/paths.js): --out to 3792
-// bytes, as a run makes files up to 303 bytes deeper in it; the folder it
+// given in them to 255 characters and to what its own disk takes, before
+// any work (lib/paths.js): --out to 3792 bytes, as a run makes files up to 303 bytes deeper in it; the folder it
 // makes by default to 3789, for -2 to -99 after its name; --brand to 4078
 // and --fonts to 4084, as a run reads brand/brand.json and fonts.json in
 // them; the video and the words to 4095. Past a bound a value is refused
@@ -22,7 +21,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
 const h = require("./helpers");
-const { OUT_MOST, BRAND_MOST, FONTS_MOST, PATH_MOST, DEFAULT_ROOM, OUT_ROOM } = require("../skills/easycaptionkit/scripts/lib/paths");
+const { OUT_MOST, BRAND_MOST, FONTS_MOST, PATH_MOST, DEFAULT_ROOM, OUT_ROOM, OWN_ROOM } = require("../skills/easycaptionkit/scripts/lib/paths");
 
 const posix = process.platform !== "win32";
 const bytes = (text) => Buffer.byteLength(text);
@@ -181,6 +180,80 @@ test("a name of 256 characters in a path is refused as the parameters are taken,
   both({ video: short.video, words: path.join(h.dir, lettersOf(256)) }, longName("--words", lettersOf(256)));
 });
 
+// A signed address holds a part longer than a disk takes in a name, and was
+// told as such a name, where one with short parts was told as an address.
+test("a web address given where a run reads a file is told as an address, however long a part of it, a dry run too, and one given as --out is a folder like any other", () => {
+  const signed = `https://bucket.s3.amazonaws.com/demo.mp4?X-Amz-Signature=${"0123456789abcdef".repeat(16)}`;
+  assert.ok(signed.length - "https://bucket.s3.amazonaws.com/".length > 255);
+  const cwd = path.join(h.dir, "addresses");
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, "v.mp4"), "");
+  fs.writeFileSync(path.join(cwd, "w.json"), "{}");
+  const caption = { video: "v.mp4", words: "w.json" };
+  const first = `Cannot read ${signed}: easycaptionkit reads files, not addresses, so download it first`;
+  const kit = (flag, what, name) => `Cannot read ${signed}: ${flag} takes ${what}, so make one from that site with ${name} first`;
+  for (const [params, said] of [
+    [{ ...caption, video: signed }, first],
+    [{ ...caption, words: signed }, first],
+    [{ ...caption, brand: signed }, kit("--brand", "an easybrandkit folder or its brand.json", "easybrandkit")],
+    [{ ...caption, fonts: signed }, kit("--fonts", "an easyfontkit folder or its fonts.css", "easyfontkit")],
+    [{ command: "subtitles", words: signed }, first],
+    [{ command: "subtitles", words: "w.json", video: signed }, first],
+  ]) {
+    for (const dry of [true, false]) {
+      const r = h.run(flagsOf(params).filter((arg) => dry || arg !== "--dry-run"), { cwd });
+      assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: ${said}\n`], `${JSON.stringify(params).slice(0, 80)} ${dry}`);
+    }
+  }
+  const name = signed.split("/").pop();
+  both({ ...caption, out: signed }, longName("--out", name), cwd);
+  assert.deepEqual(fs.readdirSync(cwd).sort(), ["v.mp4", "w.json"]);
+});
+
+// A run names its files from the folder it was started in. With that folder
+// gone, 0.1.7 said in a dry run that it would work, and ended in Node's
+// words once its files were made, "ENOENT: no such file or directory, uv_cwd".
+test("a run started in a folder that is not there any more, or whose own path is longer than the system names, is refused in words that say so, a dry run too, with whole paths and a --params-once file left as it was", { skip: !posix && "a folder a process runs in stays on Windows" }, () => {
+  const inputs = { video: h.write("gone.mp4", ""), words: h.write("gone.json", "{}"), out: path.join(h.dir, "gone-out") };
+  const said = "The folder easycaptionkit was started in is not there any more: run it from one that is there";
+  const from = (argv) => {
+    const folder = path.join(h.dir, "gone-start");
+    fs.mkdirSync(folder);
+    return spawnSync("/bin/sh", ["-c", 'cd "$1" && rmdir "$1" && shift && exec "$@"', "sh", folder, process.execPath, h.CLI, ...argv], { encoding: "utf8", timeout: 60_000 });
+  };
+  for (const dry of [true, false]) {
+    const flags = from(flagsOf(inputs).filter((arg) => dry || arg !== "--dry-run"));
+    assert.deepEqual([flags.status, flags.stderr.split("\n")[0], JSON.parse(flags.stdout)], [2, `easycaptionkit: ${said}`, { ok: false, error: said }]);
+    const file = h.write("gone-params.json", { ...inputs, "dry-run": dry });
+    const once = from(["--params-once", file]);
+    assert.deepEqual([once.status, once.stderr, fs.existsSync(file)], [2, `easycaptionkit: ${said}, and ${file} was left as it was\n`, true]);
+  }
+  assert.equal(from(["styles"]).status, 0);
+  // As macOS answers in a folder the terminal has no permission for.
+  const kept = h.write("kept.js", 'process.cwd = () => { throw Object.assign(new Error("EPERM: operation not permitted, uv_cwd"), { code: "EPERM" }); };\n');
+  const r = spawnSync(process.execPath, ["--require", kept, h.CLI, ...flagsOf(inputs)], { encoding: "utf8", timeout: 60_000 });
+  assert.deepEqual([r.status, r.stderr.split("\n")[0]], [2, "easycaptionkit: The system does not give the path of the folder easycaptionkit was started in (EPERM): run it from another folder"]);
+  // Folders entered one at a time, as no path names the last one, and
+  // removed by rm, which walks down the same way.
+  if (process.platform !== "linux") return;
+  const root = path.join(h.dir, "past-start");
+  fs.mkdirSync(root);
+  const here = process.cwd();
+  try {
+    process.chdir(root);
+    for (let at = 0; at < 20; at++) {
+      fs.mkdirSync("d".repeat(250));
+      process.chdir("d".repeat(250));
+    }
+    const r = spawnSync(process.execPath, [h.CLI, ...flagsOf(inputs)], { encoding: "utf8", timeout: 60_000 });
+    assert.deepEqual([r.status, r.stderr.split("\n")[0]], [2, "easycaptionkit: The folder easycaptionkit was started in has a path longer than the system takes: run it from a folder nearer the root"]);
+  } finally {
+    process.chdir(here);
+    spawnSync("rm", ["-rf", root]);
+  }
+  assert.equal(fs.existsSync(inputs.out), false);
+});
+
 test("a name its own disk does not take, here of 256 bytes, is told before any work, a dry run too, where the folder it goes in is there and where it is not, and no folder is made", { skip: takes(h.dir, nameOf(256)) && "the disk of the temp folder takes a name of 256 bytes" }, () => {
   const root = path.join(h.dir, "own-disk");
   fs.mkdirSync(root);
@@ -207,6 +280,40 @@ test("a name its own disk does not take, here of 256 bytes, is told before any w
     }
   }
   assert.deepEqual(fs.readdirSync(root), []);
+});
+
+// macOS takes no path of 1024 bytes, however short its names. Below a folder
+// so deep that a name of 250 bytes, which its disk takes, makes the path
+// longer, that name was told as longer than its disk takes, and a folder that
+// left no room for what a run makes in it failed once the work was under way.
+test("a path longer than the system takes as a whole one, with what a run makes in a folder, as macOS takes none of 1024 bytes, is told as that and never as a name in it, before any work", () => {
+  const root = path.join(h.dir, "mac-paths");
+  const mac = path.join(root, "mac.js");
+  const folder = deep(root, 800);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(mac, `"use strict";
+const fs = require("node:fs");
+const real = { lstatSync: fs.lstatSync, statSync: fs.statSync, mkdirSync: fs.mkdirSync };
+for (const name of Object.keys(real)) fs[name] = (file, ...rest) => {
+  if (Buffer.byteLength(String(file)) > 1023) throw Object.assign(new Error("ENAMETOOLONG: name too long"), { code: "ENAMETOOLONG", syscall: name });
+  return real[name](file, ...rest);
+};
+`);
+  const run = (argv) => spawnSync(process.execPath, ["--require", mac, h.CLI, ...argv], { cwd: root, env: { ...process.env, FFMPEG_PATH: path.join(root, "no-ffmpeg") }, encoding: "utf8", timeout: 60_000 });
+  const at = (size, end = "") => path.join(folder, `${"n".repeat(size - 801 - end.length)}${end}`);
+  const told = (label, value, size, room = "") => `easycaptionkit: ${label} is ${size} bytes as a whole path${room}, longer than the system takes; give one with a shorter path: ${cutOf(value)}`;
+  assert.equal(OWN_ROOM, 73);
+  for (const size of [1051, 1024]) {
+    const video = run([at(size, ".mp4"), "--words", "words.json"]);
+    assert.deepEqual([video.status, video.stderr.split("\n")[0]], [1, told("The video's path", at(size, ".mp4"), size)]);
+    const past = size - OWN_ROOM;
+    const out = run(["film.mp4", "--words", "words.json", "--out", at(past)]);
+    assert.deepEqual([out.status, out.stderr.split("\n")[0]], [1, told("--out", at(past), past, `, ${size} with what a run makes in it`)]);
+  }
+  const fits = run([at(1023, ".mp4"), "--words", "words.json"]);
+  assert.equal(fits.status, 1, fits.stderr);
+  assert.doesNotMatch(fits.stderr, /longer than|ENAMETOOLONG/);
+  assert.deepEqual(fs.readdirSync(folder), []);
 });
 
 test("on an NTFS disk, which takes 255 characters in a name on Linux too, a run started in a folder named in 99 Japanese letters takes names of 255 characters in every path, as with 0.1.7", { skip: NO_NTFS }, (t) => {
@@ -298,12 +405,13 @@ test("a run of a video and words at paths of exactly 4095 bytes goes ahead, and 
   assert.deepEqual(fs.readdirSync(out).sort(), OUTPUT_NAMES);
 });
 
-test("a font file fonts.css names by a path no disk takes, a name of 300 bytes or a path past 4095, is no file there, where its lookup ended the run in Node's words", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
+test("a font file fonts.css names by a path no disk takes, a name of 300 characters or a path past 4095 bytes, or by a name its own disk does not take, here one of 200 letters and 400 bytes, is no file there, where its lookup ended the run in Node's words", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!posix && "the paths here are Linux's") }, function () {
   if (!libass()) return this.skip("this ffmpeg has no libass");
   const kit = kitOf(path.join(h.dir, "far-fonts"), ["files/inter.ttf"]);
   const far = `files/${nameOf(300)}.ttf`;
+  const wide = `files/${"é".repeat(200)}.ttf`;
   const deeper = `files/${Array(25).fill(nameOf(200)).join("/")}/x.ttf`;
-  fs.appendFileSync(path.join(kit, "fonts.css"), `\n@font-face {\n  font-family: "Far";\n  src: url("${far}");\n}\n@font-face {\n  font-family: "Far";\n  src: url("${deeper}");\n}\n`);
+  fs.appendFileSync(path.join(kit, "fonts.css"), `\n@font-face {\n  font-family: "Far";\n  src: url("${far}");\n}\n@font-face {\n  font-family: "Far";\n  src: url("${deeper}");\n}\n@font-face {\n  font-family: "Far";\n  src: url("${wide}");\n}\n`);
   const video = h.video({ width: 360, height: 640, seconds: 1 });
   const words = h.write("far.json", { words: h.evenWords("no such font", { start: 0.1, each: 0.25, gap: 0.05 }) });
   const r = h.run([video, "--words", words, "--libass", "--fonts", kit, "--out", path.join(h.dir, "far-out"), "--json"], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });

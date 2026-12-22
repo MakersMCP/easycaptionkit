@@ -98,8 +98,8 @@ The video and the words are files on this machine, not addresses, so
 download them first, and --brand and --fonts take what easybrandkit and
 easyfontkit make from a site. Needs Node 22 or newer, ffmpeg 4.4 or newer
 and Chrome, Chromium, Edge or Brave. Set FFMPEG_PATH and CHROME_PATH to
-pick them, and FFPROBE_PATH for an ffprobe that is not next to ffmpeg or
-on PATH. Nothing leaves your machine.`;
+pick them, each as a whole path or a name on PATH, and FFPROBE_PATH for an
+ffprobe that is not next to ffmpeg or on PATH. Nothing leaves your machine.`;
 
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js). video and words are a
@@ -309,11 +309,12 @@ function build(r) {
   return held(options);
 }
 
-// The options of a caption or a subtitles run, once each path in them, as
-// a whole path from the folder the run starts in, leaves room for what the
-// run makes or reads inside it, and no name given in one is longer than any
-// disk takes; else refused before any work (lib/paths.js), a dry run too.
-// What its own disk takes is asked once the parameters are taken (main).
+// The options of a caption or a subtitles run, once the folder it starts in
+// is there, each path in them, as a whole path from there, leaves room for
+// what the run makes or reads inside it, and no name given in one is longer
+// than 255 characters; else refused before any work (lib/paths.js), a dry
+// run too. What the system and its own disk take is asked once the
+// parameters are taken (main).
 function held(options) {
   const why = pathsRefusal(options);
   if (why) throw new Error(why);
@@ -384,7 +385,8 @@ function dryRun(options) {
   const lit = options.style === "line" ? "" : options.highlight ? `the spoken word in ${options.highlight}` : options.brand ? `the spoken word in a color from ${shown(options.brand)}` : "the spoken word in yellow";
   const font = options.font ? `in ${options.font}` : options.fonts ? `in the fonts from ${shown(options.fonts)}` : "";
   lines.push(`  Look      ${["white", "bold", options.box ? "on a dark box" : "outlined", font, lit].filter(Boolean).join(", ")}`);
-  lines.push("", "Nothing was read or written: this was a dry run.");
+  // A --params-once file was read, and removed.
+  lines.push("", "No video or words were read, and nothing was written: this was a dry run.");
   return lines.join("\n");
 }
 
@@ -554,8 +556,9 @@ async function main() {
     process.stderr.write(`easycaptionkit: ${terminal(shown(message))}\n`);
     process.exitCode = 1;
   };
-  // A path with a name its own disk does not take is refused before any
-  // work, in a dry run too (lib/paths.js diskRefusal()).
+  // A path the system does not take, or one with a name its own disk does
+  // not take, is refused before any work, in a dry run too (lib/paths.js
+  // diskRefusal()).
   const untaken = diskRefusal(options);
   if (untaken) return refuse(new Error(untaken));
   if (options.dryRun) {
