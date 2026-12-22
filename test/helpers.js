@@ -25,6 +25,8 @@ function has(name) {
   return spawnSync(name, ["-version"], { stdio: "ignore" }).status === 0;
 }
 const hasFfmpeg = has("ffmpeg") && has("ffprobe");
+// fontconfig's two programs, which the kit asks on Linux.
+const hasFontconfig = process.platform === "linux" && ["fc-list", "fc-match"].every((name) => spawnSync(name, ["--version"], { stdio: "ignore" }).status === 0);
 
 // -fps_mode came in ffmpeg 5.1, in the place of -vsync, which Ubuntu
 // 22.04's 4.4 has: the kit picks one as this does. 9.0 has no -vsync.
@@ -266,4 +268,4 @@ function runParams(params, options = {}) {
 // name may hold, as the start of a variable.
 const sq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
-module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, runParams, paramsOf, sq };
+module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, hasFontconfig, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, runParams, paramsOf, sq };

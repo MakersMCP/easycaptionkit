@@ -15,6 +15,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
+    # As in test.yml: GitHub's own limit would let a run that hangs go on for
+    # six hours.
+    timeout-minutes: 45
 
     permissions:
       contents: read
@@ -35,7 +38,10 @@ jobs:
 
       # A Japanese font as well: the test of a list's first font draws Japanese captions,
       # and the runner has no font for them.
+      # It takes half a minute, and took 23 in another kit's run that ended well,
+      # as Ubuntu's servers can be slow.
       - name: Install ffmpeg and a Japanese font
+        timeout-minutes: 30
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg && ffmpeg -version | head -1
 
       - name: Test
@@ -44,6 +50,7 @@ jobs:
   publish:
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     permissions:
       contents: read

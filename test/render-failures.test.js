@@ -263,10 +263,11 @@ test("without Chrome, --libass draws the captions with ffmpeg, and the pictures 
   const pct = caption([video, "--words", words, "--libass", "--style", "line", "--out", "libass 100%x"], { cwd: h.dir, env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
   assert.equal(pct.drawnWith, "libass");
   for (const name of ["sheet.png", "safe-zones.png"]) assert.ok(fs.statSync(path.join(h.dir, "libass 100%x", name)).size > 0, name);
-  // A TMPDIR that names no folder, where Chrome would keep its profile: ffmpeg makes the pictures, and says why.
+  // A TMPDIR that names no folder, where Chrome would keep its profile: ffmpeg makes the pictures, and says why. No
+  // Chrome is started for that, so a program that is there stands in for one.
   if (process.platform !== "win32") {
     const nowhere = out("no-such-tmp");
-    const t = caption([video, "--words", words, "--libass", "--style", "line", "--out", out("libass-no-tmp")], { env: { ...process.env, TMPDIR: nowhere } });
+    const t = caption([video, "--words", words, "--libass", "--style", "line", "--out", out("libass-no-tmp")], { env: { ...process.env, TMPDIR: nowhere, CHROME_PATH: process.execPath } });
     assert.ok(t.notes.includes(`ffmpeg made sheet.png and safe-zones.png, plainer than Chrome lays them out, since TMPDIR is ${nowhere}, and there is no folder there. The frames have no caption numbers or times on them, and the margins no app buttons or names.`), t.notes.join(" | "));
     assert.equal(fs.existsSync(nowhere), false);
   }

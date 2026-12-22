@@ -13,11 +13,10 @@ const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
 const { spawnSync } = require("node:child_process");
-const { dir, sq } = require("./helpers");
+const { dir, sq, hasFontconfig } = require("./helpers");
 const look = require("../skills/easycaptionkit/scripts/lib/look");
 const boxes = require("../skills/easycaptionkit/scripts/lib/boxes");
 
-const hasFontconfig = process.platform === "linux" && spawnSync("fc-match", ["--version"], { stdio: "ignore" }).status === 0;
 const versionOf = () => (spawnSync("fc-match", ["--version"], { encoding: "utf8" }).stderr || "").trim();
 
 // A folder of its own, as a run's work folder is.

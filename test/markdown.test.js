@@ -196,7 +196,7 @@ test("a run's CAPTIONS.md writes the names of its video, its words file, the fon
     const at = (name) => path.join(base, hostile ? `${NAME} ${name}` : name);
     const video = at("clip.mp4");
     h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", video]);
-    // launch-film's timeline beside it, which this user cannot read, so a note names it.
+    // launch-film's timeline beside it, which this user cannot read, and root finds to be none, so a note names it.
     const timeline = video.replace(/\.mp4$/, ".timeline.json");
     fs.writeFileSync(timeline, "{}");
     fs.chmodSync(timeline, 0);
@@ -238,7 +238,7 @@ test("a run's CAPTIONS.md writes the names of its video, its words file, the fon
   }
   const caption = hostile["a caption drawn by libass"] || hostile["a caption drawn by Chrome"];
   if (caption) {
-    assert.match(caption, /^- \\# n \\<!-- c --\\> .* clip\.timeline\.json, next to the video, could not be read/m);
+    assert.match(caption, /^- \\# n \\<!-- c --\\> .* clip\.timeline\.json, next to the video, (?:could not be read|is no launch-film timeline)/m);
     assert.match(caption, /a second: "\\#start \\<!--c--\\>/);
   }
 });

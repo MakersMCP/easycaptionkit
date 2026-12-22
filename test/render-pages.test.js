@@ -18,7 +18,6 @@ const { out, files, caption, blackVideo } = require("./render-helpers");
 
 // Chrome found the way the kit finds it.
 const skip = (!h.hasFfmpeg && "needs ffmpeg") || (!findChrome() && "needs Chrome");
-const hasFontconfig = process.platform === "linux" && spawnSync("fc-list", ["--version"], { stdio: "ignore" }).status === 0;
 
 test("subtitles only: the files from the words, for a video's size, the video untouched", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
   const video = h.video({ width: 1920, height: 1080, fps: 25, seconds: 4 });
@@ -100,7 +99,7 @@ test("Chrome names the fonts of a text every time it is asked, the first font of
   // for the letters it found no font for and drew a box for each, which
   // the run says, and the fonts it names drew only the others.
   const japanese = spawnSync("fc-list", [":lang=ja", "family", "style"], { encoding: "utf8" }).stdout || "";
-  if (hasFontconfig && !japanese.trim()) {
+  if (h.hasFontconfig && !japanese.trim()) {
     const every = machineLetters();
     const none = [...new Set(letters)].filter((c) => !every(c.codePointAt(0)));
     assert.ok(none.length > 0 && none.every((c) => r.boxes.includes(c)), JSON.stringify(r.boxes));
@@ -120,7 +119,7 @@ test("Chrome names the fonts of a text every time it is asked, the first font of
   }
 });
 
-test("a letter no font on this machine has, which Chrome draws as a box and says the first font of the list drew, is named with its caption in the notes and CAPTIONS.md with what to do, and the fonts they name drew the others; libass says the same of its boxes, and neither takes a no-break hyphen for one", { skip: skip || (!hasFontconfig && "needs fontconfig") }, function () {
+test("a letter no font on this machine has, which Chrome draws as a box and says the first font of the list drew, is named with its caption in the notes and CAPTIONS.md with what to do, and the fonts they name drew the others; libass says the same of its boxes, and neither takes a no-break hyphen for one", { skip: skip || (!h.hasFontconfig && "needs fontconfig") }, function () {
   // A letter of the last private use plane, which no font has, between
   // words any font has. A no-break hyphen, which Liberation Sans 2.1
   // lacks and draws with its plain hyphen, is no box.
@@ -152,7 +151,7 @@ test("a letter no font on this machine has, which Chrome draws as a box and says
   assert.ok(fs.readFileSync(path.join(out("box-libass"), "CAPTIONS.md"), "utf8").split("## Look\n\n")[1].includes(`\n  ${boxed}\n`));
 });
 
-test("with --libass, every letter no font on this machine has is counted, past the 64 letters fontconfig is asked about", { skip: skip || (!hasFontconfig && "needs fontconfig") }, function () {
+test("with --libass, every letter no font on this machine has is counted, past the 64 letters fontconfig is asked about", { skip: skip || (!h.hasFontconfig && "needs fontconfig") }, function () {
   const video = blackVideo("black-many-boxes.mp4", { width: 360, height: 640, seconds: 3 });
   const letters = Array.from({ length: 70 }, (_, i) => String.fromCodePoint(0x10ff00 + i));
   const words = h.write("many-boxes.json", Array.from({ length: 7 }, (_, i) => ({ text: letters.slice(i * 10, i * 10 + 10).join(""), start: 0.3 + i * 0.3, end: 0.6 + i * 0.3 })));

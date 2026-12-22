@@ -11,9 +11,7 @@ const test = require("node:test");
 const { spawnSync } = require("node:child_process");
 const { letterSet, fontLetters, machineLetters, hasLetter, chromeBoxes, boxesIn } = require("../skills/easycaptionkit/scripts/lib/boxes");
 const { kitLetters } = require("../skills/easycaptionkit/scripts/lib/subtitles");
-const { dir, FIXTURES } = require("./helpers");
-
-const hasFontconfig = process.platform === "linux" && spawnSync("fc-list", ["--version"], { stdio: "ignore" }).status === 0;
+const { dir, FIXTURES, hasFontconfig } = require("./helpers");
 
 test("fontconfig's charsets read as the code points they list, their ranges joined", () => {
   const has = letterSet(["20-7e a0-17f 192", "", "180-191 3000-303f 1f600", "41-5a"]);

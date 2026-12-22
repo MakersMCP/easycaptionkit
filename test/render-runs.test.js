@@ -255,7 +255,7 @@ test("a line wider than the safe space comes out smaller with libass and in capt
   assert.ok(subs.notes.some((n) => /of captions\.ass (has|have) a line longer than the safe space takes at \d+ px, by an estimate of the letters' width, so captions\.ass draws (it|them) smaller/.test(n)), subs.notes.join(" | "));
 });
 
-test("a stopped run ends its ffmpeg and Chrome and leaves no Chrome profile; Chrome starts under a long TMPDIR", { skip: (skip || (process.platform !== "linux" && "needs Linux's ps")) }, async () => {
+test("a stopped run ends its ffmpeg and Chrome and leaves no Chrome profile; Chrome starts under a long TMPDIR", { skip: (skip || ((process.platform !== "linux" || spawnSync("ps", ["--version"], { stdio: "ignore" }).status !== 0) && "needs Linux's ps")) }, async () => {
   const tmp = path.join(h.dir, "a-temporary-folder-whose-path-is-long-enough-to-trouble-chrome");
   fs.mkdirSync(tmp, { recursive: true });
   const env = { ...process.env, TMPDIR: tmp };

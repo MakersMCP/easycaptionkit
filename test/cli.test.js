@@ -2188,7 +2188,7 @@ test("the others the folder's default ACL names may read in the work folder, as 
   fs.mkdirSync(folder, { recursive: true });
   const me = String(process.getuid());
   const set = spawnSync("setfacl", ["-m", `d:u:${me}:rwx,d:g::---,d:o::---`, folder], { encoding: "utf8" });
-  if (set.error || set.status !== 0) return this.skip("no setfacl, or this disk takes no ACLs");
+  if (set.error || set.status !== 0 || spawnSync("getfacl", ["--version"]).status !== 0) return this.skip("no setfacl and getfacl, or this disk takes no ACLs");
   const r = begin(folder);
   try {
     assert.match(path.basename(r.hidden), /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/);
