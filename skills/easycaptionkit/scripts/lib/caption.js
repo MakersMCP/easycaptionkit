@@ -758,7 +758,7 @@ function begin(given, files = []) {
     hold(dir);
     recover(dir, given);
     work = workFolder(dir);
-    writeFileIn(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
+    writeFileIn(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n", 0o644);
   } catch (err) {
     throw failed({ dir, given, made, work, keep: false }, err);
   }
@@ -774,8 +774,8 @@ function begin(given, files = []) {
 
 // A run's work folder in `dir`, by a name no other run has. Others may read
 // in it as far as the umask or a default ACL lets them, as another user's
-// run reads there whether this one is still going, and none but this user
-// may write in it.
+// run reads there whether this one is still going, and add, replace or
+// remove nothing.
 function workFolder(dir) {
   for (let n = 1; ; n++) {
     const work = path.join(dir, `.easycaptionkit-work-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
@@ -1069,7 +1069,8 @@ function fontsOfLook(look, work) {
   const left = [];
   if (!look.faces.length) return { dir: "", names, left };
   const dir = path.join(work, "fonts");
-  makeOwnFolder(dir);
+  // The user's own files are in it, by a name others would reach them by.
+  makeFolderIn(dir, 0o700);
   const taken = new Set();
   for (const file of new Set(look.faces.map((f) => f.file))) {
     const why = notFont(file);

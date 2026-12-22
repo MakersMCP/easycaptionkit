@@ -654,7 +654,7 @@ function fcMatch(query, { folder = "" } = {}) {
   try {
     // In the place of the one that asked before, the run's own.
     fs.rmSync(wayTo(path.join(folder, CONFIG)), { force: true });
-    writeFileIn(path.join(folder, CONFIG), askedConfig(query, include));
+    writeFileIn(path.join(folder, CONFIG), askedConfig(query, include), 0o600);
     r = spawnSync(program, ["-f", MATCH_FORMAT, ASKED], { cwd: wayIn(folder), env: { ...wholePath(process.env), FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
   } catch {
     return null;

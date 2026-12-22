@@ -223,17 +223,19 @@ function shut(at) {
   return !fs.readdirSync(inside(at)).length;
 }
 
-// One nobody else may put, exchange or remove a file in, though the umask or
-// a default ACL would let them: what the run and its programs read there is
-// what they wrote. Another user's that has its name by then is as good as lost.
+// One nobody else may add, replace or remove a file in, though the umask or a
+// default ACL would let them: a file the run and its programs read there is
+// the one they wrote. Those that move to the out folder have the access the
+// umask gives, there already. Another user's that has its name by then is as
+// good as lost.
 function makeOwnFolder(at) {
   makeFolderIn(at, 0o755);
   if (held.get(at).id && !(isOwn(at) && shut(at))) held.get(at).id = null;
 }
 
 // A file written in a folder held, never over one that is there.
-function writeFileIn(at, content) {
-  fs.writeFileSync(wayTo(at), content, { flag: "wx" });
+function writeFileIn(at, content, mode = 0o666) {
+  fs.writeFileSync(wayTo(at), content, { flag: "wx", mode });
 }
 
 // A file the run, or a program it started, wrote in a folder held, read back

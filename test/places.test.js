@@ -151,7 +151,7 @@ test("the look from easyfontkit's fonts.css and fonts.json and an easybrandkit f
   assert.equal(look.from, "fonts.css");
   assert.equal(look.weight, 400, "Inter's only file is 400, so no fake bold");
   assert.ok(look.notes.some((n) => /no bold file/.test(n)));
-  assert.match(look.faces[0].url, /^file:\/\/.*inter-latin-400\.woff2$/);
+  assert.equal(path.basename(look.faces[0].file), "inter-latin-400.woff2");
   assert.equal(look.license.status, "open");
   assert.equal(look.highlight, "#1a6b45");
   assert.equal(look.highlightMode, "patch");

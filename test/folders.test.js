@@ -492,25 +492,36 @@ test("a picture read back from the work folder is the one the run wrote: a link 
   for (const png of [link, name]) assert.throws(() => writeApng(path.join(at, "other.apng"), [{ png, ms: 40 }]), { message: `something else took the place of the file ${png} meanwhile` });
 });
 
-test("nobody else may write in the work folder of a run or in the fonts folder there, whatever the umask lets them, and the folder there for the earlier files takes the umask, so that another user's run can put those back", { skip: process.platform === "win32" && "no such modes on Windows" }, async (t) => {
-  const { mkdirSync } = fs;
+test("others may add, replace or remove nothing in the work folder of a run, whatever the umask lets them, nor write in the files there that say which process runs and what fontconfig is asked, nor reach the user's own fonts in the fonts folder; the folder there for the earlier files takes the umask, so that another user's run can put those back", { skip: process.platform === "win32" && "no such modes on Windows" }, async (t) => {
+  const { mkdirSync, writeFileSync } = fs;
   const umask = process.umask(0);
   t.after(() => {
-    Object.assign(fs, { mkdirSync });
+    Object.assign(fs, { mkdirSync, writeFileSync });
     process.umask(umask);
   });
   const out = path.join(folder, "modes");
   const modes = {};
+  const files = {};
+  const modeOf = (at) => (fs.statSync(at).mode & 0o777).toString(8);
   fs.mkdirSync = (at, ...rest) => {
     const made = mkdirSync(at, ...rest);
-    modes[path.basename(at).replace(/^(\.easycaptionkit-work)-.*/, "$1")] = (fs.statSync(at).mode & 0o777).toString(8);
+    modes[path.basename(at).replace(/^(\.easycaptionkit-work)-.*/, "$1")] = modeOf(at);
     return made;
+  };
+  fs.writeFileSync = (at, ...rest) => {
+    writeFileSync(at, ...rest);
+    files[path.basename(at)] = modeOf(at);
   };
   for (let runs = 0; runs < 2; runs++) await run(out);
   assert.deepEqual(modes, { modes: "777", ".easycaptionkit-work": "755", ".before": "777" });
+  // The files of the out folder have the access the umask gives there too.
+  const { "fontconfig.conf": asked = "600", ...rest } = files;
+  assert.equal(asked, "600");
+  assert.deepEqual(rest, { "owner.json": "644", ...Object.fromEntries(names.map((name) => [name, "666"])) });
+  if (linux && !programs.spawnSync("fc-match", ["--version"]).error) assert.ok("fontconfig.conf" in files);
   if (!libass) return;
   await caption(out, "--libass");
-  assert.equal(modes.fonts, "755");
+  assert.equal(modes.fonts, "700");
 });
 
 test("another user's folder that has the name of the work folder by the time the run holds it is not taken for the one it made, though it is empty and open to all, and one on a disk that gives all that is made there to one number is", { skip: !process.getuid && "no such users on Windows" }, async (t) => {

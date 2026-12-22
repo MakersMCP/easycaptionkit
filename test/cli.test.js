@@ -1925,7 +1925,7 @@ test("a signal that comes while a subtitles run works without a pause, cutting a
       stderr += d;
       if (when === "read" && /^Read 100000 words/m.test(stderr)) send();
     });
-    const watch = when === "begun" ? setInterval(() => fs.existsSync(out) && fs.readdirSync(out).some((name) => name.startsWith(".easycaptionkit-work-")) && send(), 5) : null;
+    const watch = when === "begun" ? setInterval(() => !sent && fs.existsSync(out) && fs.readdirSync(out).some((name) => name.startsWith(".easycaptionkit-work-")) && send(), 5) : null;
     const r = await new Promise((resolve) => child.on("exit", (code, sig) => resolve({ code, signal: sig })));
     clearInterval(watch);
     assert.ok(sent, `the run ended before it could be sent ${signal}: ${stderr}`);
@@ -2040,7 +2040,7 @@ test("a run of the most words a run takes writes a words.json and a captions.jso
   assert.equal(require("../skills/easycaptionkit/scripts/lib/words").readWords(path.join(folder, "words.json")).words.length, MOST_WORDS);
 });
 
-test("the others the folder's default ACL names may read in the work folder, as another user's run reads there whether this one is still going, and may write nothing in it", { skip: process.platform !== "linux" && "needs Linux's ACLs" }, function () {
+test("the others the folder's default ACL names may read in the work folder, as another user's run reads there whether this one is still going, and may add, replace or remove nothing in it", { skip: process.platform !== "linux" && "needs Linux's ACLs" }, function () {
   const { spawnSync } = require("node:child_process");
   const { begin, abandon } = require("../skills/easycaptionkit/scripts/lib/caption");
   const folder = path.join(dir, "acl-folder");
