@@ -334,7 +334,7 @@ test("what stands in the work folder as Chrome starts, a page there or another p
   const seen = path.join(job, "seen");
   const chrome = path.join(job, "chrome");
   const real = h.sq(findChrome());
-  const inWork = (name) => `${h.sq(folder)}/.easycaptionkit-work-*/${name}`;
+  const inWork = (name) => `${h.sq(folder)}/.easycaptionkit-work-*/new/${name}`;
   fs.writeFileSync(chrome, `#!/bin/sh
 [ "$1" = --version ] && exec ${real} --version
 echo drew >> ${h.sq(seen)}
