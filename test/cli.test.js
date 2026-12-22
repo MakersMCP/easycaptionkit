@@ -1858,7 +1858,7 @@ test("a captioning run started in a folder and given every file by its whole pat
     const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
     const object = { video: `${F}/clip.mp4`, words: `${O}/words.json`, style: "line", ...(libass ? { libass: true } : {}), brand: `${F}/brand`, fonts: `${F}/fonts`, out: O };
     assert.ok(md.includes(`edit its text there and make the video again from it: ${paramsCode(object)}. ${runsLine(NPX)}\n`), `${p.label}: ${md}`);
-    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.4.0 --params-once <that file>\` from the folder this run was started in.\n`), md);
+    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.4.2 --params-once <that file>\` from the folder this run was started in.\n`), md);
     assert.equal(md.split(runsLine(NPX)).length, 2, md);
     assert.ok(r.stdout.startsWith(`Captioned clip.mp4 in ${O}\n`), r.stdout);
     assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md, then look at sheet.png and safe-zones.png.`), r.stdout);
@@ -2584,7 +2584,8 @@ test("the README and SKILL.md say that the runs CAPTIONS.md and a refusal give a
   for (const [name, text] of [["README.md", readme], ["SKILL.md", skill]]) {
     assert.ok(text.includes(`npx -y ${LAUNCH_FILM} --params-once <that file>`), `${name}: launch-film's check`);
     assert.ok(text.includes('{"command": "check", "film": "./<'), `${name}: the check's parameters`);
-    assert.doesNotMatch(text, /launch-film@latest|for its own folder|each path as it was given/, name);
+    assert.deepEqual([...new Set(text.match(/launch-film@[\w.-]+/g))], [LAUNCH_FILM], `${name}: launch-film's version`);
+    assert.doesNotMatch(text, /for its own folder|each path as it was given/, name);
   }
   // The ass filter names its folder by a tag, and the README names the folder in words.
   assert.ok(readme.includes("as its fontsdir, as `ass=captions.ass:fontsdir=<that folder>:shaping=complex` does run in the captions' folder"), "the README's ass filter");
@@ -2632,7 +2633,7 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // from there, as the file says once; where the run says nothing of how it was started, with npx and this version.
   const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.ok(md.includes(`make the video again from it: ${paramsCode({ words: "./my out/words.json", out: "./my out" })}. ${runsLine(NPX)}\n`), md);
-  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.4.0 --params-once <that file>\` from the folder this run was started in.\n`), md);
+  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.4.2 --params-once <that file>\` from the folder this run was started in.\n`), md);
   assert.equal(md.split(runsLine(NPX)).length, 2, md);
   // libass, by name: it cannot say what drew.
   const byName = section(captionsMarkdown(facts({ drawnWith: "libass", look: { ...look, family: "Geist", from: "machine" }, fontsDrawn: [], reach: null })), "## Look", "## Where");
