@@ -766,12 +766,14 @@ test("the folders a run makes for itself are shut where a disk opens them all th
   const out = path.join(folder, "opened");
   await run(out);
   const mode = (at) => (fs.statSync(at).mode & 0o7777).toString(8);
+  let opened = 0;
   fs.mkdirSync = (at, ...rest) => {
     const made = mkdirSync(at, ...rest);
-    fs.chmodSync(at, 0o2777);
+    fs.chmodSync(at, opened);
     return made;
   };
-  for (const [bit, refused] of [["2", false], ["", true]]) {
+  for (const [open, bit, refused] of [[0o2755, "2", false], [0o2777, "2", false], [0o2777, "", true]]) {
+    opened = open;
     fs.fchmodSync = (fd, to) => {
       if (refused && to & 0o7000) throw Object.assign(new Error("EPERM: operation not permitted, fchmod"), { code: "EPERM" });
       return fchmodSync(fd, to);

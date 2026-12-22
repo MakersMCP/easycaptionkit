@@ -414,7 +414,7 @@ test("an object or a list where a word's text, a time, a segment or a tool goes 
   assert.deepEqual([texts(steps), steps.video], [["One", "plan."], null]);
 });
 
-test("a null or a number where an entry of a speech-to-text list goes is passed over, in every shape that has lists", () => {
+test("a null or a number where an entry of a speech-to-text list goes is passed over, in every shape that has lists, and so is what an object holds beside what is read of it", () => {
   const word = { word: "Hello", start: 0.5, end: 0.9 };
   const shapes = {
     aws: { results: { items: [null, 7, { type: "pronunciation", start_time: "0.5", end_time: "0.9", alternatives: [null] }, { type: "pronunciation", start_time: "0.5", end_time: "0.9", alternatives: [{ content: "Hello" }] }] } },
@@ -428,6 +428,10 @@ test("a null or a number where an entry of a speech-to-text list goes is passed 
     const read = readWords(write(`nulls-${format}.json`, data));
     assert.equal(read.format, format);
     assert.deepEqual(texts(read).slice(0, 1), ["Hello"], format);
+    // By the names of what the kit keeps with its words, too.
+    const more = { file: "/a/path", format: "x", json: false, first: "x", notes: ["x"], entries: 9, hard: true, placed: true, spread: true, timed: false };
+    const wider = (value) => (Array.isArray(value) ? value.map(wider) : value && typeof value === "object" ? { ...more, ...Object.fromEntries(Object.entries(value).map(([key, inside]) => [key, wider(inside)])) } : value);
+    assert.deepEqual(readWords(write(`nulls-${format}.json`, wider(data))), read, format);
   }
 });
 
