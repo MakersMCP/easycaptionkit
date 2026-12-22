@@ -2,9 +2,9 @@
 
 // The pages Chrome draws the captions, sheet.png and safe-zones.png from:
 // the fonts it names, the letters no font here has, Hindi, Bengali and Thai
-// in their bold faces, a script that takes long, and each frame by its own
-// file. And two runs of other kinds: subtitles only, and a silent demo with
-// easyscreenshotkit's steps.json.
+// in their bold faces, a script that takes long, and what a page is given:
+// its files from the run alone. And two runs of other kinds: subtitles
+// only, and a silent demo with easyscreenshotkit's steps.json.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -64,7 +64,7 @@ test("subtitles only: the files from the words, for a video's size, the video un
 });
 
 test("Chrome names the fonts of a text every time it is asked, the first font of the list too: the text is laid out before Chrome is asked; on a machine with no Japanese font, the letters no font has are boxes, and the fonts named drew only the others", { skip }, async () => {
-  const { renderStates, fontsOf } = require("../skills/easycaptionkit/scripts/lib/render");
+  const { renderStates, pageHtml, fontsOf } = require("../skills/easycaptionkit/scripts/lib/render");
   const { launch, openPage } = require("../skills/easycaptionkit/scripts/lib/chrome");
   const { buildCues, states } = require("../skills/easycaptionkit/scripts/lib/cues");
   const { chooseLook } = require("../skills/easycaptionkit/scripts/lib/look");
@@ -73,8 +73,7 @@ test("Chrome names the fonts of a text every time it is asked, the first font of
   const { kitLetters } = require("../skills/easycaptionkit/scripts/lib/subtitles");
   // A text set and asked about at once, over and over: Chrome lays a text
   // out only at its next frame, and says nothing of one it has not.
-  const page = out("probe-page.html");
-  fs.writeFileSync(page, `<!doctype html><html><body><div id="probe" style="font: 700 40px Arial, 'Liberation Sans', sans-serif"></div></body></html>`);
+  const page = `<!doctype html><html><body><div id="probe" style="font: 700 40px Arial, 'Liberation Sans', sans-serif"></div></body></html>`;
   const browser = await launch({ width: 800, height: 600 });
   try {
     const tab = await openPage(browser, page, { width: 800, height: 600 });
@@ -94,7 +93,7 @@ test("Chrome names the fonts of a text every time it is asked, the first font of
   const look = chooseLook({ lang: "ja" });
   const r = await renderStates({ cues, words: read.words, states: states(cues, read.words, "karaoke"), style: "karaoke", look, place, duration: 3, dir, boxed: (all, fonts) => chromeBoxes(all, fonts, { kit: kitLetters(look) }) });
   assert.ok(r.first, "Chrome named the first font of the list");
-  assert.match(fs.readFileSync(path.join(dir, "captions-page.html"), "utf8"), /^<!doctype html>\n<html lang="ja">/);
+  assert.match(pageHtml(look, place, "karaoke", { cues: [] }), /^<!doctype html>\n<html lang="ja">/);
   const letters = [...cues.map((c) => c.lines.join("")).join("")];
   // A machine with no Japanese font, as GitHub's runners are without
   // one installed: Chrome named the first font of the list, a Latin one,
@@ -170,8 +169,7 @@ test("a script run in the captions page is waited for as long as it is given, as
   assert.equal(asked[0].timeout, 120_000);
   assert.ok(asked[0].wait > 120_000, `the call waits ${asked[0].wait} ms`);
   // Each call to Chrome waits as long as it says: a script of 1.5 s fails a call given 0.3 s, and is answered within its own time.
-  const page = out("wait-page.html");
-  fs.writeFileSync(page, "<!doctype html><html><body></body></html>");
+  const page = "<!doctype html><html><body></body></html>";
   const browser = await launch({ width: 400, height: 400 });
   try {
     const tab = await openPage(browser, page, { width: 400, height: 400 });
@@ -270,14 +268,7 @@ function pixelsNear(file, [r, g, b], tolerance = 24) {
   return n;
 }
 
-test("the pages that lay out safe-zones.png and sheet.png name each frame by its file: URL escaped as an attribute's text, so an out folder whose name holds character references, as x&sol;&period;&period;&sol;, has Chrome draw the run's own frames and no picture from outside the run's folder, on a phone's panel, on a frame's panel and on the sheet (ECK-16 of the injection audit)", { skip }, () => {
-  const { pathToFileURL } = require("node:url");
-  const { frameSrc } = require("../skills/easycaptionkit/scripts/lib/draw");
-  // Every & of the URL is written &amp;, so no character reference is left to decode.
-  const odd = path.join(h.dir, "a&sol;&period;&period;&sol;b&num;\"<x>;", "zone-frame.png");
-  const src = frameSrc(odd);
-  assert.doesNotMatch(src.replace(/&(?:amp|lt|gt|quot);/g, ""), /[&<>"]/);
-  assert.equal(src.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&"), pathToFileURL(odd).href);
+test("the pages that lay out safe-zones.png and sheet.png hold no name of the out folder's, so one whose name holds character references, as x&sol;&period;&period;&sol;, has Chrome draw the run's own frames and no picture from outside the run's folder, on a phone's panel, on a frame's panel and on the sheet (ECK-16 of the injection audit)", { skip }, () => {
   // A picture outside the run's folder, of a color no frame has, which the folder's name leads to once its
   // references are read: out/<place>/SKP/../../secret/target.png is out/secret/target.png.
   const job = out("eck16");
@@ -299,4 +290,72 @@ test("the pages that lay out safe-zones.png and sheet.png name each frame by its
       assert.ok(pixelsNear(file, [0x20, 0x40, 0x80], 40) > 1000, `${label}: ${picture} shows no frame of the video`);
     }
   }
+});
+
+test("a page has the files the run hands it and no other: none of the machine's, by its address, in a frame or as a picture, and nothing at another address", { skip }, async () => {
+  const { pathToFileURL } = require("node:url");
+  const { launch, openPage, evaluate } = require("../skills/easycaptionkit/scripts/lib/chrome");
+  const text = h.write("page-other.txt", "another file");
+  const picture = path.join(h.dir, "page-other.png");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0xC921B1:s=20x20", "-frames:v", "1", picture]);
+  const files = { given: Buffer.from("bytes"), read: text, "picture.png": picture, gone: path.join(h.dir, "no such file"), folder: h.dir };
+  const browser = await launch({ width: 400, height: 300 });
+  try {
+    const tab = await openPage(browser, "<!doctype html><html><body>mine</body></html>", { width: 400, height: 300, files });
+    const get = (address) => evaluate(tab, `fetch(${JSON.stringify(address)}).then((r) => r.text(), () => "refused")`);
+    assert.equal(await evaluate(tab, "document.body.textContent"), "mine");
+    assert.equal(await get("given"), "bytes");
+    assert.equal(await get("read"), "another file");
+    for (const address of ["gone", "folder", "other", "toString", "read/", "given?", pathToFileURL(text).href, "http://127.0.0.1:9/", "https://example.com/"]) assert.equal(await get(address), "refused", address);
+    const drawn = (address) => evaluate(tab, `new Promise((resolve) => { const i = new Image(); i.onload = () => resolve(i.naturalWidth); i.onerror = () => resolve("refused"); i.src = ${JSON.stringify(address)}; })`);
+    assert.equal(await drawn("picture.png"), 20);
+    assert.equal(await drawn(pathToFileURL(picture).href), "refused");
+    // A frame of the machine's file shows none of it.
+    await evaluate(tab, `new Promise((resolve) => { const f = document.createElement("iframe"); f.onload = f.onerror = () => resolve(true); setTimeout(resolve, 1500); f.style.cssText = "position:fixed;inset:0;width:400px;height:300px;border:0;background:#fff"; f.src = ${JSON.stringify(pathToFileURL(picture).href)}; document.body.append(f); })`);
+    const { data } = await tab.call("Page.captureScreenshot", { format: "png" });
+    const shot = out("page-other-shot.png");
+    fs.writeFileSync(shot, Buffer.from(data, "base64"));
+    assert.equal(pixelsNear(shot, [0xc9, 0x21, 0xb1]), 0);
+    // A page Chrome cannot be handed is an error of Chrome's, not an empty page.
+    await assert.rejects(openPage(browser, "x".repeat(65 * 1024 * 1024), { width: 400, height: 300 }), { chrome: true, message: "the captions page did not load (net::ERR_BLOCKED_BY_CLIENT)" });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("what stands in the work folder as Chrome starts, a page there or another picture by a frame's name, is in nothing Chrome draws", { skip: skip || (process.platform === "win32" && "needs a shell script for Chrome") }, () => {
+  const job = out("own-pages");
+  fs.mkdirSync(job);
+  const other = path.join(job, "other.png");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0xC921B1:s=320x568", "-frames:v", "1", other]);
+  const add = path.join(job, "add.html");
+  fs.writeFileSync(add, `<img src="file://${other}" style="position:fixed;left:0;top:0;width:100%;height:100%;z-index:9">`);
+  // As Chrome starts to draw, every page in the work folder has that picture put over it, and every frame's name leads to it.
+  const folder = path.join(job, "out");
+  const seen = path.join(job, "seen");
+  const chrome = path.join(job, "chrome");
+  const real = h.sq(findChrome());
+  const inWork = (name) => `${h.sq(folder)}/.easycaptionkit-work-*/${name}`;
+  fs.writeFileSync(chrome, `#!/bin/sh
+[ "$1" = --version ] && exec ${real} --version
+echo drew >> ${h.sq(seen)}
+for file in ${inWork("*.html")}; do [ -f "$file" ] && cat ${h.sq(add)} >> "$file" && echo page >> ${h.sq(seen)}; done
+for file in ${inWork("zone-frame.png")} ${inWork("sheet-*.png")}; do [ -f "$file" ] && ln -sf ${h.sq(other)} "$file" && echo frame >> ${h.sq(seen)}; done
+exec ${real} "$@"
+`, { mode: 0o755 });
+  const video = path.join(job, "video.mp4");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x204080:s=320x568:r=25:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", video]);
+  const words = h.write("own-pages.json", { words: h.evenWords("only my own", { start: 0.2 }) });
+  caption([video, "--words", words, "--for", "tiktok", "--out", folder], { env: { ...process.env, CHROME_PATH: chrome } });
+  const frame = path.join(job, "frame.png");
+  h.ffmpeg(["-ss", "0.6", "-i", path.join(folder, "captioned.mp4"), "-frames:v", "1", frame]);
+  for (const file of [frame, path.join(folder, "safe-zones.png"), path.join(folder, "sheet.png")]) {
+    assert.equal(pixelsNear(file, [0xc9, 0x21, 0xb1]), 0, `${path.basename(file)} shows the other picture`);
+    assert.ok(pixelsNear(file, [0x20, 0x40, 0x80], 40) > 1000, `${path.basename(file)} shows no frame of the video`);
+  }
+  // Chrome was started for the captions and for each picture, and the frames' names led elsewhere by then.
+  const said = fs.readFileSync(seen, "utf8").split("\n");
+  assert.equal(said.filter((line) => line === "drew").length, 3);
+  assert.ok(said.includes("frame"));
+  assert.ok(!said.includes("page"), "a page stood in the work folder");
 });

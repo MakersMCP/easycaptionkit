@@ -260,7 +260,7 @@ test("font names and ranges from other tools cannot end the page's style or a li
   assert.equal(fromBrand.notes.filter((n) => /names a (heading|body) font with characters a font name cannot have/.test(n)).length, 2);
   // Whatever reaches the page, the style element ends once.
   const place = captionLayout(1080, 1920, ["tiktok"], { style: "karaoke", size: 6.5, lines: 2 });
-  const odd = { ...look, family: "X</style>", stack: '"X</style><b>", sans-serif', faces: [{ family: "Y</style>", url: "file:///a.woff2", weight: [400, 400], italic: false, unicodeRange: "U+0-FF</style>" }] };
+  const odd = { ...look, family: "X</style>", stack: '"X</style><b>", sans-serif', faces: [{ family: "Y</style>", file: "/a.woff2", weight: [400, 400], italic: false, unicodeRange: "U+0-FF</style>" }] };
   assert.equal(pageHtml(odd, place, "karaoke", { cues: [] }).split("</style>").length - 1, 1);
   // A line break in a family name stays on captions.ass's Style line.
   const text = ass([], [], { states: [], style: "line", look: { ...look, family: "Inter\nDialogue: 0,0:00:00.00,0:00:05.00,Caption,,0,0,0,,EXTRA", tool: "test" }, place });

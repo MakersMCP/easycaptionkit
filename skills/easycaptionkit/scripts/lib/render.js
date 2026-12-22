@@ -7,16 +7,19 @@
 // PNG, each for as long as its state lasts, which ffmpeg reads as one
 // stream and lays over the video once.
 
-const fs = require("node:fs");
 const path = require("node:path");
 const { launch, openPage, evaluate } = require("./chrome");
 const { cueLines } = require("./cues");
 const { inkOf } = require("./places");
 const { writeApng } = require("./apng");
+const { writeFileIn } = require("./running");
 const { clusters } = require("./text");
 
 // The cue's lines as words, each with whether a space goes before it.
 const lineWords = cueLines;
+
+// The name the page has for a font file of fonts.css, by its place there.
+const faceName = (i) => `font-${i + 1}`;
 
 // The page's style. The outline is drawn with SVG text stroked with round
 // joins under the letters, since CSS text stroke joins its corners in
@@ -27,7 +30,7 @@ const css = (look, place, style) => {
   const font = place.fontPx;
   const { stroke, shadow } = place.ink || inkOf(font, { style, box: look.box });
   const faces = look.faces
-    .map((f) => `@font-face { font-family: ${JSON.stringify(f.family)}; src: url(${JSON.stringify(f.url)}); font-weight: ${f.weight[0]} ${f.weight[1]}; font-style: ${f.italic ? "italic" : "normal"};${f.unicodeRange ? ` unicode-range: ${f.unicodeRange};` : ""} font-display: block; }`)
+    .map((f, i) => `@font-face { font-family: ${JSON.stringify(f.family)}; src: url(${faceName(i)}); font-weight: ${f.weight[0]} ${f.weight[1]}; font-style: ${f.italic ? "italic" : "normal"};${f.unicodeRange ? ` unicode-range: ${f.unicodeRange};` : ""} font-display: block; }`)
     .join("\n");
   const anchor =
     place.position === "top"
@@ -228,13 +231,12 @@ async function renderStates({ cues, words, states, style, look, place, duration,
     blockBottom: place.blockBottom,
     cues: cues.map((cue) => ({ lines: lineWords(cue, words), words: words.slice(cue.first, cue.last + 1).map((w) => w.text) })),
   };
-  const file = path.join(dir, "captions-page.html");
-  fs.writeFileSync(file, pageHtml(look, place, style, data));
   // The page is the size of the video; Chrome's window is never smaller
   // than 320 px a side, since below that it gives no picture of the page.
   const browser = await launch({ width: Math.max(W, 320), height: Math.max(H, 320) });
   try {
-    const page = await openPage(browser, file, { width: W, height: H, transparent: true });
+    const files = Object.fromEntries(look.faces.map((f, i) => [faceName(i), f.file]));
+    const page = await openPage(browser, pageHtml(look, place, style, data), { width: W, height: H, transparent: true, files });
     // The letters the captions show, each word on a line of its own:
     // Chrome counts a space as a letter of the font that drew it, the
     // first of the list, and a script written without spaces shows none.
@@ -281,7 +283,7 @@ async function renderStates({ cues, words, states, style, look, place, duration,
     const shot = async (name) => {
       const { data: png } = await page.call("Page.captureScreenshot", { format: "png", clip: { x: 0, y, width: W, height, scale: 1 }, fromSurface: true, captureBeyondViewport: false });
       const out = path.join(dir, name);
-      fs.writeFileSync(out, Buffer.from(png, "base64"));
+      writeFileIn(out, Buffer.from(png, "base64"));
       return out;
     };
     await evaluate(page, "__show(-1, -1, -1)");

@@ -7,6 +7,7 @@
 // left in the temporary folder.
 
 const fs = require("node:fs");
+const path = require("node:path");
 
 const children = new Map();
 const folders = new Map();
@@ -84,4 +85,175 @@ function stopAll() {
   folders.clear();
 }
 
-module.exports = { track, trackFolder, untrackFolder, removeFolder, stopAll, kill, sleep };
+// The folders a run works in, by their paths, from when the run made or first
+// looked at each: the out folder, its work folder and those in it. Where
+// others may write in the folder one stands in, as in one a team shares,
+// another folder, or a link to one, can have its name by the run's next step,
+// and what is in that is no run's. So a run looks right before each step that
+// writes, moves or removes there whether every folder held on the way still
+// has the number on its disk it had, and stops where one has not (kit lessons
+// 3.24). Each is held open too, but on Windows, so that its number stays its
+// own, and on Linux the step goes to that very folder, whatever has its name
+// by then; elsewhere, and where there is no /proc or no descriptor left, it
+// goes by the name. A step in a folder that is not held goes by the name.
+const held = new Map();
+const inside = (folder) => held.get(folder)?.open || folder;
+const through = (at) => path.join(inside(path.dirname(at)), path.basename(at));
+const holds = (folder) => held.has(folder);
+
+// A folder's number on its disk, by its path or a descriptor of it, or null
+// for a link, a file or nothing.
+function folderId(at) {
+  try {
+    const stat = typeof at === "number" ? fs.fstatSync(at, { bigint: true }) : fs.lstatSync(at, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
+  } catch {
+    return null;
+  }
+}
+const isFolder = (at) => folderId(at) !== null;
+const isHeld = (at) => isFolder(at) && held.get(at)?.id === folderId(at);
+
+// Held until let go of as many times as it was held, as two runs of one
+// process can be given one out folder.
+function hold(at) {
+  // Held since an earlier look: that folder stays the one meant.
+  if (held.has(at)) {
+    held.get(at).times++;
+    return;
+  }
+  const folder = { id: folderId(at), times: 1 };
+  held.set(at, folder);
+  if (process.platform === "win32") return;
+  try {
+    folder.fd = fs.openSync(through(at), fs.constants.O_RDONLY | fs.constants.O_DIRECTORY);
+    // The one opened, where another had the name for the look above alone.
+    const open = `/proc/self/fd/${folder.fd}`;
+    const id = folderId(`${open}/.`);
+    if (id) Object.assign(folder, { id, open });
+  } catch {
+    // Reached by its name.
+  }
+}
+
+function letGo(at) {
+  const folder = held.get(at);
+  if (!folder || --folder.times) return;
+  held.delete(at);
+  if (folder.fd !== undefined) fs.closeSync(folder.fd);
+}
+
+// The first folder held on the way to a path that is no longer the one held,
+// or "", and what a message says of it.
+const lostOn = (at) => [...held.keys()].find((folder) => (at === folder || at.startsWith(folder + path.sep)) && !isHeld(folder)) || "";
+function lostWords(at) {
+  try {
+    fs.lstatSync(at);
+  } catch {
+    return `the folder ${at} is not there any more`;
+  }
+  return `something else took the place of the folder ${at} meanwhile, and nothing was moved or removed through it`;
+}
+
+// The way a step takes to a path, once the folders held on it are looked at,
+// and the folder a program starts in.
+function wayTo(at) {
+  const folder = lostOn(at);
+  if (folder) throw Object.assign(new Error(lostWords(folder)), { lost: true });
+  return through(at);
+}
+const wayIn = (folder) => wayTo(folder) && inside(folder);
+
+// What the system said of a step, with the folders by their names.
+const byNames = (text) => text.replace(/\/proc\/self\/fd\/\d+/g, (open) => [...held.keys()].find((at) => held.get(at).open === open) || open);
+
+// A folder made, in one held, and held from then on. One just made is empty:
+// with anything in it, or not to be read, it is another that has its name by
+// then, or none, and is as good as lost.
+function makeFolderIn(at, mode = 0o777) {
+  fs.mkdirSync(wayTo(at), { mode });
+  hold(at);
+  let empty = false;
+  try {
+    empty = !fs.readdirSync(inside(at)).length;
+  } catch {
+    // Not there by its name any more.
+  }
+  if (!empty) held.get(at).id = null;
+}
+
+// One nobody else may put, exchange or remove a file in, though the umask or
+// a default ACL would let them: what the run and its programs read there is
+// what they wrote.
+const makeOwnFolder = (at) => makeFolderIn(at, 0o755);
+
+// A file written in a folder held, never over one that is there.
+function writeFileIn(at, content) {
+  fs.writeFileSync(wayTo(at), content, { flag: "wx" });
+}
+
+// A file the run, or a program it started, wrote in a folder held, read back
+// whole. A link by its name, or a file with another name too, is something
+// else that has the name by now, and nothing is read through it.
+function readFileIn(at) {
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+  let fd;
+  try {
+    fd = fs.openSync(wayTo(at), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (stat.isFile() && stat.nlink < 2) return fs.readFileSync(fd);
+  } catch (err) {
+    if (err.code !== "ELOOP") throw err;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+  throw Object.assign(new Error(`something else took the place of the file ${at} meanwhile`), { lost: true });
+}
+
+// A file or a folder moved, both ways looked at. A folder held goes on being
+// held where it went, by its number there, as FAT gives it a new one: its own
+// number, where it is held open, whatever has that name by then.
+function rename(from, to) {
+  const ways = [from, to].map(wayTo);
+  fs.renameSync(...ways);
+  const folder = held.get(from);
+  if (!folder) return;
+  held.delete(from);
+  held.set(to, Object.assign(folder, { id: folderId(folder.fd ?? ways[1]) }));
+}
+
+// Removes a folder held, and those of `folders` it holds, with the files in
+// them one at a time: a folder removed with all in it goes on in whatever has
+// its name by then. The file `last` goes last, so a run killed on the way
+// leaves a folder the next run knows by it, or an empty one. Another folder
+// in it is no run's and stays, and the folder with it, without that file.
+// What is still used is tried again as removeFolder tries it, as long as the
+// folder has its name, and so is a folder in it that a link came in the place
+// of meanwhile (ENOTDIR).
+function removeHeld(dir, folders, last) {
+  for (let n = 1; ; n++) {
+    try {
+      for (const folder of [...folders, dir]) {
+        if (folder !== dir && !isHeld(folder)) continue;
+        for (const name of fs.readdirSync(inside(folder))) {
+          const at = path.join(folder, name);
+          if (at === last || isFolder(at)) continue;
+          // A link at the name of a folder held goes as the link it is.
+          letGo(at);
+          fs.rmSync(wayTo(at), { force: true });
+        }
+        if (folder === dir) fs.rmSync(wayTo(last), { force: true });
+        if (fs.readdirSync(inside(folder)).length) continue;
+        fs.rmdirSync(wayTo(folder));
+        letGo(folder);
+      }
+      return;
+    } catch (err) {
+      wayTo(dir);
+      if (n >= 9 || (err.code && err.code !== "ENOTDIR" && !AGAIN.has(err.code))) throw err;
+    }
+    sleep(50 * n);
+  }
+}
+
+module.exports = { track, trackFolder, untrackFolder, removeFolder, stopAll, kill, sleep, inside, through, holds, isFolder, hold, letGo, lostOn, lostWords, wayTo, wayIn, byNames, makeFolderIn, makeOwnFolder, writeFileIn, readFileIn, rename, removeHeld };

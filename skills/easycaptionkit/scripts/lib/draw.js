@@ -5,22 +5,19 @@
 // text, drawn where each app puts them, with the margins the captions keep
 // out of. Chrome lays them out; without Chrome, ffmpeg draws plainer ones.
 
-const fs = require("node:fs");
 const path = require("node:path");
-const { pathToFileURL } = require("node:url");
 const { launch, openPage, evaluate } = require("./chrome");
-const { frameAt, run, whyFailed } = require("./ffmpeg");
+const { frameAt, runToFile, whyFailed } = require("./ffmpeg");
 const { writeApng } = require("./apng");
+const { writeFileIn, readFileIn } = require("./running");
 const { clock } = require("./report");
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-// A frame as the pages that lay the pictures out name it in an img's src:
-// its file: URL, escaped as an attribute's text. The URL keeps a & and a ;
-// of the out folder's name, which a page reads as a character reference,
-// so a folder named x&sol;&period;&period;&sol;secret.png&num; had Chrome
-// draw a picture from outside the run's folder in the place of the frames
-// (ECK-16 of the injection audit).
-const frameSrc = (file) => esc(pathToFileURL(file).href);
+// The name a page that lays the pictures out has for a frame, by its place
+// there. No name of the out folder's is in the page: one it reads character
+// references in had Chrome draw a picture from outside the run's folder in
+// the place of the frames (ECK-16 of the injection audit).
+const frameName = (i) => `frame-${i + 1}.png`;
 
 // The cues the sheet shows: all of them up to `most`, else spread evenly.
 function sheetCues(cues, most = 24) {
@@ -134,7 +131,7 @@ function uiShapes(kind, box) {
 
 // One panel: the frame where the app shows it, the app's buttons over it,
 // the margins tinted and the space the captions may use outlined. `src` is
-// the frame as frameSrc writes it.
+// the frame as the page names it.
 function panel(zone, src, video, height) {
   if (zone.screen) {
     const s = height / zone.screen.height;
@@ -206,17 +203,18 @@ p { margin: 0; color: #b9b6ad; font-size: 13px; }
 .shot img { position: static; display: block; }
 .shot b { position: absolute; left: 6px; top: 6px; background: rgba(0, 0, 0, 0.72); color: #fff; padding: 2px 7px; border-radius: 6px; font-size: 13px; }`;
 
-async function screenshotPage(html, file, dir, { width = 1600, height = 900 } = {}) {
-  const page = path.join(dir, `${path.basename(file, ".png")}-page.html`);
-  fs.writeFileSync(page, html);
+// Draws a page that lays out frames, `frames` their PNGs in the order the
+// page names them (see frameName), into `file`.
+async function screenshotPage(html, frames, file, { width = 1600, height = 900 } = {}) {
+  const files = Object.fromEntries(frames.map((frame, i) => [frameName(i), readFileIn(frame)]));
   const browser = await launch({ width, height });
   try {
-    const tab = await openPage(browser, page, { width, height });
+    const tab = await openPage(browser, html, { width, height, files });
     await evaluate(tab, "Promise.all([...document.images].map((i) => i.decode().catch(() => {}))).then(() => true)");
     const size = await evaluate(tab, "({ w: Math.ceil(document.querySelector('.root').getBoundingClientRect().width), h: Math.ceil(document.querySelector('.root').getBoundingClientRect().height) })");
     await tab.call("Emulation.setDeviceMetricsOverride", { width: Math.max(320, size.w), height: Math.max(200, size.h), deviceScaleFactor: 1, mobile: false });
     const { data } = await tab.call("Page.captureScreenshot", { format: "png", captureBeyondViewport: true, clip: { x: 0, y: 0, width: size.w, height: size.h, scale: 1 } });
-    fs.writeFileSync(file, Buffer.from(data, "base64"));
+    writeFileIn(file, Buffer.from(data, "base64"));
   } finally {
     await browser.close();
   }
@@ -232,9 +230,8 @@ async function screenshotPage(html, file, dir, { width = 1600, height = 900 } = 
 // would convert its colors by.
 async function safeZonesPng({ bins, video, output, zones, cue, times = [], file, dir, frameTags = {} }) {
   const frame = await frameAt(bins, output, shotOf(cue, times).seek, path.join(dir, "zone-frame.png"), { width: Math.min(1080, video.width), ...frameTags });
-  const src = frameSrc(frame);
   const cells = zones.map((zone) => {
-    const p = panel(zone, src, video, 640);
+    const p = panel(zone, frameName(0), video, 640);
     return `<div class="cell" style="width:${Math.max(p.width, 300)}px">${p.html}
       <h2>${esc(zone.name)}</h2><p>${esc(marginsText(zone))}</p><p>From ${esc(zone.source)}, read ${esc(zone.read)}.</p>${zone.note ? `<p>${esc(zone.note)}</p>` : ""}</div>`;
   });
@@ -242,7 +239,7 @@ async function safeZonesPng({ bins, video, output, zones, cue, times = [], file,
     <div class="wrap">${cells.join("")}</div>
     <div class="note">Red: the margins each app covers with its buttons and text. Dashed green: where text is safe. The buttons are drawn roughly where each app puts them. Apps change their screens: check one post on a phone.</div>
   </div></body></html>`;
-  await screenshotPage(html, file, dir);
+  await screenshotPage(html, [frame], file);
 }
 
 // sheet.png: a frame of the captioned video for each caption, one that
@@ -253,10 +250,10 @@ async function sheetPng({ bins, video, output, cues, times = [], file, dir, fram
   const thumb = video.width >= video.height ? 400 : 240;
   const frames = await inPool(picked, (cue, i) => frameAt(bins, output, shots[i].seek, path.join(dir, `sheet-${String(i + 1).padStart(3, "0")}.png`), { width: thumb, ...frameTags }));
   const columns = video.width >= video.height ? 4 : 6;
-  const cells = picked.map((cue, i) => `<div class="shot"><img src="${frameSrc(frames[i])}" width="${thumb}"><b>${cue.n} · ${clock(shots[i].time)}</b></div>`);
+  const cells = picked.map((cue, i) => `<div class="shot"><img src="${frameName(i)}" width="${thumb}"><b>${cue.n} · ${clock(shots[i].time)}</b></div>`);
   const html = `<!doctype html><html><head><meta charset="utf-8"><style>${PAGE_CSS}</style></head><body>
     <div class="root sheet" style="display:inline-grid;grid-template-columns:repeat(${Math.min(columns, picked.length)}, ${thumb}px)">${cells.join("")}</div></body></html>`;
-  await screenshotPage(html, file, dir);
+  await screenshotPage(html, frames, file);
   return picked.length;
 }
 
@@ -272,7 +269,7 @@ async function plainPictures({ bins, video, output, cues, times = [], zones, cue
   // the captions' states are.
   const strip = path.join(dir, "sheet.apng");
   writeApng(strip, frames.map((png) => ({ png, ms: 1000 })));
-  let r = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-f", "apng", "-i", path.basename(strip), "-vf", `tile=${columns}x${rows}:padding=12:margin=12:color=0x15161a`, "-frames:v", "1", "-update", "1", path.resolve(sheetFile)], { cwd: dir });
+  let r = await runToFile(bins.ffmpeg, ["-f", "apng", "-i", path.basename(strip), "-vf", `tile=${columns}x${rows}:padding=12:margin=12:color=0x15161a`, "-frames:v", "1", "-update", "1", path.resolve(sheetFile)], { cwd: dir });
   if (r.code !== 0) throw new Error(`ffmpeg could not make sheet.png: ${whyFailed(r)}`);
   const frame = await frameAt(bins, output, shotOf(cue, times).seek, path.join(dir, "zone-frame.png"), { width: 0, ...frameTags });
   // The frame goes by its name, with ffmpeg in its folder, as sheet.apng
@@ -292,9 +289,9 @@ async function plainPictures({ bins, video, output, cues, times = [], zones, cue
     parts.push(`[${i}:v]${boxes.join(",")},scale=-2:640,pad=iw+24:ih+24:12:12:color=0x15161a[p${i}]`);
   });
   const graph = zones.length > 1 ? `${parts.join(";")};${zones.map((_, i) => `[p${i}]`).join("")}hstack=inputs=${zones.length}[out]` : `${parts[0]};[p0]null[out]`;
-  r = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", ...inputs, "-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-update", "1", path.resolve(zonesFile)], { cwd: dir });
+  r = await runToFile(bins.ffmpeg, [...inputs, "-filter_complex", graph, "-map", "[out]", "-frames:v", "1", "-update", "1", path.resolve(zonesFile)], { cwd: dir });
   if (r.code !== 0) throw new Error(`ffmpeg could not make safe-zones.png: ${whyFailed(r)}`);
   return picked.length;
 }
 
-module.exports = { frameSrc, safeZonesPng, sheetPng, plainPictures, sheetCues, momentOf, shotOf, marginsText, uiRects, UI };
+module.exports = { safeZonesPng, sheetPng, plainPictures, sheetCues, momentOf, shotOf, marginsText, uiRects, UI };

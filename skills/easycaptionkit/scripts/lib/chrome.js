@@ -2,9 +2,9 @@
 
 // The user's Chrome, headless, over the DevTools protocol on a pipe (file
 // descriptors 3 and 4), so no port is opened. Each run gets a throwaway
-// profile, and the browser stays offline: the captions page carries its
-// own fonts as local files, and a resolver rule fails every name and
-// address the browser would reach. Behind the rule, where no Chrome
+// profile, and the browser stays offline: a page and the files it names, as
+// its fonts, come from the run over that pipe (see openPage()), and a
+// resolver rule fails every name and address the browser would reach. Behind the rule, where no Chrome
 // policy sets a proxy or a DNS over HTTPS of its own, every request goes
 // to a proxy at 127.0.0.1:9 that refuses it, and the browser's DNS over
 // HTTPS, whose requests Chrome sends past any proxy, is off (see launch()).
@@ -494,13 +494,12 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     // HTTPS, which outranks the file; the rule below holds either way.
     "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,DnsOverHttpsUpgrade",
     "--use-mock-keychain", "--password-store=basic", "--force-color-profile=srgb", "--font-render-hinting=none",
-    "--allow-file-access-from-files",
     // Chrome's sandbox does not start as root; anyone else keeps it.
     ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []),
     ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
     // The rule fails every name and address the browser would reach, as
-    // the kit needs none: its pages and their fonts are files, and DevTools
-    // runs over the pipe. With the rule alone, Chrome 155 still started its
+    // the kit needs none: its pages and what they name come over the pipe
+    // DevTools runs on. With the rule alone, Chrome 155 still started its
     // DNS over HTTPS requests, and they ended in the browser with
     // ERR_NAME_NOT_RESOLVED, nothing asked and nothing sent. It fails
     // 127.0.0.1 too, where a local proxy agent may listen: a Chrome policy
@@ -661,12 +660,56 @@ async function evaluate(page, expression, timeout = 30_000) {
   return r.result ? r.result.value : undefined;
 }
 
-// Opens an HTML file in a page of the given size, with a see-through
+// The address a page has: its own, and one that leads nowhere.
+const PAGE = "https://easycaptionkit.invalid/";
+// Chrome takes a DevTools message of up to 100 MB and answers nothing more
+// past that, so a larger file, as base64 makes it, is not there for a page.
+const MOST_HANDED = 64 * 1024 * 1024;
+
+// What a page gets for an address it asks for: its own HTML, the file it
+// names, or null.
+function handed(url, html, files) {
+  const name = url.startsWith(PAGE) ? url.slice(PAGE.length) : null;
+  const file = name === "" ? Buffer.from(html) : name !== null && Object.hasOwn(files, name) ? files[name] : null;
+  if (file === null) return null;
+  if (Buffer.isBuffer(file)) return file.length > MOST_HANDED ? null : file;
+  try {
+    const stat = fs.statSync(file);
+    return stat.isFile() && stat.size <= MOST_HANDED ? fs.readFileSync(file) : null;
+  } catch {
+    // Not there any more, or not to be read: the page does without it.
+    return null;
+  }
+}
+
+// Opens a page of the given size from its HTML, with a see-through
 // background when `transparent`, and waits for it to load, for 30 s at
 // most, or until Chrome is gone, with Chrome's own error. The timer keeps
 // the process going while it waits.
-async function openPage(browser, file, { width, height, transparent = false }) {
+//
+// `files` are those the page names, by the names it has for them: each its
+// bytes, or the path of a file the run was given, as a font of fonts.css,
+// read once the page asks for it. The page and its files go to Chrome over
+// the pipe and none is opened from the disk, so a page is always the one the
+// run made, whatever is in the folders it works in. Chrome lets a page at
+// such an address open no file of the machine's, and any other address the
+// page asks for fails here.
+async function openPage(browser, html, { width, height, transparent = false, files = {} }) {
   const page = await browser.page();
+  browser.on((message) => {
+    if (message.sessionId !== page.sessionId || message.method !== "Fetch.requestPaused") return;
+    const { requestId, request } = message.params;
+    const body = handed(request.url, html, files);
+    const refuse = () => page.call("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+    const responseHeaders = [
+      { name: "Content-Type", value: request.url === PAGE ? "text/html; charset=utf-8" : "application/octet-stream" },
+      { name: "Cache-Control", value: "no-store" },
+    ];
+    // What Chrome does not take fails too, and with Chrome gone so does the
+    // wait below.
+    (body ? page.call("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders, body: body.toString("base64") }).catch(refuse) : refuse()).catch(() => {});
+  });
+  await page.call("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await page.call("Page.enable");
   await page.call("Runtime.enable");
   await page.call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false });
@@ -680,9 +723,9 @@ async function openPage(browser, file, { width, height, transparent = false }) {
     browser.on(on);
     timer = setTimeout(() => resolve(false), 30_000);
   });
-  const { pathToFileURL } = require("node:url");
   try {
-    await page.call("Page.navigate", { url: pathToFileURL(file).href });
+    const { errorText } = await page.call("Page.navigate", { url: PAGE });
+    if (errorText) throw failed(`the captions page did not load (${errorText})`);
     if (!(await Promise.race([loaded, browser.lost]))) throw failed("the captions page did not load within 30 s");
   } finally {
     clearTimeout(timer);

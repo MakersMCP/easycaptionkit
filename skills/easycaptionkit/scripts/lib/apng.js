@@ -9,6 +9,7 @@
 // only ffmpeg 5.1 and newer time its pictures to the millisecond.
 
 const fs = require("node:fs");
+const { wayTo, readFileIn } = require("./running");
 
 const SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 // A frame's time is a 16-bit count of its delay's unit: a longer one is
@@ -36,7 +37,7 @@ function crc32(parts) {
 // transparency, the color space), and the picture's compressed data, the
 // contents of its IDAT chunks in order.
 function readPng(file) {
-  const buf = fs.readFileSync(file);
+  const buf = readFileIn(file);
   if (buf.length < 8 || !buf.subarray(0, 8).equals(SIGNATURE)) throw new Error(`${file} is not a PNG`);
   let header = null;
   const before = [];
@@ -85,7 +86,7 @@ function writeApng(file, frames) {
   const kind = kindOf(first);
   const width = first.header.readUInt32BE(0);
   const height = first.header.readUInt32BE(4);
-  const fd = fs.openSync(file, "w");
+  const fd = fs.openSync(wayTo(file), "wx");
   try {
     const put = (type, ...parts) => {
       const head = Buffer.alloc(8);

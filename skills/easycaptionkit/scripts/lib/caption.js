@@ -24,7 +24,7 @@ const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
 const { jsonShape, jsonProblem, decodeText } = require("./files");
-const { stopAll, removeFolder } = require("./running");
+const { stopAll, inside, isFolder, hold, letGo, lostOn, lostWords, wayTo, byNames, makeFolderIn, makeOwnFolder, writeFileIn, rename, removeHeld } = require("./running");
 const { throughLink } = require("./links");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
 const version = require("./version");
@@ -284,7 +284,8 @@ function filesSaid(data) {
 // folder knows them, and knows them changed even when a hand edit keeps
 // the size.
 function writtenFiles(dir, names) {
-  return Object.fromEntries(names.filter((name) => name !== "captions.json").map((name) => [name, { size: fs.statSync(path.join(dir, name)).size, sha256: sha256Of(path.join(dir, name)) }]));
+  const at = (name) => wayTo(path.join(dir, name));
+  return Object.fromEntries(names.filter((name) => name !== "captions.json").map((name) => [name, { size: fs.statSync(at(name)).size, sha256: sha256Of(at(name)) }]));
 }
 
 // Checked before any work: a run replaces the files it writes in the
@@ -515,8 +516,11 @@ function outFolder(options, base, source, wordsFile) {
 
 // The name a run gives its work folder (see workFolder): a folder by
 // another name that starts so, as one planted to put words of its own
-// into the message that names it, is no run's, and stays.
+// into the message that names it, is no run's, and stays. And the folders a
+// run makes in it.
 const WORK = /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/;
+const inWork = (work) => ["fonts", ".before", ".replaced"].map((name) => path.join(work, name));
+const removeWork = (work) => removeHeld(work, inWork(work), path.join(work, "owner.json"));
 const DAY = 24 * 3600 * 1000;
 // The signals that stop a run, with the code it ends with: Ctrl+Break
 // sends SIGBREAK on Windows.
@@ -527,6 +531,8 @@ const SIGNALS = signalsOf(process.platform);
 // own of the few bytes a run writes there. A folder that came from someone
 // else can hold a link by that name, or a named pipe, a read of which waits in
 // the system for a writer, where neither Ctrl-C nor a kill reaches the run.
+// One that is not the object a run writes, with its pid, host and start, as
+// null or a host that is no text, names no run.
 const MOST_OWNER = 4096;
 function ownerOf(work) {
   const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
@@ -536,7 +542,8 @@ function ownerOf(work) {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile() || stat.size > MOST_OWNER) return null;
     const bytes = Buffer.alloc(MOST_OWNER);
-    return JSON.parse(bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0)));
+    const owner = JSON.parse(bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0)));
+    return Number.isInteger(owner.pid) && typeof owner.host === "string" && typeof owner.started === "string" ? owner : null;
   } catch {
     return null;
   } finally {
@@ -544,21 +551,17 @@ function ownerOf(work) {
   }
 }
 
-// The run that owns a work folder, while it is still going: its process
+// Whether the run that owns a work folder is still going: its process
 // is alive on this machine. A run on another machine (a shared folder)
-// cannot be asked, so its folder counts as live for a day. An owner.json
-// that is not the object a run writes, with its pid, host and start, as
-// null or a host that is no text, names no run.
-function liveOwner(work) {
-  const owner = ownerOf(work);
-  if (!owner || typeof owner !== "object" || typeof owner.host !== "string" || typeof owner.started !== "string") return null;
-  if (!Number.isInteger(owner.pid) || !(Date.now() - Date.parse(owner.started) < DAY)) return null;
-  if (owner.host !== os.hostname()) return owner;
+// cannot be asked, so its folder counts as live for a day.
+function isLive(owner) {
+  if (!(Date.now() - Date.parse(owner.started) < DAY)) return false;
+  if (owner.host !== os.hostname()) return true;
   try {
     process.kill(owner.pid, 0);
-    return owner;
+    return true;
   } catch (err) {
-    return err.code === "EPERM" ? owner : null;
+    return err.code === "EPERM";
   }
 }
 
@@ -566,40 +569,80 @@ function liveOwner(work) {
 // still using stops this one. One a stopped run left goes, once the
 // earlier files it held, which that run could not put back, are back in
 // the folder; one whose name the folder has again stops the run, and the
-// message says where it is. Only a folder is a work folder: a link or a
-// file by such a name is no run's, and stays where it is, as does what a
-// link named .before leads to. Returns a note for each file put back,
-// which CAPTIONS.md and captions.json keep, the folder named from the
-// folder the run was started in (see report's fromStart). A message names
+// message says where it is. Only a folder with a run's owner.json is a work
+// folder, or an empty one, as of a run killed right after it made it: a link
+// or a file by such a name is no run's, and stays where it is, as does what a
+// link named .before leads to, and so does any other folder, which can be one
+// of the user's that was given that name. One another user's run left, which
+// this user may not remove, stays too: it is in nobody's way. Returns a note
+// for each file put back and for each folder left so, which CAPTIONS.md and
+// captions.json keep, the folder named from the folder the run was started
+// in (see report's fromStart). A message names
 // a folder to move or remove in a code span, from that folder too, as a
 // name to give the user and no command, and says of another machine's
 // run only that it is one, as owner.json holds whatever was written there.
 function recover(dir, given) {
+  if (!fs.existsSync(dir)) return [];
+  hold(dir);
+  try {
+    return fs.readdirSync(dir).filter((name) => WORK.test(name)).flatMap((name) => recoverWork(dir, given, path.join(dir, name)));
+  } finally {
+    letGo(dir);
+  }
+}
+
+function recoverWork(dir, given, work) {
   const notes = [];
-  if (!fs.existsSync(dir)) return notes;
-  const folder = (file) => Boolean(lstatOf(file) && lstatOf(file).isDirectory());
-  for (const name of fs.readdirSync(dir)) {
-    if (!WORK.test(name)) continue;
-    const work = path.join(dir, name);
-    if (!folder(work)) continue;
-    const owner = liveOwner(work);
-    if (owner) throw new Error(`Another easycaptionkit run (process ${owner.pid}${owner.host !== os.hostname() ? " on another machine" : ""}) is writing to ${named(given)}. Wait for it to end, or pick another --out. If no run is going, remove ${code(fromStart(work))}`);
+  if (!isFolder(work)) return notes;
+  const folders = [work];
+  hold(work);
+  try {
+    const owner = ownerOf(inside(work));
+    if (!owner) {
+      try {
+        fs.rmdirSync(work);
+      } catch {
+        // Not empty: no run's.
+      }
+      return notes;
+    }
+    if (isLive(owner)) throw new Error(`Another easycaptionkit run (process ${owner.pid}${owner.host !== os.hostname() ? " on another machine" : ""}) is writing to ${named(given)}. Wait for it to end, or pick another --out. If no run is going, remove ${code(fromStart(work))}`);
+    for (const folder of inWork(work).filter(isFolder)) {
+      hold(folder);
+      folders.push(folder);
+    }
     const before = path.join(work, ".before");
     let kept = [];
     try {
-      if (folder(before)) kept = fs.readdirSync(before).filter((file) => OUTPUTS.includes(file));
+      if (isFolder(before)) kept = fs.readdirSync(inside(before)).filter((file) => OUTPUTS.includes(file));
     } catch {
       // Nothing was kept.
     }
-    const taken = kept.filter((file) => fs.lstatSync(path.join(dir, file), { throwIfNoEntry: false }));
+    const taken = kept.filter((file) => fs.lstatSync(wayTo(path.join(dir, file)), { throwIfNoEntry: false }));
     if (taken.length) throw new Error(`${code(fromStart(before))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${code(fromStart(work))} and run again`);
     for (const file of kept) {
-      fs.renameSync(path.join(before, file), path.join(dir, file));
+      rename(path.join(before, file), path.join(dir, file));
       notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
     }
-    removeFolder(work);
+    try {
+      removeWork(work);
+    } catch (err) {
+      if (!["EACCES", "EPERM"].includes(err.code) || !process.getuid || fs.statSync(inside(work)).uid === process.getuid()) throw err;
+      notes.push(`Another user's run that was killed left its work folder ${path.basename(work)} in ${namedFromStart(given)}. It stays there, as only they may remove it, and their next run into the folder does.`);
+    }
+  } catch (err) {
+    throw inWords(err, given);
+  } finally {
+    folders.forEach(letGo);
   }
   return notes;
+}
+
+// An error of a step in a folder held, with the folders by their names.
+function inWords(err, given) {
+  err.message = `${err.lost ? `Cannot write to ${named(given)}: ` : ""}${byNames(err.message)}`;
+  delete err.lost;
+  return err;
 }
 
 // ─── a run stopped by a signal ────────────────────────────────────────────
@@ -637,8 +680,8 @@ function stopBySignal(signal, { json = false } = {}) {
   if (stopping) return;
   stopping = true;
   stopAll();
-  for (const run of [...going]) abandon(run);
-  const message = last.folder === null ? "stopped" : last.done ? "" : `stopped, so ${named(last.folder)} is as it was`;
+  const lost = [...going].map(abandon).find(Boolean);
+  const message = last.folder === null ? "stopped" : last.done ? "" : `stopped, so ${named(last.folder)} is as it was${also(lost)}`;
   if (message && json) say(1, toJson({ ok: false, error: message }) + "\n");
   if (message) say(2, `easycaptionkit: ${terminal(message)}\n`);
   for (const [name, listener] of watching) process.removeListener(name, listener);
@@ -687,9 +730,9 @@ function watchExit() {
   process.on("exit", (code) => {
     const runs = [...going];
     stopAll();
-    for (const run of runs) abandon(run);
+    const lost = runs.map(abandon).find(Boolean);
     if (!runs.length || code || process.exitCode) return;
-    const message = `the run ended before it was done, so ${named(runs[runs.length - 1].given || runs[runs.length - 1].dir)} is as it was`;
+    const message = `the run ended before it was done, so ${named(runs[runs.length - 1].given || runs[runs.length - 1].dir)} is as it was${also(lost)}`;
     if (asJson) say(1, toJson({ ok: false, error: message }) + "\n");
     say(2, `easycaptionkit: ${terminal(message)}\n`);
     process.exitCode = 1;
@@ -705,7 +748,6 @@ function begin(given, files = []) {
   watchExit();
   // Looked at once more, as the video was read since.
   noLink(given, files);
-  recover(dir, given);
   // The first folder mkdir made, if it made any: a failed run removes
   // what it made, up to there. One that fails as it starts, as a work
   // folder the disk refuses, takes away what it made too, where it was
@@ -713,11 +755,12 @@ function begin(given, files = []) {
   const made = fs.mkdirSync(dir, { recursive: true });
   let work = "";
   try {
+    hold(dir);
+    recover(dir, given);
     work = workFolder(dir);
-    fs.writeFileSync(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
+    writeFileIn(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n");
   } catch (err) {
-    abandon({ dir, given, made, work, keep: false });
-    throw err;
+    throw failed({ dir, given, made, work, keep: false }, err);
   }
   const run = { dir, given, made, work, keep: false };
   going.add(run);
@@ -729,16 +772,15 @@ function begin(given, files = []) {
   return run;
 }
 
-// A run's work folder in `dir`, by a name no other run has: made with the
-// default mode, so it takes the umask and, under a default ACL, the access
-// the folder gives, as the files of the run do. mkdtemp's 0700 would shut
-// out the others the ACL lets in, as a hosted worker that clears what a
-// run killed outright left behind.
+// A run's work folder in `dir`, by a name no other run has. Others may read
+// in it as far as the umask or a default ACL lets them, as another user's
+// run reads there whether this one is still going, and none but this user
+// may write in it.
 function workFolder(dir) {
   for (let n = 1; ; n++) {
     const work = path.join(dir, `.easycaptionkit-work-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
     try {
-      fs.mkdirSync(work);
+      makeOwnFolder(work);
       return work;
     } catch (err) {
       if (err.code !== "EEXIST" || n >= 20) throw err;
@@ -749,6 +791,7 @@ function workFolder(dir) {
 function release(run) {
   going.delete(run);
   if (run.stop) for (const signal of Object.keys(SIGNALS)) process.removeListener(signal, run.stop);
+  [run.dir, run.work, ...inWork(run.work)].forEach(letGo);
 }
 
 // The run's files, in a folder of their own next to the work folder, when
@@ -759,12 +802,16 @@ function setAside(run, names) {
   for (let n = 1; ; n++) {
     const aside = path.join(run.dir, n === 1 ? "easycaptionkit-new" : `easycaptionkit-new-${n}`);
     try {
-      fs.mkdirSync(aside);
+      makeFolderIn(aside);
     } catch (err) {
       if (err.code === "EEXIST" && n < 100) continue;
       throw err;
     }
-    for (const name of names) fs.renameSync(path.join(run.work, name), path.join(aside, name));
+    try {
+      for (const name of names) rename(path.join(run.work, name), path.join(aside, name));
+    } finally {
+      letGo(aside);
+    }
     return aside;
   }
 }
@@ -784,7 +831,7 @@ function setAside(run, names) {
 // run's: the folder is left as it is, and the new files go in a folder of
 // their own, which the error names.
 function finish(run, names, { stale = true, view = null } = {}) {
-  const how = view ? OUTPUTS.filter((name) => stale || names.includes(name)).map((name) => [name, changedSince(view, run.dir, name)]) : [];
+  const how = view ? OUTPUTS.filter((name) => stale || names.includes(name)).map((name) => [name, changedSince(view, inside(run.dir), name)]) : [];
   const came = how.filter(([, h]) => h === "came").map(([name]) => name);
   const changed = how.filter(([, h]) => h === "changed").map(([name]) => name);
   if (came.length || changed.length) {
@@ -794,62 +841,81 @@ function finish(run, names, { stale = true, view = null } = {}) {
     throw new Error(`${what} while this run was going, so the run left the folder as it was. Its files are in ${code(fromStart(aside))}: move them where you want them, or run again`);
   }
   const before = path.join(run.work, ".before");
-  fs.mkdirSync(before);
+  makeFolderIn(before);
   const moved = [];
   const placed = [];
   try {
     for (const name of OUTPUTS) {
       if (!stale && !names.includes(name)) continue;
-      if (!fs.lstatSync(path.join(run.dir, name), { throwIfNoEntry: false })) continue;
-      fs.renameSync(path.join(run.dir, name), path.join(before, name));
+      if (!fs.lstatSync(wayTo(path.join(run.dir, name)), { throwIfNoEntry: false })) continue;
+      rename(path.join(run.dir, name), path.join(before, name));
       moved.push(name);
     }
     for (const name of names) {
-      fs.renameSync(path.join(run.work, name), path.join(run.dir, name));
+      rename(path.join(run.work, name), path.join(run.dir, name));
       placed.push(name);
     }
   } catch (err) {
     const left = [];
-    for (const name of placed.reverse()) {
+    // A new file goes from the folder, also where the work folder is no
+    // longer the one it came from.
+    const stay = placed.filter((name) => {
       try {
-        fs.renameSync(path.join(run.dir, name), path.join(run.work, name));
+        fs.rmSync(wayTo(path.join(run.dir, name)), { force: true });
+        return false;
       } catch {
-        // Replaced again from `before` below, or left as it is.
+        return true;
       }
-    }
+    });
     for (const name of moved.reverse()) {
       try {
-        fs.rmSync(path.join(run.dir, name), { force: true });
-        fs.renameSync(path.join(before, name), path.join(run.dir, name));
+        rename(path.join(before, name), path.join(run.dir, name));
       } catch {
         left.push(name);
       }
     }
-    // An earlier file that could not go back stays in the work folder.
+    // An earlier file that could not go back stays in the work folder, also
+    // where that is under another name now.
     if (left.length) run.keep = true;
-    throw new Error(`Could not move the new files into ${shown(run.dir)}: ${err.message}. ${left.length ? `The earlier ${left.join(", ")} could not be put back and ${left.length === 1 ? "is" : "are"} in ${shown(before)}, where the next run into the folder puts ${left.length === 1 ? "it" : "them"} back` : "The folder is as it was"}`);
+    const lost = lostOn(before);
+    const had = lost && `the folder that had the name ${shown(lost)}`;
+    const [it, is] = left.length === 1 ? ["it", "is"] : ["them", "are"];
+    const now = stay.length
+      ? `The new ${stay.join(", ")} ${stay.length === 1 ? "is" : "are"} still in ${had || shown(run.dir)}${left.length ? `, and the earlier ${left.join(", ")} in ${path.join(path.basename(run.work), ".before")} there` : ""}`
+      : left.length
+        ? `The earlier ${left.join(", ")} could not be put back and ${is} in ${had ? `${had}: once it has it again` : `${shown(before)}, where`} the next run into the folder puts ${it} back`
+        : "The folder is as it was";
+    throw new Error(`Could not move the new files into ${shown(run.dir)}: ${err.message}. ${now}`);
   }
-  release(run);
   if (last.folder === run.given) last.done = true;
   try {
-    fs.renameSync(before, path.join(run.work, ".replaced"));
-    removeFolder(run.work);
+    rename(before, path.join(run.work, ".replaced"));
+  } catch {
+    // Removed under the name it has.
+  }
+  try {
+    removeWork(run.work);
   } catch {
     // The files are in place; the next run into this folder removes it.
   }
+  release(run);
 }
 
+// Ends a run that did not end well. Gives what a message adds of a folder it
+// worked in that is no longer there under its name, or "".
 function abandon(run) {
-  release(run);
+  const lost = lostOn(run.work || run.dir);
+  const words = lost && lostWords(lost);
   // With no work folder yet, as where the disk refused it, there is none.
   if (!run.keep && run.work) {
     try {
-      removeFolder(run.work);
+      removeWork(run.work);
     } catch {
       // Gone with the next run into this folder.
     }
   }
-  if (!run.made) return;
+  release(run);
+  if (!run.made) return words;
   // The folders this run made, deepest first, as long as they are empty:
   // what is in them otherwise is not this run's.
   for (let at = run.dir; ; at = path.dirname(at)) {
@@ -860,7 +926,9 @@ function abandon(run) {
     }
     if (at === run.made || path.dirname(at) === at) break;
   }
+  return words;
 }
+const also = (words) => (words ? `. ${words[0].toUpperCase()}${words.slice(1)}` : "");
 
 // Two turns of the event loop, so that a signal that came while the run
 // worked without a pause, as it reads a large words file into captions and
@@ -873,8 +941,17 @@ const heard = () => new Promise((resolve) => setImmediate(() => setImmediate(res
 // ffmpeg still taking a frame would write into it.
 function fail(run, err) {
   stopAll();
-  abandon(run);
-  throw err;
+  throw failed(run, err);
+}
+
+// The run ended, and its error, which also says where a folder it worked in
+// lost its name: a step can fail for that in words of the system's, ffmpeg's
+// or Chrome's, which do not.
+function failed(run, err) {
+  inWords(err, run.given);
+  const lost = abandon(run);
+  if (!err.message.includes(lost)) err.message += also(lost);
+  return err;
 }
 
 const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
@@ -992,7 +1069,7 @@ function fontsOfLook(look, work) {
   const left = [];
   if (!look.faces.length) return { dir: "", names, left };
   const dir = path.join(work, "fonts");
-  fs.mkdirSync(dir);
+  makeOwnFolder(dir);
   const taken = new Set();
   for (const file of new Set(look.faces.map((f) => f.file))) {
     const why = notFont(file);
@@ -1008,13 +1085,14 @@ function fontsOfLook(look, work) {
     let name = within("", base);
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = within(`${n}-`, base);
     taken.add(name.toLowerCase());
+    const to = wayTo(path.join(dir, name));
     try {
-      fs.linkSync(file, path.join(dir, name));
+      fs.linkSync(file, to);
     } catch {
       // Where no link can be made, as across file systems, a copy, which
       // stops the run with what the system said where it fails, as on a
       // full disk.
-      fs.copyFileSync(file, path.join(dir, name));
+      fs.copyFileSync(file, to, fs.constants.COPYFILE_EXCL);
     }
     names.set(name, file);
   }
@@ -1217,7 +1295,7 @@ async function captionVideo(videoFile, options) {
       // libass measures nothing it is given: a line that by the estimate is
       // wider than the safe space is drawn smaller.
       const scales = estimatedScales(cues, words, { style: options.style, place, font });
-      fs.writeFileSync(path.join(run.work, "captions.ass"), assFile(scales));
+      writeFileIn(path.join(run.work, "captions.ass"), assFile(scales));
       // libass draws from a copy whose colors are at the reference white for
       // graphics on HDR, as Chrome's are, and that names the matrix and range
       // the picture has as the ass filter gets it, or, for a filter that
@@ -1228,7 +1306,7 @@ async function captionVideo(videoFile, options) {
       let burnAss = path.join(run.work, "captions.ass");
       if (level < 1 || draw.header !== color.header || draw.tint) {
         burnAss = path.join(run.work, "burn.ass");
-        fs.writeFileSync(burnAss, assFile(scales, { level, matrix: draw.header, tint: draw.tint }));
+        writeFileIn(burnAss, assFile(scales, { level, matrix: draw.header, tint: draw.tint }));
       }
       const made = await ffmpeg.burn({ bins, caps, video, output: out, ass: burnAss, assMatrix: draw.matrix, assFull: draw.full, fontsDir: fonts.dir, fill, onProgress: progress });
       // A lit color such a filter cannot give as the video's matrix codes it
@@ -1263,7 +1341,7 @@ async function captionVideo(videoFile, options) {
         else if (err.chrome && err.start) err.message = `${said}. Pass --libass to have ffmpeg draw the captions without Chrome where this ffmpeg's libass can use the font files of fonts.css`;
         throw err;
       }
-      fs.writeFileSync(path.join(run.work, "captions.ass"), assFile(drawn.scales));
+      writeFileIn(path.join(run.work, "captions.ass"), assFile(drawn.scales));
       log(`Encoding ${shown(titled)} with the captions (${caps.encoder.name})`);
       const made = await ffmpeg.burn({ bins, caps, video, output: out, overlay: { file: drawn.file, y: drawn.y }, fill, onProgress: progress });
       notes.push(...made.notes);
@@ -1279,11 +1357,11 @@ async function captionVideo(videoFile, options) {
     // file it copies.
     const names = ["captioned.mp4", "captions.ass"];
     if (timeline.copy) {
-      fs.writeFileSync(path.join(run.work, "captioned.timeline.json"), timeline.copy);
+      writeFileIn(path.join(run.work, "captioned.timeline.json"), timeline.copy);
       names.push("captioned.timeline.json");
     }
-    fs.writeFileSync(path.join(run.work, "captions.srt"), srt(cues));
-    fs.writeFileSync(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(options.words)}` }));
+    writeFileIn(path.join(run.work, "captions.srt"), srt(cues));
+    writeFileIn(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(options.words)}` }));
     names.push("captions.srt", "captions.vtt");
 
     // What the result is, measured: its frames' own times give the frame
@@ -1360,12 +1438,12 @@ async function captionVideo(videoFile, options) {
       frameStep,
       notes,
     };
-    fs.writeFileSync(path.join(run.work, "CAPTIONS.md"), captionsMarkdown(facts));
+    writeFileIn(path.join(run.work, "CAPTIONS.md"), captionsMarkdown(facts));
     names.push("CAPTIONS.md");
     const files = writtenFiles(run.work, names);
-    fs.writeFileSync(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, video.duration), 2) + "\n");
+    writeFileIn(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, video.duration), 2) + "\n");
     const json = captionsJson({ ...facts, files: { ...files, ...writtenFiles(run.work, ["words.json"]) } });
-    fs.writeFileSync(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
+    writeFileIn(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
     names.push("words.json", "captions.json");
     await heard();
     finish(run, names, { view });
@@ -1559,10 +1637,10 @@ async function makeSubtitles(wordsFile, options) {
     if (small.count) notes.push(`${small.count} ${options.style === "word" ? (small.count === 1 ? "word" : "words") : small.count === 1 ? "caption" : "captions"} of captions.ass ${small.count === 1 ? "has" : "have"} a line longer than the safe space takes at ${place.fontPx} px, by an estimate of the letters' width, so captions.ass draws ${small.count === 1 ? "it" : "them"} smaller, ${small.count === 1 ? "at" : "the smallest at"} ${percentOf(small.smallest)}% of the size.`);
     notes.push(...specialNote(cues));
     await heard();
-    fs.writeFileSync(path.join(run.work, "captions.srt"), srt(cues));
-    fs.writeFileSync(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(wordsFile)}` }));
+    writeFileIn(path.join(run.work, "captions.srt"), srt(cues));
+    writeFileIn(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(wordsFile)}` }));
     // With a video, captions.ass names its matrix and range, which players convert the colors with.
-    fs.writeFileSync(path.join(run.work, "captions.ass"), ass(assCues, words, { states: assStates, style: options.style, look: { ...look, tool: TOOL }, place, title: path.basename(options.video || wordsFile), scales: assScales, font, matrix: video ? ffmpeg.colorOf(video).header : "" }));
+    writeFileIn(path.join(run.work, "captions.ass"), ass(assCues, words, { states: assStates, style: options.style, look: { ...look, tool: TOOL }, place, title: path.basename(options.video || wordsFile), scales: assScales, font, matrix: video ? ffmpeg.colorOf(video).header : "" }));
     const facts = {
       tool: TOOL,
       out: dir,
@@ -1586,11 +1664,11 @@ async function makeSubtitles(wordsFile, options) {
       reading: readingSpeed(cues),
       notes,
     };
-    fs.writeFileSync(path.join(run.work, "CAPTIONS.md"), subtitlesMarkdown(facts));
+    writeFileIn(path.join(run.work, "CAPTIONS.md"), subtitlesMarkdown(facts));
     const files = writtenFiles(run.work, ["captions.srt", "captions.vtt", "captions.ass", "CAPTIONS.md"]);
-    fs.writeFileSync(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, end), 2) + "\n");
+    writeFileIn(path.join(run.work, "words.json"), toJson(wordsJson(words, read, files, first, end), 2) + "\n");
     const json = captionsJson({ ...facts, files: { ...files, ...writtenFiles(run.work, ["words.json"]) } });
-    fs.writeFileSync(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
+    writeFileIn(path.join(run.work, "captions.json"), toJson(json, 2) + "\n");
     await heard();
     finish(run, ["captions.srt", "captions.vtt", "captions.ass", "words.json", "captions.json", "CAPTIONS.md"], { stale: false, view });
     return { dir, captions: json, facts };

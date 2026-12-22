@@ -502,7 +502,7 @@ test("a value where text goes in another file a run reads, as the tool or a SHA-
   refused("odd-tool", { "captions.json": { tool: odd } }, /already holds a captions\.json that easycaptionkit did not write, and this run would replace it\./);
   // One that gives such a SHA-256 for a file vouches for none.
   refused("odd-sha", { "captions.json": { tool: "easycaptionkit 0.1.0", files: { "captions.srt": { size: 7, sha256: odd } } }, "captions.srt": "earlier" }, /already holds captions\.srt, and no captions\.json or words\.json from an earlier easycaptionkit run says it made it\./);
-  // A work folder whose owner.json is null, or names its host or its start so, is no run's, and goes.
+  // A folder by a work folder's name whose owner.json is null, or names its host or its start so, is no run's, and stays.
   const now = new Date().toISOString();
   for (const [n, owner] of [null, { pid: process.pid, host: odd, started: now }, { pid: process.pid, host: require("node:os").hostname(), started: odd }].entries()) {
     const folder = path.join(dir, `odd-owner-${n}`);
@@ -510,7 +510,7 @@ test("a value where text goes in another file a run reads, as the tool or a SHA-
     fs.writeFileSync(path.join(folder, ".easycaptionkit-work-1-000000aa", "owner.json"), JSON.stringify(owner));
     const r = run(["subtitles", words, "--out", folder]);
     assert.equal(r.status, 0, r.stderr);
-    assert.equal(fs.existsSync(path.join(folder, ".easycaptionkit-work-1-000000aa")), false);
+    assert.ok(fs.existsSync(path.join(folder, ".easycaptionkit-work-1-000000aa", "owner.json")));
   }
   // A brand.json whose color or role is such an object, and a fonts.json whose names are: none of it, the rest used.
   const brand = path.join(dir, "odd-brand");
@@ -1846,8 +1846,11 @@ test("the earlier files a run could not put back go back with the next run, or s
   // An earlier subtitles run's folder, which says it made no video.
   const folder = earlierRun("kept-folder", ["captions.srt"], { output: null });
   const kept = path.join(folder, ".easycaptionkit-work-1-0000ab01");
-  fs.mkdirSync(path.join(kept, ".before"), { recursive: true });
-  fs.writeFileSync(path.join(kept, "owner.json"), JSON.stringify({ pid: 2 ** 30, host: require("node:os").hostname(), started: new Date().toISOString() }));
+  const left = (work, inner) => {
+    fs.mkdirSync(path.join(work, inner), { recursive: true });
+    fs.writeFileSync(path.join(work, "owner.json"), JSON.stringify({ pid: 2 ** 30, host: require("node:os").hostname(), started: new Date().toISOString() }));
+  };
+  left(kept, ".before");
   fs.writeFileSync(path.join(kept, ".before", "sheet.png"), "the earlier sheet");
   const r = run(["subtitles", words, "--out", folder]);
   assert.equal(r.status, 0, r.stderr);
@@ -1855,7 +1858,7 @@ test("the earlier files a run could not put back go back with the next run, or s
   assert.match(r.stdout, /The earlier sheet\.png, which a run could not put back, went back into .*kept-folder before this run started/);
   assert.equal(fs.existsSync(kept), false);
   // Its name taken again: the run stops, and the file stays where it is.
-  fs.mkdirSync(path.join(kept, ".before"), { recursive: true });
+  left(kept, ".before");
   fs.writeFileSync(path.join(kept, ".before", "captions.srt"), "the earlier srt");
   const stopped = run(["subtitles", words, "--out", folder]);
   assert.equal(stopped.status, 1);
@@ -1863,7 +1866,7 @@ test("the earlier files a run could not put back go back with the next run, or s
   assert.equal(fs.readFileSync(path.join(kept, ".before", "captions.srt"), "utf8"), "the earlier srt");
   // A run that put its files in place leaves nothing to put back, even if its work folder stays.
   const done = earlierRun("done-folder", ["captions.srt"]);
-  fs.mkdirSync(path.join(done, ".easycaptionkit-work-1-0000d001", ".replaced"), { recursive: true });
+  left(path.join(done, ".easycaptionkit-work-1-0000d001"), ".replaced");
   fs.writeFileSync(path.join(done, ".easycaptionkit-work-1-0000d001", ".replaced", "sheet.png"), "replaced");
   assert.equal(run(["subtitles", words, "--out", done]).status, 0);
   assert.equal(fs.existsSync(path.join(done, "sheet.png")), false);
@@ -1878,11 +1881,15 @@ test("a link or a file named like a work folder is no run's: nothing is taken fr
   fs.mkdirSync(elsewhere, { recursive: true });
   fs.mkdirSync(folder, { recursive: true });
   fs.writeFileSync(path.join(elsewhere, "captions.srt"), "earlier");
+  // What the first leads to is a killed run's work folder, moved there.
+  const owner = JSON.stringify({ pid: 2 ** 30, host: require("node:os").hostname(), started: new Date().toISOString() });
+  fs.writeFileSync(path.join(root, "target", "owner.json"), owner);
   fs.symlinkSync(path.join("..", "target"), path.join(folder, ".easycaptionkit-work-1-0000aaaa"));
   fs.writeFileSync(path.join(folder, ".easycaptionkit-work-2-0000bbbb"), "a file of mine");
   // A work folder whose .before is a link.
   const work = path.join(folder, ".easycaptionkit-work-3-0000cccc");
   fs.mkdirSync(work);
+  fs.writeFileSync(path.join(work, "owner.json"), owner);
   fs.symlinkSync(elsewhere, path.join(work, ".before"));
   assert.deepEqual(recover(folder, folder), []);
   assert.equal(fs.readFileSync(path.join(elsewhere, "captions.srt"), "utf8"), "earlier");
@@ -1928,7 +1935,7 @@ test("a signal that comes while a subtitles run works without a pause, cutting a
   }
 });
 
-test("a work folder whose owner.json is a named pipe, a link or longer than a run writes it is no run's, and goes: a read of the pipe held the run for good, where neither Ctrl-C nor a kill reached it", { skip: process.platform === "win32" && "needs mkfifo" }, () => {
+test("a folder by a work folder's name whose owner.json is a named pipe, a link or longer than a run writes it is no run's, and stays: a read of the pipe held the run for good, where neither Ctrl-C nor a kill reached it", { skip: process.platform === "win32" && "needs mkfifo" }, () => {
   const { spawnSync } = require("node:child_process");
   const words = write("cli-odd-owner-words.json", { words: evenWords("one two three") });
   const live = { pid: process.pid, host: require("node:os").hostname(), started: new Date().toISOString() };
@@ -1946,7 +1953,7 @@ test("a work folder whose owner.json is a named pipe, a link or longer than a ru
     make(path.join(work, "owner.json"));
     const r = run(["subtitles", words, "--out", folder], { timeout: 60_000, killSignal: "SIGKILL" });
     assert.deepEqual([r.status, r.signal], [0, null], `${kind}: ${r.stderr}`);
-    assert.equal(fs.existsSync(work), false, kind);
+    assert.deepEqual(fs.readdirSync(work), ["owner.json"], kind);
   }
   assert.deepEqual(JSON.parse(fs.readFileSync(elsewhere, "utf8")), live);
 });
@@ -2033,7 +2040,7 @@ test("a run of the most words a run takes writes a words.json and a captions.jso
   assert.equal(require("../skills/easycaptionkit/scripts/lib/words").readWords(path.join(folder, "words.json")).words.length, MOST_WORDS);
 });
 
-test("the work folder takes the access the folder's default ACL gives, as the run's files do, so the others it names can reach what a run killed outright leaves", { skip: process.platform !== "linux" && "needs Linux's ACLs" }, function () {
+test("the others the folder's default ACL names may read in the work folder, as another user's run reads there whether this one is still going, and may write nothing in it", { skip: process.platform !== "linux" && "needs Linux's ACLs" }, function () {
   const { spawnSync } = require("node:child_process");
   const { begin, abandon } = require("../skills/easycaptionkit/scripts/lib/caption");
   const folder = path.join(dir, "acl-folder");
@@ -2045,7 +2052,7 @@ test("the work folder takes the access the folder's default ACL gives, as the ru
   try {
     assert.match(path.basename(r.work), /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/);
     const acl = spawnSync("getfacl", ["-p", "-n", r.work], { encoding: "utf8" }).stdout;
-    assert.match(acl, /^mask::rwx$/m, acl);
+    assert.match(acl, /^mask::r-x$/m, acl);
     assert.doesNotMatch(acl, /#effective:---/, acl);
   } finally {
     abandon(r);

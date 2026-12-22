@@ -8,11 +8,11 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
-const { pathToFileURL } = require("node:url");
 const { readAtMost, jsonProblem, sizeText } = require("./files");
 const { ARABIC: ARABIC_LETTER } = require("./text");
 const { findProgram, wholePath } = require("./program");
 const { PATH_MOST, NAME_MOST } = require("./paths");
+const { wayTo, wayIn, writeFileIn } = require("./running");
 
 const DEFAULT_HIGHLIGHT = "#ffd23f";
 // The emoji fonts come before Noto Sans and DejaVu Sans, which draw some
@@ -652,8 +652,10 @@ function fcMatch(query, { folder = "" } = {}) {
   if (!program) return null;
   let r;
   try {
-    fs.writeFileSync(path.join(folder, CONFIG), askedConfig(query, include));
-    r = spawnSync(program, ["-f", MATCH_FORMAT, ASKED], { cwd: folder, env: { ...wholePath(process.env), FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
+    // In the place of the one that asked before, the run's own.
+    fs.rmSync(wayTo(path.join(folder, CONFIG)), { force: true });
+    writeFileIn(path.join(folder, CONFIG), askedConfig(query, include));
+    r = spawnSync(program, ["-f", MATCH_FORMAT, ASKED], { cwd: wayIn(folder), env: { ...wholePath(process.env), FONTCONFIG_FILE: `/proc/self/cwd/${CONFIG}` }, encoding: "utf8", timeout: 10_000 });
   } catch {
     return null;
   }
@@ -796,7 +798,7 @@ function chooseLook(options = {}) {
     listed: [...(family ? [family] : []), ...after.map(unquote).filter((name) => name !== "sans-serif")],
     lang,
     weight,
-    faces: faces.map((f) => ({ ...f, url: pathToFileURL(f.file).href })),
+    faces,
     css: css ? css.file : "",
     license: css && family ? licenseOf(css.kit, family) : null,
     brand: brand ? { file: brand.file, name: brand.name, fonts: brandNames } : null,

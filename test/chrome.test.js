@@ -92,6 +92,11 @@ test("Chrome starts with DnsOverHttpsUpgrade in its one --disable-features value
   assert.deepEqual(args.filter((a) => a.startsWith("--disable-features")), ["--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,DnsOverHttpsUpgrade"]);
 });
 
+test("Chrome is started with no leave for its pages to read files", { skip }, async () => {
+  const { args } = await started("files-chrome");
+  assert.deepEqual(args.filter((a) => a.startsWith("--allow") || a.includes("file-access") || a === "--disable-web-security"), []);
+});
+
 test("Chrome's profile holds a Local State that turns its DNS over HTTPS off at the call that starts Chrome, and still as Chrome runs", { skip }, async () => {
   const { localState, atSpawn: held } = await started("local-state-chrome");
   // One Chrome was started to draw, and its profile held the file before that call.

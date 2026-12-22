@@ -7,7 +7,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { track } = require("./running");
+const { track, holds, wayTo, wayIn, writeFileIn } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { tell } = require("./media");
@@ -173,9 +173,12 @@ const PICTURE_PATH_MOST = 1023;
 // as it is where it takes at most PICTURE_PATH_MOST bytes, and else as
 // ./<name>, one of the kit's own, ffmpeg started in the picture's folder:
 // the work folder, which plainPictures starts ffmpeg in anyway, to read the
-// frames there by their names.
+// frames there by their names. In a folder the run holds (running.js) every
+// file goes so, read or written, as run() starts ffmpeg in that very folder.
 function forFfmpeg(args, cwd) {
   const at = args.indexOf("-update") + 2;
+  const folder = at < 2 ? cwd : path.dirname(args[at]);
+  if (folder && holds(folder)) return { args: args.map((arg) => (path.dirname(arg) === folder ? `./${path.basename(arg)}` : arg)), cwd: folder };
   if (at < 2 || Buffer.byteLength(args[at]) <= PICTURE_PATH_MOST) return { args, cwd };
   return { args: args.map((arg, i) => (i === at ? `./${path.basename(arg)}` : arg)), cwd: path.dirname(args[at]) };
 }
@@ -206,7 +209,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     };
     let child;
     try {
-      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd, env: { ...wholePath(process.env), NO_COLOR: "1", AV_LOG_FORCE_NOCOLOR: "1" } }));
+      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd: cwd && wayIn(cwd), env: { ...wholePath(process.env), NO_COLOR: "1", AV_LOG_FORCE_NOCOLOR: "1" } }));
     } catch (err) {
       reject(failed(err));
       return;
@@ -250,6 +253,19 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
   });
 }
 
+// Runs ffmpeg for the one file it writes, the last of `args`, and gives what
+// run() does. A file the run wrote there before goes first, as the pictures of
+// a Chrome that stopped halfway do, and -n writes over none that comes there
+// after that, nor through a link to one, as others can put in the work folder
+// where they may write in it too. ffmpeg 8 ends with code 0 where it stops for
+// that, so its words tell.
+const THERE = /^File '.*' already exists\. Exiting\.$/m;
+async function runToFile(binary, args, options = {}) {
+  fs.rmSync(wayTo(path.resolve(options.cwd || "", args[args.length - 1])), { force: true });
+  const result = await run(binary, ["-hide_banner", "-nostdin", "-n", "-loglevel", "error", ...args], options);
+  return result.code === 0 && THERE.test(result.stderr) ? { ...result, code: 1 } : result;
+}
+
 // ─── what the video is ────────────────────────────────────────────────────
 
 // The arguments that open a video, { file, format, skip }, in every start of
@@ -282,11 +298,12 @@ function tagSeconds(tags) {
 // it is rotated, and with square pixels. Its frame rate, the length the
 // file states (0 where it states none), color and sound. Its kind is told by
 // its own first bytes before ffprobe opens it, and one of none is refused
-// (media.js); `kind` is that of a video the run wrote, OWN.
+// (media.js); `kind` is that of a video the run wrote, OWN, which ffprobe
+// reads from that video's folder, as ffmpeg does (forFfmpeg).
 async function probe(file, bins, kind = null) {
   const { format, skip } = kind || tell(file);
   const whole = path.resolve(file);
-  const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000 });
+  const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000, cwd: kind ? path.dirname(whole) : undefined });
   const { code, stdout, stderr } = result;
   if (code !== 0) {
     // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
@@ -519,14 +536,15 @@ async function packetsOf(v, bins) {
 }
 
 // Every frame's time in the one video stream of a video the run wrote, in
-// order, read from its packets without decoding them, a line at a time.
+// order, read from its packets without decoding them, a line at a time, from
+// that video's folder, as probe() reads it.
 async function frameTimes(file, bins) {
   const times = numbers();
   const lines = byLine((line) => {
     const t = parseFloat(line);
     if (Number.isFinite(t)) times.push(t);
   });
-  const result = await run(bins.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", ...opening({ file, ...OWN })], { quiet: 120_000, onStdout: lines.onStdout });
+  const result = await run(bins.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", ...opening({ file, ...OWN })], { quiet: 120_000, onStdout: lines.onStdout, cwd: path.dirname(path.resolve(file)) });
   lines.end();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(file)}: ${whyFailed(result, "ffprobe")}`);
   return times.done().sort();
@@ -924,7 +942,7 @@ const follows = new Map();
 async function libassFollows(bins, dir, caps) {
   if (follows.has(bins.ffmpeg)) return follows.get(bins.ffmpeg);
   const file = path.join(dir, "matrix.ass");
-  fs.writeFileSync(file, ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 16", "PlayResY: 16", "YCbCr Matrix: PC.709", "", "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding", "Style: Square,Arial,10,&H000000FF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1", "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", "Dialogue: 0,0:00:00.00,0:00:05.00,Square,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 16 0 16 16 0 16{\\p0}", ""].join("\n"));
+  writeFileIn(file, ["[Script Info]", "ScriptType: v4.00+", "PlayResX: 16", "PlayResY: 16", "YCbCr Matrix: PC.709", "", "[V4+ Styles]", "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding", "Style: Square,Arial,10,&H000000FF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1", "", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text", "Dialogue: 0,0:00:00.00,0:00:05.00,Square,,0,0,0,,{\\pos(0,0)\\p1}m 0 0 l 16 0 16 16 0 16{\\p0}", ""].join("\n"));
   const tags = caps.setparams ? ",setparams=colorspace=bt709:range=pc" : "";
   // An ffmpeg that cannot say is taken to convert as BT.601 does, the way
   // that comes out right on every ass filter, a very saturated color aside.
@@ -934,7 +952,7 @@ async function libassFollows(bins, dir, caps) {
   } catch {
     // Not kept: the next run asks again.
   }
-  fs.rmSync(file, { force: true });
+  fs.rmSync(wayTo(file), { force: true });
   const luma = result.code === 0 && result.stdout.length >= 256 ? result.stdout[8 * 16 + 8] : -1;
   const answer = Math.abs(luma - 54) <= 3;
   if (result.code === 0) follows.set(bins.ffmpeg, answer);
@@ -963,7 +981,7 @@ async function libassUnopened(bins, dir, fontsDir, names) {
   const file = path.join(dir, "fonts.ass");
   // libass 0.15, Ubuntu 22.04's, makes no track of a file without styles,
   // and ffmpeg 4.4 then ends with code 1.
-  fs.writeFileSync(file, "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n");
+  writeFileIn(file, "[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\n");
   try {
     // The fonts folder by its name from `dir`, where ffmpeg runs, as the
     // burn gives it.
@@ -972,7 +990,7 @@ async function libassUnopened(bins, dir, fontsDir, names) {
     if (!unopened.length && (result.code !== 0 || result.signal)) throw new Error(`ffmpeg failed when asked whether libass can use the font files of fonts.css: ${whyFailed(result, "it", { video: false })}`);
     return unopened;
   } finally {
-    fs.rmSync(file, { force: true });
+    fs.rmSync(wayTo(file), { force: true });
   }
 }
 
@@ -1089,7 +1107,6 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   const encoder = deep ? caps.encoder.args.map((a) => (a === "high" ? "high10" : a)) : caps.encoder.args;
   const sound = audioArgs(v, caps);
   const args = [
-    "-hide_banner", "-nostdin", "-y", "-loglevel", "error",
     ...inputs,
     "-filter_complex", graph,
     "-map", "[v]",
@@ -1123,7 +1140,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
       return "";
     }
   };
-  const result = await run(bins.ffmpeg, args, {
+  const result = await runToFile(bins.ffmpeg, args, {
     quiet,
     busy: written,
     cwd,
@@ -1158,10 +1175,10 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
 async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "" } = {}) {
   const steps = [...(retag ? [`setparams=${retag}`] : []), ...(width ? [`scale=${width}:-2:flags=lanczos`] : []), ...(untag ? [`setparams=${untag}`] : [])];
   const scale = steps.length ? ["-vf", steps.join(",")] : [];
-  const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", Math.max(0, t).toFixed(3), ...opening({ file, ...OWN }), "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });
+  const result = await runToFile(bins.ffmpeg, ["-ss", Math.max(0, t).toFixed(3), ...opening({ file, ...OWN }), "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });
   if (result.code !== 0) throw new Error(`ffmpeg could not take a frame at ${t.toFixed(2)} s: ${whyFailed(result)}`);
   if (!fs.existsSync(output)) throw new Error(`ffmpeg could not take a frame at ${t.toFixed(2)} s: it found none there`);
   return output;
 }
 
-module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, burn, frameAt, run, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
+module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
