@@ -11,6 +11,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { loadWords, handFixed, wordsSha256, FORMATS, MOST_OPENED, DEEPEST } = require("./words");
 const { cjkLanguage, arabicIn, scriptsIn } = require("./text");
+const { UNSHOWN } = require("./unseen");
 const { buildCues, states: makeStates, readingSpeed } = require("./cues");
 const { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, assLetters, SRT_SPECIAL } = require("./subtitles");
 const { machineLetters, chromeBoxes, boxesIn } = require("./boxes");
@@ -192,7 +193,7 @@ const MOST_TIMELINE = 4 * 1024 * 1024;
 // same values. 0.1.7's copy held them as the file next to the film did. A
 // text of more lists and objects than a words file may hold, or nested
 // deeper, is not parsed, as in readOwn().
-const TIMELINE_RAW = /[\u{0}-\u{8}\u{b}\u{c}\u{e}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}]/u;
+const TIMELINE_RAW = new RegExp(String.raw`[\u{0}-\u{8}\u{b}\u{c}\u{e}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}${UNSHOWN}]`, "u");
 function timelineCopy(bytes) {
   const text = bytes.toString("utf8");
   if (jsonShape(text, { most: MOST_OPENED, deepest: DEEPEST }).over) return null;

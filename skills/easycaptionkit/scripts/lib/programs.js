@@ -15,6 +15,7 @@ const { spawn } = require("node:child_process");
 const { getSystemErrorMap } = require("node:util");
 const { track, kill } = require("./running");
 const { findProgram, programPath, placesOf, isBare, wholePath } = require("./program");
+const { UNSHOWN } = require("./unseen");
 
 const WINDOWS = process.platform === "win32";
 
@@ -239,13 +240,15 @@ function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = 
 }
 
 // A line a program printed, in quotes, as it printed it, with its control
-// characters written out, as \r or \x1b. A line longer than 200 characters
-// keeps its first 120 and its last 80, as its end most often says why.
+// characters and those no screen shows written out, as \r, \x1b or \u200b. A
+// line longer than 200 characters keeps its first 120 and its last 80, as its
+// end most often says why.
+const WRITTEN_OUT = new RegExp(String.raw`[\p{Cc}\p{Cf}${UNSHOWN}]`, "u");
 function quoted(line) {
   const chars = Array.from(String(line)).map((c) => {
     if (c === "\t") return "\\t";
     if (c === "\r") return "\\r";
-    if (!/[\p{Cc}\p{Cf}]/u.test(c)) return c;
+    if (!WRITTEN_OUT.test(c)) return c;
     const n = c.codePointAt(0);
     return n < 0x100 ? `\\x${n.toString(16).padStart(2, "0")}` : `\\u${n.toString(16).padStart(4, "0")}`;
   });

@@ -11,6 +11,7 @@ const { onPath } = require("./ffmpeg");
 const { facesAt } = require("./subtitles");
 const { FORMATS } = require("./words");
 const { shown } = require("./text");
+const { UNSHOWN, UNSEEN } = require("./unseen");
 const version = require("./version");
 
 const round = (value, places = 3) => Math.round(value * 10 ** places) / 10 ** places;
@@ -106,21 +107,21 @@ function mdAddress(raw) {
 // A refusal of a value from the parameters is written so, a value of any
 // character, as are a dry run's and a run's JSON, and captions.json and
 // words.json.
-const HIDES = /[\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}]/gu;
+const HIDES = new RegExp(String.raw`[\u{7f}-\u{9f}\u{2028}\u{2029}${UNSHOWN}]`, "gu");
 const toJson = (value, space) => JSON.stringify(value, null, space).replace(HIDES, (c) => Array.from({ length: c.length }, (_, i) => `\\u${c.charCodeAt(i).toString(16).padStart(4, "0")}`).join(""));
 
-// Text for a terminal: every character that acts on it or hides in text,
-// as kit lessons 3.18 lists them (the controls but the line feeds between
-// the kit's own lines, the line and paragraph separators, the direction
-// marks, embeddings, overrides and isolates, the zero width characters,
-// the byte order mark and Unicode's tags), stands as ? in what the kit
-// prints, so a name a value of the parameters or the command line gave
-// turns no text around in a message, a dry run or a summary, where a
-// name's controls became spaces and a U+202E reached the terminal as it
-// was. The names in a line are shown first (shown), so their controls
-// are spaces.
-const TERMINAL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u{061c}\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/gu;
-const terminal = (text) => String(text).replace(TERMINAL, "?");
+// Text for a terminal: every character that acts on it, the controls but
+// the line feeds between the kit's own lines and the line and paragraph
+// separators, and every one no screen shows that nothing there needs
+// (unseen.js) stands as ? in what the kit prints, so a name a value of the
+// parameters or the command line gave turns no text around in a message, a
+// dry run or a summary, where a name's controls became spaces and a U+202E
+// reached the terminal as it was. The names in a line are shown first
+// (shown), so their controls are spaces. A joiner a Persian name needs stays,
+// where 0.2.2 printed it as a ?, and a Hangul filler and a variation selector
+// that nothing needs, which it let by, do not.
+const TERMINAL = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u{2028}\u{2029}]/gu;
+const terminal = (text) => String(text).replace(TERMINAL, "?").replace(UNSEEN, "?");
 
 // A value as a shell takes it: as it is when it holds only plain letters,
 // else in single quotes, inside which sh, bash and zsh expand nothing, not
@@ -303,14 +304,14 @@ function programOf(script = process.argv[1] || "", { pathTo = onPath, env = proc
 // folder the run was started in (see fromStart). Every character JSON
 // leaves as it is that would end the span or act on what shows it, a
 // backtick, a control character, a line or paragraph separator and one
-// that turns text around or hides in it, is written as its \u escape,
+// no screen shows (unseen.js), is written as its \u escape,
 // which JSON reads as that character, so a path keeps whatever its name
 // holds and no name an input gave stands in a command line: the commands
 // 0.1.7 gave named each file in quotes, which cmd does not take, so a
 // video named a$&calc&.mp4 would have started calc there (kit lessons
 // 3.19), and an assistant typed them into its shell. voiceoverfit's
 // report.js writes its runs so.
-const ESCAPED = /[`\p{Cc}\u{2028}\u{2029}\u{061c}\u{200b}-\u{200f}\u{202a}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/gu;
+const ESCAPED = new RegExp(String.raw`[\x60\p{Cc}\u{2028}\u{2029}${UNSHOWN}]`, "gu");
 const paramsJson = (object) => JSON.stringify(object).replace(ESCAPED, (ch) => [...Array(ch.length).keys()].map((k) => `\\u${ch.charCodeAt(k).toString(16).padStart(4, "0")}`).join(""));
 const paramsCode = (object) => `\`${paramsJson(object)}\``;
 

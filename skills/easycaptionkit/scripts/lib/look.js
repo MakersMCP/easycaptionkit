@@ -10,6 +10,7 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { readAtMost, jsonProblem, sizeText } = require("./files");
 const { ARABIC: ARABIC_LETTER } = require("./text");
+const { UNSHOWN } = require("./unseen");
 const { findProgram, wholePath } = require("./program");
 const { PATH_MOST, NAME_MOST } = require("./paths");
 const { wayTo, wayIn, writeFileIn } = require("./running");
@@ -131,7 +132,8 @@ const rank = (role) => {
 // tag and the like, which turned the name around or hid letters in
 // CAPTIONS.md and captions.ass) and no < or >; a unicode-range is U+
 // ranges and nothing else.
-const fontName = (name) => typeof name === "string" && name.length <= 200 && !/[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point}<>]/u.test(name);
+const NO_FONT_HAS = new RegExp(String.raw`[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}${UNSHOWN}<>]`, "u");
+const fontName = (name) => typeof name === "string" && name.length <= 200 && !NO_FONT_HAS.test(name);
 const RANGE = /^U\+[0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?(?:\s*,\s*U\+[0-9a-f?]{1,6}(?:-[0-9a-f]{1,6})?)*$/i;
 
 // What a name that is no file or folder is: a pipe, a device or a socket.

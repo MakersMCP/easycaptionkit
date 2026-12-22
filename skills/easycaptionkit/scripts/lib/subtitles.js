@@ -9,6 +9,7 @@
 
 const { cueLines } = require("./cues");
 const { width, clusters, shown, ARABIC, RTL } = require("./text");
+const { UNSHOWN, SOMEWHERE } = require("./unseen");
 const { readFont, loadFont, assScale } = require("./fontfile");
 
 const pad = (n, size = 2) => String(n).padStart(size, "0");
@@ -102,7 +103,8 @@ const ARIAL = { scale: (1854 + 434) / 2048, advance: arialAdvance, has: (c) => N
 // character that does not show (kit lessons 3.18), which no file a run
 // writes holds raw: a fallback font so named is not named in a tag, and
 // libass picks its own.
-const styleName = (name) => Boolean(name) && !/[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point},]/u.test(name);
+const NO_STYLE_HAS = new RegExp(String.raw`[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}${UNSHOWN},]`, "u");
+const styleName = (name) => Boolean(name) && !NO_STYLE_HAS.test(name);
 
 // The font captions.ass names, as libass will make it: { scale, advance,
 // has, from, family }. scale is the ASS size whose em is one pixel,
@@ -231,9 +233,9 @@ function familyOf(faces, budget) {
 const tagName = (name) => styleName(name) && !/[\\{}]/.test(name);
 
 // The marks that join or vary the letter before them and draw nothing of
-// their own: the zero width joiners, the variation selectors and the tags
-// of a flag.
-const JOINER = /^[\u200c\u200d\ufe00-\ufe0f\u{e0020}-\u{e007f}\u{e0100}-\u{e01ef}]$/u;
+// their own: the zero width joiners, the variation selectors, the tags of a
+// flag and the others a caption can hold (unseen.js).
+const JOINER = new RegExp(`^[${SOMEWHERE}]$`, "u");
 const NONE = Object.freeze({ none: true });
 
 // The fonts given for the letters a font lacks, each read once: a letter

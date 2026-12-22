@@ -174,7 +174,7 @@ test("no control character, bidi control or invisible character of a name, a fon
 
 test("the README says what reaches no terminal and no file raw", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(readme.includes("Text from outside, the words and the names of files, folders and fonts, reaches no terminal and no file the run writes with a control character or a character that does not show, such as a bidi control, a zero width character or a Unicode tag, which could clear a terminal, set its title or turn a caption around: the words leave them out and keep the letters they were written with, a name shows each as a space or a `?` on the terminal, in CAPTIONS.md and in the subtitle files, and JSON writes them as `\\u` escapes, which read back the same. A font name that holds one is no font name, and launch-film's timeline is copied with them escaped."));
+  assert.ok(readme.includes("Text from outside, the words and the names of files, folders and fonts, reaches no terminal and no file the run writes with a control character or a character that does not show, such as a bidi control, a zero width character or a Unicode tag, which could clear a terminal, set its title or turn a caption around, but for one a language or an emoji needs where it stands, such as the joiner in a Persian word: the words leave them out and keep the letters they were written with, a name shows each as a space or a `?` on the terminal, in CAPTIONS.md and in the subtitle files, and JSON writes them as `\\u` escapes, which read back the same. A font name that holds one is no font name, and launch-film's timeline is copied with them escaped."));
 });
 
 test("captions.ass, captions.vtt and captions.srt hold no control character or character that does not show from a name: the title, a NOTE, the family a Style line names and a fallback font's family, which goes in no tag then", { skip: spawnSync("fc-match", ["--version"], { stdio: "ignore" }).status !== 0 && "needs a font with Cyrillic letters, found by fontconfig" }, () => {
@@ -233,7 +233,8 @@ test("JSON escapes every character that does not show, and a name shows each as 
 });
 
 test("a joiner stays beside a letter of a script that needs it, also after a digit or a Latin name before Persian, and between the parts of an emoji, and none stays behind a letter that needs none, where a row of them spelled words no screen shows", () => {
-  const { shown, withoutHidden } = require("../skills/easycaptionkit/scripts/lib/text");
+  const { shown } = require("../skills/easycaptionkit/scripts/lib/text");
+  const { withoutHidden } = require("../skills/easycaptionkit/scripts/lib/unseen");
   // Persian in a word, after a digit, a Latin name and a closing quote, and an
   // abbreviation whose letter keeps its joined form; Hindi; a flag, a person
   // at a computer and a heart on fire.
@@ -253,6 +254,33 @@ test("a joiner stays beside a letter of a script that needs it, also after a dig
   }
   // Nor behind a letter no screen shows itself.
   assert.equal(withoutHidden("ta\u3164\u200dke"), "take");
+});
+
+test("the characters no screen shows go by one rule everywhere (lib/unseen.js): a word read holds no selector that spells letters behind a curly quote, a digit or an ideograph, the terminal, a line a program printed and the parameters of a run show a Hangul filler and such a selector too, and a joiner a Persian name needs reaches the terminal as it is", () => {
+  const { readWords } = require("../skills/easycaptionkit/scripts/lib/words");
+  const { shown } = require("../skills/easycaptionkit/scripts/lib/text");
+  const { terminal, paramsJson } = require("../skills/easycaptionkit/scripts/lib/report");
+  const { quoted } = require("../skills/easycaptionkit/scripts/lib/programs");
+  const file = path.join(h.dir, "one-rule-words.json");
+  const said = ["don\u{2019}\u{fe00}t", "5\u{fe0f}", "\u{65e5}\u{fe0f}\u{672c}\u{e01ef}"];
+  fs.writeFileSync(file, JSON.stringify({ words: [...said, "\u{845b}\u{e0100}"].map((text, i) => ({ text, start: i / 2, end: i / 2 + 0.4 })) }));
+  assert.deepEqual(readWords(file).words.map((w) => w.text), ["don\u{2019}t", "5", "\u{65e5}\u{672c}", "\u{845b}\u{e0100}"]);
+  for (const text of said) assert.equal(shown(text), text.replace(/[\u{fe00}-\u{fe0f}\u{e01ef}]/gu, "?"), JSON.stringify(text));
+  const persian = "\u{6a9}\u{62a}\u{627}\u{628}\u{200c}\u{647}\u{627}.mp4";
+  const filled = "a\u{3164}b\u{fe00}c.mp4";
+  assert.equal(terminal(shown(persian)), persian);
+  assert.equal(terminal(`the video ${persian}\nand ${filled}`), `the video ${persian}\nand a?b?c.mp4`);
+  assert.equal(terminal("a\u{200c}b\u{202e}c\u{7}\u{2028}d\u{e0041}"), "a?b?c??d?");
+  assert.equal(quoted(filled), '"a\\u3164b\\ufe00c.mp4"');
+  assert.equal(paramsJson({ video: filled, out: persian }), '{"video":"a\\u3164b\\ufe00c.mp4","out":"\u{6a9}\u{62a}\u{627}\u{628}\\u200c\u{647}\u{627}.mp4"}');
+  assert.deepEqual(JSON.parse(paramsJson({ video: filled, out: persian })), { video: filled, out: persian });
+  // Those a caption can hold draw nothing of their own, so no font is asked for one.
+  const { assFont } = require("../skills/easycaptionkit/scripts/lib/subtitles");
+  const inter = { family: "Inter", file: path.join(h.FIXTURES, "inter-latin-400.ttf"), index: 0, outline: true };
+  const font = assFont({ faces: [], weight: 700 }, inter, { fallback: () => inter });
+  for (const mark of ["\u{34f}", "\u{180b}", "\u{200d}", "\u{fe0f}", "\u{e0061}"]) assert.equal((font.fallback(`A${mark}`) || {}).family, "Inter", JSON.stringify(mark));
+  // And a font named with one goes in no tag, so libass picks its own.
+  assert.equal(assFont({ faces: [], weight: 700 }, inter, { fallback: () => ({ ...inter, family: "In\u{3164}ter" }) }).fallback("A"), null);
 });
 
 test("a font name with a C1 control or a character that does not show is no font name: brand.json's and fonts.css's are left out and said, and --font refuses it, with flags and as a parameter", () => {

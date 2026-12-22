@@ -8,6 +8,7 @@ const { drewWith, setsAny, setsNone, boxedIn, machineHas, shown, toJson, termina
 const { variableFace, sameName } = require("./lib/look");
 const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
 const { BOUNDS, tooLong, givenRefusal, startRefusal, diskRefusal, defaultOut } = require("./lib/paths");
+const { UNSHOWN } = require("./lib/unseen");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -114,6 +115,10 @@ const SWITCHES = new Set(SWITCH_NAMES.map((n) => `--${n}`));
 const COMMANDS = ["caption", "subtitles", "styles"];
 const STYLES = ["karaoke", "line", "word"];
 const POSITIONS = ["bottom", "middle", "top"];
+// What no font's name holds: a control character, a line break, a character
+// no screen shows (lib/unseen.js) and the signs that end a name where a run
+// writes it.
+const NO_FONT_HAS = new RegExp(String.raw`[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}${UNSHOWN};{}<>]`, "u");
 // The options that name a file or a folder, with the bound of each
 // (lib/paths.js): a value past it as given is refused first, as only the
 // parameters carry values this long; its whole path, and the names in it,
@@ -286,7 +291,7 @@ function build(r) {
   }
   if (raw.font !== undefined) {
     options.font = raw.font.trim().replace(/^["']|["']$/g, "");
-    if (!options.font || options.font.length > 100 || /[\u{0}-\u{1f}\u{7f}-\u{9f}\u{2028}\u{2029}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}\p{Default_Ignorable_Code_Point};{}<>]/u.test(options.font)) throw new Error("--font takes a font family name, like Inter");
+    if (!options.font || options.font.length > 100 || NO_FONT_HAS.test(options.font)) throw new Error("--font takes a font family name, like Inter");
   }
   for (const key of PATHS) if (raw[key] !== undefined) options[key] = raw[key];
   if (options.help || options.version) return options;

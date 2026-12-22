@@ -15,7 +15,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { width, SPACELESS, withoutHidden } = require("./text");
+const { width, SPACELESS } = require("./text");
+const { UNSHOWN, withoutHidden } = require("./unseen");
 const { readAtMost, readAtMostLater, jsonShape, jsonProblem, sizeText } = require("./files");
 
 // The SHA-256 of the words of a words.json, as JSON: a words.json says
@@ -205,13 +206,13 @@ const numberOf = (value) => (value !== null && typeof value === "object" ? NaN :
 // Text on one line, its control characters out (C0, DEL and C1, a next
 // line, U+0085, a space as a line break is) and each run of spaces and line
 // breaks one space, without the characters that do not show (kit lessons
-// 3.18, text.js withoutHidden), which turned a caption around in the
+// 3.18, unseen.js), which turned a caption around in the
 // video, in captions.srt, captions.vtt and captions.ass and in a player
 // that shows them, or hid words in them, and went into words.json and
 // captions.json as they were: the words keep the letters the user wrote.
 // A space that is one already stays as it is, so a line of millions of
 // words is not made again a word at a time.
-const HIDDEN_ANY = /[\p{Default_Ignorable_Code_Point}\u{fff9}-\u{fffb}\u{13430}-\u{1343f}]/u;
+const HIDDEN_ANY = new RegExp(`[${UNSHOWN}]`, "u");
 const visibleText = (text) => (HIDDEN_ANY.test(text) ? withoutHidden(text) : text);
 function cleanText(text) {
   return visibleText(textOf(text).replace(/\u{85}/gu, " ").replace(/[\u{0}-\u{8}\u{b}-\u{1f}\u{7f}-\u{9f}]/gu, ""))

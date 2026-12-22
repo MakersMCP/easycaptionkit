@@ -14,6 +14,7 @@
 
 const { spawnSync } = require("node:child_process");
 const { clusters } = require("./text");
+const { UNSHOWN } = require("./unseen");
 const { findProgram, wholePath } = require("./program");
 
 // Every font fontconfig lists, one line each: its PostScript name, its
@@ -154,7 +155,7 @@ function machineLetters({ platform = process.platform, list = fcList } = {}) {
 // decomposed: HarfBuzz draws é from e and its accent in a font that has
 // only those, and a no-break hyphen with the plain one of a font that has
 // only that, as Liberation Sans is from version 2.1.
-const DRAWS_NOTHING = /^[\p{Default_Ignorable_Code_Point}\ufffc]$/u;
+const DRAWS_NOTHING = new RegExp(String.raw`^[${UNSHOWN}\ufffc]$`, "u");
 function hasLetter(has, letter) {
   for (const form of new Set([letter, letter.normalize("NFC"), letter.normalize("NFD"), letter.replace(/\u2011/g, "\u2010")])) {
     if (Array.from(form).every((p) => DRAWS_NOTHING.test(p) || has(p))) return true;
