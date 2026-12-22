@@ -24,10 +24,10 @@ const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
-const { ofFile, keepGiven, forgetGiven } = require("./given");
+const { ofFile, keepGiven, forgetGiven, homeOf } = require("./given");
 const { stillGiven, asGiven, jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll, inside, isFolder, hold, letGo, lostOn, lostWords, wayTo, byNames, makeFolderIn, makeOwnFolder, writeFileIn, rename, removeHeld } = require("./running");
-const { throughLink } = require("./links");
+const { holdWay } = require("./links");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
 const version = require("./version");
 
@@ -50,24 +50,32 @@ const list = (items) => (items.length <= 1 ? items.join("") : `${items.slice(0, 
 // or as the --out names it.
 const onWay = (dir, folder, paths = path) => (folder === paths.resolve(dir) ? "it" : paths.isAbsolute(dir) ? folder : paths.relative(process.cwd(), folder) || folder);
 
-// Refuses a folder a run would write to through a link that can lead it
-// elsewhere (links.js); `files` are those the run was given. In 0.2.0 and
-// before, a run went through any, with no --out given too, where a link had
-// the name of the folder a run makes.
-function noLink(dir, files = []) {
-  const why = throughLink(dir, { kit: "easycaptionkit", files: files.filter(Boolean) });
-  if (why) throw new Error(`Cannot write to ${dir}: ${why}`);
+// The way to the out folder of a run that was given `files`, kept from the
+// moment the run first looks at it (links.js holdWay()), and a refusal of a
+// folder it says nothing is to be written to: one reached through a link that
+// can lead the run elsewhere, or that is not the one it was as the run began.
+// It is asked before each step that makes, moves or removes something in that
+// folder or around it. In 0.2.0 and before, a run went through any link, with
+// no --out given too, where a link had the name of the folder a run makes, and
+// up to 0.2.2 it went on behind a link that came to the name of the folder it
+// was started in.
+const wayOut = (dir, files = []) => holdWay(dir, { kit: "easycaptionkit", files: files.filter(Boolean), homeOf });
+function sure(way, said) {
+  const why = way.wrong();
+  if (why) throw new Error(said + why);
 }
+const cannot = (dir) => `Cannot write to ${dir}: `;
 
 // The folder can be made and written, checked before any work: the
 // nearest folder that exists has to be one, and writable. A link that could
-// lead the run elsewhere is refused (noLink()). A link on the way to a
+// lead the run elsewhere is refused (wayOut()). A link on the way to a
 // folder that is not there is said so, as musicfit says it, and so is a name
 // longer than the disk takes, where making the folder would fail at the end
-// of the work. (`paths`, `exists` and `lstat` stand in for Windows in the
-// tests.)
+// of the work. Gives the way there, for the steps that follow. (`paths`,
+// `exists` and `lstat` stand in for Windows in the tests.)
 function writable(dir, { files = [], paths = path, exists = fs.existsSync, lstat = (at) => fs.lstatSync(at, { throwIfNoEntry: false }) } = {}) {
-  noLink(dir, files);
+  const way = wayOut(dir, files);
+  sure(way, cannot(dir));
   let at = paths.resolve(dir);
   while (!exists(at)) {
     let s = null;
@@ -90,6 +98,7 @@ function writable(dir, { files = [], paths = path, exists = fs.existsSync, lstat
     const why = { EACCES: "permission denied", EPERM: "permission denied", EROFS: "the disk is read-only", ENOTDIR: "a file is in the way" }[err.code] || err.message;
     throw new Error(`Cannot write to ${dir}: ${why}`);
   }
+  return way;
 }
 
 function mustExist(file, what) {
@@ -589,17 +598,17 @@ function isLive(owner) {
 // a folder to move or remove in a code span, from that folder too, as a
 // name to give the user and no command, and says of another machine's
 // run only that it is one, as owner.json holds whatever was written there.
-function recover(dir, given) {
+function recover(dir, given, way = wayOut(given)) {
   if (!fs.existsSync(dir)) return [];
   hold(dir);
   try {
-    return fs.readdirSync(dir).filter((name) => WORK.test(name)).flatMap((name) => recoverWork(dir, given, path.join(dir, name)));
+    return fs.readdirSync(dir).filter((name) => WORK.test(name)).flatMap((name) => recoverWork(dir, given, path.join(dir, name), way));
   } finally {
     letGo(dir);
   }
 }
 
-function recoverWork(dir, given, work) {
+function recoverWork(dir, given, work, way) {
   const notes = [];
   if (!isFolder(work)) return notes;
   const folders = [work];
@@ -607,8 +616,9 @@ function recoverWork(dir, given, work) {
   try {
     const owner = ownerOf(inside(work));
     if (!owner) {
+      sure(way, cannot(given));
       try {
-        fs.rmdirSync(work);
+        fs.rmdirSync(wayTo(work));
       } catch {
         // Not empty: no run's.
       }
@@ -631,6 +641,7 @@ function recoverWork(dir, given, work) {
     // Whether the system refused a step there as the folder is another user's.
     const theirs = (err) => ["EACCES", "EPERM"].includes(err.code) && Boolean(process.getuid) && fs.statSync(inside(work)).uid !== process.getuid();
     for (const file of kept) {
+      sure(way, cannot(given));
       try {
         rename(path.join(before, file), path.join(dir, file));
       } catch (err) {
@@ -640,6 +651,7 @@ function recoverWork(dir, given, work) {
       }
       notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
     }
+    sure(way, cannot(given));
     try {
       removeWork(work);
     } catch (err) {
@@ -759,11 +771,11 @@ function watchExit() {
 // says which process owns it. If the run is stopped with Ctrl-C or a
 // kill, the programs it started, its work folder and the folders it made
 // go too, and the run ends by that signal.
-function begin(given, files = []) {
+function begin(given, way = wayOut(given)) {
   const dir = path.resolve(given);
   watchExit();
-  // Looked at once more, as the video was read since.
-  noLink(given, files);
+  // Asked once more, as the video was read since.
+  sure(way, cannot(given));
   // The first folder mkdir made, if it made any: a failed run removes
   // what it made, up to there. One that fails as it starts, as a work
   // folder the disk refuses, takes away what it made too, where it was
@@ -772,13 +784,14 @@ function begin(given, files = []) {
   let work = "";
   try {
     hold(dir);
-    recover(dir, given);
+    recover(dir, given, way);
+    sure(way, cannot(given));
     work = workFolder(dir);
     writeFileIn(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n", 0o644);
   } catch (err) {
-    throw failed({ dir, given, made, work, keep: false }, err);
+    throw failed({ dir, given, made, way, work, keep: false }, err);
   }
-  const run = { dir, given, made, work, keep: false };
+  const run = { dir, given, made, way, work, keep: false };
   going.add(run);
   Object.assign(last, { folder: given, done: false });
   if (!watching.size) {
@@ -815,6 +828,7 @@ function release(run) {
 // taken. Made with the folder's own access, as the output folder's files
 // are.
 function setAside(run, names) {
+  sure(run.way, cannot(run.given));
   for (let n = 1; ; n++) {
     const aside = path.join(run.dir, n === 1 ? "easycaptionkit-new" : `easycaptionkit-new-${n}`);
     try {
@@ -868,14 +882,18 @@ function finish(run, names, { stale = true, view = null } = {}) {
     for (const name of OUTPUTS) {
       if (!stale && !names.includes(name)) continue;
       if (!fs.lstatSync(wayTo(path.join(run.dir, name)), { throwIfNoEntry: false })) continue;
+      sure(run.way, "");
       rename(path.join(run.dir, name), path.join(before, name));
       moved.push(name);
     }
     for (const name of names) {
+      sure(run.way, "");
       rename(path.join(run.work, name), path.join(run.dir, name));
       placed.push(name);
     }
   } catch (err) {
+    // The way there is not asked about for what goes back: each step goes to
+    // the folders the run holds, where they still have their names, or fails.
     const left = [];
     // A new file goes from the folder, also where the work folder is no
     // longer the one it came from.
@@ -926,6 +944,7 @@ function finish(run, names, { stale = true, view = null } = {}) {
 function abandon(run) {
   const lost = lostOn(run.work || run.dir);
   const words = lost && lostWords(lost);
+  const gone = lostOn(run.dir);
   // With no work folder yet, as where the disk refused it, there is none.
   if (!run.keep && run.work) {
     try {
@@ -935,10 +954,11 @@ function abandon(run) {
     }
   }
   release(run);
-  if (!run.made) return words;
+  if (!run.made || gone) return words;
   // The folders this run made, deepest first, as long as they are empty:
-  // what is in them otherwise is not this run's.
-  for (let at = run.dir; ; at = path.dirname(at)) {
+  // what is in them otherwise is not this run's, nor is an empty one that
+  // another way leads to by now.
+  for (let at = run.dir; !run.way.wrong(); at = path.dirname(at)) {
     try {
       fs.rmdirSync(at);
     } catch {
@@ -1204,9 +1224,8 @@ async function captionVideo(videoFile, options) {
   const folder = outFolder(options, `easycaptionkit-${slug(videoFile)}`, { kind: "video", file: videoFile }, options.words);
   const dir = folder.dir;
   const origin = originOf(dir, options.words);
-  const given = [videoFile, options.words, options.brand, options.fonts];
-  writable(dir, { files: given });
-  const notes = recover(path.resolve(dir), dir);
+  const way = writable(dir, { files: [videoFile, options.words, options.brand, options.fonts] });
+  const notes = recover(path.resolve(dir), dir, way);
   const view = guard(dir, { video: videoFile, timeline: timelineOf(videoFile), words: options.words, brand: options.brand, fonts: options.fonts }, { options });
   const useLibass = Boolean(options.libass);
   // Chrome keeps its profile in the temporary folder.
@@ -1278,7 +1297,7 @@ async function captionVideo(videoFile, options) {
   const fillAt = notes.length;
 
   await heard();
-  const run = begin(dir, given);
+  const run = begin(dir, way);
   try {
     const out = path.join(run.work, "captioned.mp4");
     let drawn = null;
@@ -1609,9 +1628,8 @@ async function makeSubtitles(wordsFile, options) {
   const folder = outFolder(options, `easycaptionkit-subtitles-${slug(options.video || wordsFile)}`, source, wordsFile);
   const dir = folder.dir;
   const origin = originOf(dir, wordsFile);
-  const given = [wordsFile, options.video, options.brand, options.fonts];
-  writable(dir, { files: given });
-  const notes = recover(path.resolve(dir), dir);
+  const way = writable(dir, { files: [wordsFile, options.video, options.brand, options.fonts] });
+  const notes = recover(path.resolve(dir), dir, way);
   const view = guard(dir, { words: wordsFile, video: options.video, brand: options.brand, fonts: options.fonts }, { subtitles: true, options });
   // The video is read with ffprobe alone, which is asked its version first;
   // no ffmpeg is started, so nothing at ffmpeg's path stops the run.
@@ -1656,7 +1674,7 @@ async function makeSubtitles(wordsFile, options) {
   // names, as it is asked through a file in the run's work folder (see
   // look's fcMatch).
   await heard();
-  const run = begin(dir, given);
+  const run = begin(dir, way);
   try {
     // A font asked for by name is what this machine gives for it.
     const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight, { folder: run.work });

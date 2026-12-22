@@ -32,7 +32,7 @@ for (const name of ["spawn", "spawnSync"]) {
   };
 }
 const { parse } = require("../skills/easycaptionkit/scripts/easycaptionkit");
-const { captionVideo, makeSubtitles, begin, finish, abandon, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
+const { captionVideo, makeSubtitles, guard, begin, finish, abandon, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { makeFolderIn, writeFileIn, removeHeld } = require("../skills/easycaptionkit/scripts/lib/running");
 const { writeApng } = require("../skills/easycaptionkit/scripts/lib/apng");
@@ -256,7 +256,7 @@ test("a folder that comes to have the name of one a run works in, and a folder a
       } catch (err) {
         assert.notEqual(inner, ".replaced", told);
         assert.match(err.message, /holds the earlier .+ that a run could not put back, and \S+ has (?:a file by that name|files by those names) again\. /, told);
-        assert.match(said, /^$|\. The new .+ (?:is|are) still in the folder that had the name \S+, and the earlier .+ in \S+ there$/, told);
+        assert.match(said, /^$|\. The new .+ (?:is|are) still in the folder that had the name \S+, and the earlier .+ in \S+ there(?:\. Something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it)?$/, told);
         for (const name of fs.readdirSync(path.join(work, ".before"))) fs.renameSync(path.join(work, ".before", name), path.join(out, name));
         fs.rmSync(work, { recursive: true });
       }
@@ -272,6 +272,165 @@ test("a folder that comes to have the name of one a run works in, and a folder a
     }
   }
   assert.equal(openNow(), before, "a run leaves no folder open");
+});
+
+// Every step of a run, with the folder it was started in, or one between that
+// and the out folder, moved away once the step before it is done. Another
+// project, or a link to one, has its name then, with what the run found in its
+// own; a link to where the folder went leads to the very one the run holds, and
+// the run goes on.
+test("a run whose start folder, or one on the way to its --out, is moved away while it works, with another project at its name or behind a link there, makes, moves and removes nothing in that one from its next step on, and says so; with a link to where the folder went it goes on in it", needsLinks, async (t) => {
+  const steps = ["mkdirSync", "writeFileSync", "renameSync", "rmSync", "rmdirSync"];
+  const own = Object.fromEntries(["accessSync", ...steps].map((name) => [name, fs[name]]));
+  const here = process.cwd();
+  const { PATH } = process.env;
+  t.after(() => {
+    Object.assign(fs, own);
+    process.chdir(here);
+    process.env.PATH = PATH;
+  });
+  process.env.PATH = "";
+  const parent = fs.mkdtempSync(path.join(folder, "start-"));
+  const earlier = path.join(parent, "earlier");
+  await run(earlier, write("folders-start.json", { words: evenWords("four five six seven") }));
+  const over = (out) => fs.cpSync(earlier, out, { recursive: true, preserveTimestamps: true });
+  const killed = (files) => (out) => {
+    over(out);
+    put(path.join(out, `${WORK}999999999-deadbeef`), { "owner.json": JSON.stringify(OWNER), ...files });
+  };
+  const moving = (out) => {
+    killed({ ".before/of-no-run": "" })(out);
+    fs.renameSync(path.join(out, "captions.srt"), path.join(out, `${WORK}999999999-deadbeef`, ".before", "captions.srt"));
+  };
+  const [other, above, away, link] = ["another project", "another project below the start folder", "a link to another project", "a link to where it went"];
+  const kinds = {
+    "over an earlier one": { lay: over, by: [other, above, away, link] },
+    "after one killed as it wrote": { lay: killed({ "captions.srt": "killed" }), by: [other] },
+    "after one killed as it moved the earlier files away": { lay: moving, by: [other, above] },
+    "after one killed as it began": { lay: (out) => over(out) || fs.mkdirSync(path.join(out, `${WORK}999999999-deadbeef`)), by: [other] },
+    "as the first, where the other has an empty folder": { lay: fs.mkdirSync, first: true, by: [other, link] },
+    "as the first": { first: true, by: [other, above, away] },
+  };
+  for (const [kind, { lay, first, by }] of Object.entries(kinds)) {
+    for (const name of by) {
+      let refused = 0;
+      for (let step = 0; ; step++) {
+        const at = fs.mkdtempSync(path.join(parent, "at-"));
+        const [project, moved, theirs] = ["project", "moved", "theirs"].map((each) => path.join(at, each));
+        const out = path.join(project, "out");
+        for (const each of [project, theirs]) fs.mkdirSync(each);
+        if (lay && !first) lay(out);
+        if (lay) lay(path.join(theirs, "out"));
+        const was = all(theirs);
+        let done = -1;
+        const next = () => {
+          if (++done !== step) return;
+          own.renameSync(project, moved);
+          if (name === other || name === above) own.renameSync(theirs, project);
+          else fs.symlinkSync(name === link ? moved : theirs, project);
+        };
+        // The last look of the run as it takes its --out, then each step.
+        fs.accessSync = (...args) => {
+          own.accessSync(...args);
+          if (done < 0) next();
+        };
+        for (const each of steps) {
+          fs[each] = (...args) => {
+            const made = own[each](...args);
+            if (done >= 0) next();
+            return made;
+          };
+        }
+        process.chdir(name === above ? at : project);
+        const said = await run(out).then(() => "", (err) => err.message);
+        process.chdir(here);
+        Object.assign(fs, own);
+        if (done < step) break;
+        const told = `a run ${kind}, ${name} at the name after step ${step}: ${said || "it ended well"}`;
+        assert.deepEqual(all(fs.existsSync(theirs) ? theirs : project), was, told);
+        if (said) assert.match(said, /^(?:Cannot write to|Could not move the new files into) \S+: (?:the folder easycaptionkit runs in was moved or removed, or another came in its place, while the run worked|another folder came in (?:its place|the place of \S+) while the run worked|something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it|the folder \S+ is not there any more)(?:$|\. )/, told);
+        // It ends well only with its files in its own folder.
+        else assert.deepEqual([...names, ...fs.readdirSync(path.join(moved, "out")).filter((each) => each.startsWith(WORK))].sort(), fs.readdirSync(path.join(moved, "out")).sort(), told);
+        if (said) refused++;
+        fs.rmSync(at, { recursive: true, force: true });
+      }
+      assert.ok(name === link ? !refused : refused > 10, `a run ${kind}, ${name}: ${refused} refused`);
+    }
+  }
+});
+
+test("a run whose words file is in the folder its --out goes to holds that folder from its first look at the words: another that has its name by the time the --out is looked at gets no captions", needsLinks, async (t) => {
+  const { statSync } = fs;
+  t.after(() => Object.assign(fs, { statSync }));
+  const at = fs.mkdtempSync(path.join(folder, "home-"));
+  const [project, moved, other] = ["project", "moved", "other"].map((name) => path.join(at, name));
+  for (const each of [project, other]) put(each, { "words.json": fs.readFileSync(words, "utf8") });
+  fs.statSync = (file, ...rest) => {
+    const stat = statSync(file, ...rest);
+    if (file !== project || fs.existsSync(moved)) return stat;
+    fs.renameSync(project, moved);
+    fs.renameSync(other, project);
+    return stat;
+  };
+  const out = path.join(project, "out");
+  await assert.rejects(run(out, path.join(project, "words.json")), { message: `Cannot write to ${out}: the folder ${path.join(project, "words.json")} is in was moved or removed, or another came in its place, while the run worked` });
+  assert.deepEqual([filesIn(project), filesIn(moved)], [["words.json"], ["words.json"]]);
+  const say = (...name) => fs.readFileSync(path.join(__dirname, "..", ...name), "utf8");
+  assert.ok(say("README.md").includes("where one was moved away meanwhile and another, or a link to one, has its name, the run writes nothing there"));
+  assert.ok(say("skills", "easycaptionkit", "SKILL.md").includes('Where it says that a folder "was moved or removed" or that another "came in its place", "while the run worked"'));
+});
+
+test("the way to the out folder is asked about right before each step of a run that makes, moves or removes something there, but for the removal of the run's own work folder", async (t) => {
+  const steps = ["mkdirSync", "writeFileSync", "renameSync", "rmSync", "rmdirSync"];
+  const own = Object.fromEntries(steps.map((name) => [name, fs[name]]));
+  t.after(() => Object.assign(fs, own));
+  const at = path.join(folder, "asked");
+  const out = path.join(at, "deep", "out");
+  fs.mkdirSync(at);
+  let asked = false;
+  const way = { wrong: () => ((asked = true), null) };
+  // What the kit does in the out folder or around it as `step` goes, and whether the way was asked about since the step before.
+  let mine = "";
+  const taken = [];
+  const during = (step) => {
+    for (const name of steps) {
+      fs[name] = (...args) => {
+        const files = args.slice(0, name === "renameSync" ? 2 : 1).map(byNames);
+        if (name === "mkdirSync" && path.basename(files[0]).startsWith(WORK)) mine = files[0];
+        if (files.some((file) => file === out || path.dirname(file) === out || out.startsWith(file + path.sep)) && !(name === "rmdirSync" && files[0] === mine)) {
+          taken.push(`${name}${asked ? "" : ", not asked"}`);
+          asked = false;
+        }
+        return own[name](...args);
+      };
+    }
+    try {
+      return step();
+    } finally {
+      Object.assign(fs, own);
+    }
+  };
+  during(() => abandon(begin(out, way)));
+  assert.deepEqual([fs.readdirSync(at), taken.splice(0)], [[], ["mkdirSync", "mkdirSync", "rmdirSync", "rmdirSync"]]);
+  // Over an earlier run, one killed as it moved the files of that away, and one killed as it began.
+  await run(out);
+  const work = path.join(out, `${WORK}999999999-deadbeef`);
+  put(work, { "owner.json": JSON.stringify(OWNER), "captions.srt": "killed", ".before/of-no-run": "" });
+  for (const name of names.slice(0, 2)) fs.renameSync(path.join(out, name), path.join(work, ".before", name));
+  fs.mkdirSync(path.join(out, `${WORK}999999999-cafecafe`));
+  const files = Object.fromEntries(names.map((name) => [name, "new"]));
+  const over = during(() => begin(out, way));
+  put(over.work, files);
+  const view = guard(out, { words }, { subtitles: true, options: {} });
+  during(() => finish(over, names, { stale: false, view }));
+  assert.deepEqual(taken.splice(0), ["mkdirSync", "rmdirSync", "renameSync", "renameSync", "rmdirSync", "mkdirSync", ...names.flatMap(() => ["renameSync", "renameSync"])]);
+  assert.deepEqual(fs.readdirSync(out).sort(), names);
+  // One into whose folder files came meanwhile puts its own in a folder of their own.
+  const late = during(() => begin(out, way));
+  put(late.work, files);
+  assert.throws(() => during(() => finish(late, names, { stale: false, view })), /changed in \S+ while this run was going, so the run left the folder as it was\. Its files are in `\S+easycaptionkit-new`/);
+  during(() => abandon(late));
+  assert.deepEqual(taken, ["mkdirSync", "mkdirSync", "mkdirSync"]);
 });
 
 // The same for a run with a video, once for each way it draws the captions:
@@ -716,6 +875,13 @@ test("a second run of one process into the out folder of a first is refused, and
   const last = begin(path.join(folder, "gone"));
   fs.rmSync(last.work, { recursive: true });
   assert.equal(abandon(last), `the folder ${last.work} is not there any more`);
+  // An empty folder that came to the name of the one a run made is not removed in its place.
+  const made = path.join(folder, "gone-too");
+  const third = begin(made);
+  fs.renameSync(made, `${made}-aside`);
+  fs.mkdirSync(made);
+  assert.equal(abandon(third), `something else took the place of the folder ${made} meanwhile, and nothing was moved or removed through it`);
+  assert.ok(isDir(made));
 });
 
 test("a run that a signal stops, or that ends before it is done, removes nothing in another folder that has its work folder's name by then, and says so", { skip: process.platform === "win32" && "needs a POSIX signal" }, () => {
