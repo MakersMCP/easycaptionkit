@@ -158,6 +158,47 @@ test("a file written in the folder by one of the kit's names while the encode ru
   assert.deepEqual(fs.readdirSync(folder).filter((n) => n.startsWith(".easycaptionkit-work-")), []);
 });
 
+test("a video written over while ffprobe or the encode reads it stops the run with that said, not with what either says of it, and leaves no folder, where the captions of one video went on the picture of another; one written over before the encode is not opened by it", { skip: (skip || (process.platform === "win32" && "needs a shell script for ffmpeg")) }, async () => {
+  const { captionVideo } = require("../skills/easycaptionkit/scripts/lib/caption");
+  const { parse } = require("../skills/easycaptionkit/scripts/easycaptionkit");
+  const video = out("exported.mp4");
+  const first = blackVideo("exported-first.mp4", { width: 360, height: 640, seconds: 2 });
+  const next = blackVideo("exported-next.mp4", { width: 360, height: 640, seconds: 3 });
+  const half = out("exported-half.mp4");
+  fs.writeFileSync(half, fs.readFileSync(next).subarray(0, 4000));
+  const words = h.write("exported.json", { words: h.evenWords("made of the first", { start: 0.2 }) });
+  // In a program's place: `then` where it is started with the argument `at`, and the program itself. Each has a folder of its own, as
+  // the kit looks for ffprobe next to an ffmpeg it is given.
+  const fake = (name, at, then) => {
+    const file = path.join(h.dir, `exported-${name}`, name);
+    const real = spawnSync("sh", ["-c", `command -v ${name}`], { encoding: "utf8" }).stdout.trim();
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, `#!/bin/sh\nfor a in "$@"; do\n  case "$a" in ${at}) ${then} ;; esac\ndone\nexec ${h.sq(real)} "$@"\n`, { mode: 0o755 });
+    return { [`${name.toUpperCase()}_PATH`]: file };
+  };
+  const refused = `Cannot read ${video}: it changed while the run worked. Run it again once nothing writes to it`;
+  // The next export comes to the video's name, half written or whole, as a program that reads it starts.
+  for (const [name, at, over] of [["ffprobe", "-show_format", half], ["ffprobe", "packet=*", half], ["ffmpeg", "-filter_complex", half], ["ffmpeg", "-filter_complex", next]]) {
+    fs.copyFileSync(first, video);
+    const r = h.run([video, "--words", words, "--out", out("exported")], { env: { ...process.env, ...fake(name, at, `cat ${h.sq(over)} > ${h.sq(video)}`) } });
+    assert.equal(r.status, 1, r.stdout);
+    assert.equal(r.stderr.trim().split("\n").pop(), `easycaptionkit: ${refused}`, `${name} ${at}`);
+    assert.equal(/^Encoding /m.test(r.stderr), name === "ffmpeg", r.stderr);
+    assert.equal(fs.existsSync(out("exported")), false);
+  }
+  fs.copyFileSync(first, video);
+  const before = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = fake("ffmpeg", "-filter_complex", `touch ${h.sq(out("exported-opened"))}`).FFMPEG_PATH;
+  try {
+    const log = (line) => /^Encoding exported\.mp4 with /.test(line) && fs.copyFileSync(next, video);
+    await assert.rejects(captionVideo(video, { ...parse([video, "--words", words, "--out", out("exported")]), program: "easycaptionkit", log }), { message: refused });
+  } finally {
+    if (before === undefined) delete process.env.FFMPEG_PATH;
+    else process.env.FFMPEG_PATH = before;
+  }
+  assert.deepEqual([out("exported"), out("exported-opened")].filter((file) => fs.existsSync(file)), []);
+});
+
 test("without Chrome, --libass draws the captions with ffmpeg, and the pictures too", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
   const caps = spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout;
   if (!/ subtitles /.test(caps)) return this.skip("this ffmpeg has no libass");

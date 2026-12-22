@@ -24,7 +24,8 @@ const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
-const { ofFile, jsonShape, jsonProblem, decodeText } = require("./files");
+const { ofFile, keepGiven, forgetGiven } = require("./given");
+const { stillGiven, asGiven, jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll, inside, isFolder, hold, letGo, lostOn, lostWords, wayTo, byNames, makeFolderIn, makeOwnFolder, writeFileIn, rename, removeHeld } = require("./running");
 const { throughLink } = require("./links");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
@@ -228,12 +229,7 @@ function timelineBeside(videoFile) {
   if (!there) return {};
   if (there.isSymbolicLink()) return linked();
   if (!there.isFile()) return odd();
-  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
-  let fd;
-  try {
-    fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return odd();
+  const read = (fd, stat) => {
     if (stat.size > MOST_TIMELINE) return big(stat.size);
     // One byte past the most, so a file that grew meanwhile is told too.
     const bytes = Buffer.alloc(MOST_TIMELINE + 1);
@@ -242,12 +238,13 @@ function timelineBeside(videoFile) {
     if (size > MOST_TIMELINE) return big(size);
     const copy = timelineCopy(bytes.subarray(0, size));
     return copy ? { copy } : note("is no launch-film timeline, a JSON object with a list of clips");
+  };
+  try {
+    return ofFile(file, read, { follow: false }) || odd();
   } catch (err) {
     if (err.code === "ENOENT") return {};
     if (err.code === "ELOOP") return linked();
     return note(`could not be read (${{ EACCES: "permission denied", EPERM: "permission denied" }[err.code] || shown(err.message)})`);
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -264,6 +261,22 @@ function filesOf(role, given) {
   // lead to a file of an earlier run.
   const link = role === "timeline" && lstatOf(given);
   return link && link.isSymbolicLink() ? [] : [given];
+}
+
+// The files a run was given, kept as they are before it opens the first of
+// them (given.js): the video, the words, the one file of a brand folder that
+// is read, and fonts.css with the fonts.json next to it.
+function keepFiles({ video, words, brand, fonts }) {
+  forgetGiven();
+  const kit = brand ? filesOf("brand", brand).find((file) => fs.existsSync(file)) : null;
+  for (const file of [video, words, kit, ...(fonts ? filesOf("fonts", fonts) : [])]) if (file) keepGiven(file);
+}
+
+// The look of a run (look.js), the font files it draws with kept from here on.
+function lookOf(options) {
+  const look = chooseLook(options);
+  for (const face of look.faces) keepGiven(face.file);
+  return look;
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -533,19 +546,16 @@ const SIGNALS = signalsOf(process.platform);
 // null or a host that is no text, names no run.
 const MOST_OWNER = 4096;
 function ownerOf(work) {
-  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
-  let fd;
-  try {
-    fd = fs.openSync(path.join(work, "owner.json"), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MOST_OWNER) return null;
+  const read = (fd, stat) => {
+    if (stat.size > MOST_OWNER) return null;
     const bytes = Buffer.alloc(MOST_OWNER);
-    const owner = JSON.parse(bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0)));
+    return JSON.parse(bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0)));
+  };
+  try {
+    const owner = ofFile(path.join(work, "owner.json"), read, { follow: false });
     return Number.isInteger(owner.pid) && typeof owner.host === "string" && typeof owner.started === "string" ? owner : null;
   } catch {
     return null;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -846,6 +856,10 @@ function finish(run, names, { stale = true, view = null } = {}) {
     const what = [came.length ? `${list(came)} came into ${named(given)}` : "", changed.length ? `${list(changed)} changed ${came.length ? "there" : `in ${named(given)}`}` : ""].filter(Boolean).join(" and ");
     throw new Error(`${what} while this run was going, so the run left the folder as it was. Its files are in ${code(fromStart(aside))}: move them where you want them, or run again`);
   }
+  // Nor does what was made of a file go in that was written over since the run
+  // read it, a transcript still being written among them: it is of no one state
+  // of that file.
+  stillGiven();
   const before = path.join(run.work, ".before");
   makeFolderIn(before);
   const moved = [];
@@ -1186,6 +1200,7 @@ async function captionVideo(videoFile, options) {
   mustExist(options.words, "file");
   if (options.brand) mustExist(options.brand, "file or folder");
   if (options.fonts) mustExist(options.fonts, "file or folder");
+  keepFiles({ video: videoFile, words: options.words, brand: options.brand, fonts: options.fonts });
   const folder = outFolder(options, `easycaptionkit-${slug(videoFile)}`, { kind: "video", file: videoFile }, options.words);
   const dir = folder.dir;
   const origin = originOf(dir, options.words);
@@ -1220,9 +1235,9 @@ async function captionVideo(videoFile, options) {
   // cannot use: a run can come to --libass because Chrome does not start.
   if (useLibass && !caps.libass) throw new Error("This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. Where Chrome starts here, leave out --libass to have Chrome draw the captions");
   if (!useLibass && !caps.overlay) throw new Error("This ffmpeg has no overlay filter, so it cannot lay the captions over the video");
-  const read = await loadWords(options.words);
+  const read = await asGiven(() => loadWords(options.words));
   const first = firstFormat(read, origin);
-  const look = chooseLook({ ...options, ...scriptsOf(read.words) });
+  const look = await asGiven(() => lookOf({ ...options, ...scriptsOf(read.words) }));
   if (folder.note) notes.push(folder.note);
   notes.push(...read.notes, ...look.notes, ...video.notes);
   const { width, height } = video.out;
@@ -1589,6 +1604,7 @@ async function makeSubtitles(wordsFile, options) {
   if (options.video) mustExist(options.video, "file");
   if (options.brand) mustExist(options.brand, "file or folder");
   if (options.fonts) mustExist(options.fonts, "file or folder");
+  keepFiles({ video: options.video, words: wordsFile, brand: options.brand, fonts: options.fonts });
   const source = options.video ? { kind: "video", file: options.video } : { kind: "words", file: wordsFile };
   const folder = outFolder(options, `easycaptionkit-subtitles-${slug(options.video || wordsFile)}`, source, wordsFile);
   const dir = folder.dir;
@@ -1600,9 +1616,9 @@ async function makeSubtitles(wordsFile, options) {
   // The video is read with ffprobe alone, which is asked its version first;
   // no ffmpeg is started, so nothing at ffmpeg's path stops the run.
   const bins = options.video ? await ffmpeg.readyProbe() : null;
-  const read = await loadWords(wordsFile);
+  const read = await asGiven(() => loadWords(wordsFile));
   const first = firstFormat(read, origin);
-  const look = chooseLook({ ...options, ...scriptsOf(read.words) });
+  const look = await asGiven(() => lookOf({ ...options, ...scriptsOf(read.words) }));
   if (folder.note) notes.push(folder.note);
   notes.push(...read.notes, ...look.notes);
   let video = null;

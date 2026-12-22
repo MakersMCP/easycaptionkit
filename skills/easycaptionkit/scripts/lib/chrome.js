@@ -17,7 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
-const { ofFile } = require("./files");
+const { ofFile } = require("./given");
 const { findProgram, wholePath } = require("./program");
 const { track, trackFolder, untrackFolder, removeFolder, kill, sleep } = require("./running");
 

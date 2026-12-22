@@ -293,15 +293,27 @@ test("a file beside the video goes with captioned.mp4 as its timeline only where
     folder: [(file) => fs.mkdirSync(file), odd],
     pipe: [(file) => assert.equal(spawnSync("mkfifo", [file]).status, 0), odd],
     true: [(file) => fs.writeFileSync(file, text), "", text],
+    // The same file, with a link to another in its place once the run has looked at it.
+    late: [(file) => fs.writeFileSync(file, text), link],
     // Its bytes are no UTF-8, as a tool that writes Latin-1 leaves them.
     latin: [(file) => fs.writeFileSync(file, Buffer.from('{"clips": [{"id": "caf\u00e9"}]}', "latin1")), "", '{\n  "clips": [\n    {\n      "id": "caf\ufffd"\n    }\n  ]\n}\n'],
   };
+  const hook = h.write("beside-late.js", `const fs = require("node:fs");
+const { lstatSync } = fs;
+fs.lstatSync = (at, ...rest) => {
+  const stat = lstatSync(at, ...rest);
+  if (!String(at).endsWith("film.timeline.json") || !new Error().stack.includes("timelineBeside") || stat?.isSymbolicLink()) return stat;
+  fs.unlinkSync(at);
+  fs.symlinkSync(${JSON.stringify(real)}, at);
+  return stat;
+};
+`);
   for (const [name, [put, said, copy]] of Object.entries(cases)) {
     const folder = path.join(root, name);
     fs.mkdirSync(folder);
     fs.copyFileSync(film, path.join(folder, "film.mp4"));
     put(path.join(folder, "film.timeline.json"));
-    const c = caption([path.join(folder, "film.mp4"), "--words", words, "--libass", "--for", "square", "--out", path.join(folder, "out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" }, timeout: 120_000 });
+    const c = caption([path.join(folder, "film.mp4"), "--words", words, "--libass", "--for", "square", "--out", path.join(folder, "out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome", ...(name === "late" && { NODE_OPTIONS: `--require "${hook}"` }) }, timeout: 120_000 });
     const beside = path.join(folder, "out", "captioned.timeline.json");
     assert.equal(fs.existsSync(beside) ? fs.readFileSync(beside, "utf8") : null, copy === undefined ? null : copy, name);
     assert.deepEqual(c.notes.filter((note) => /timeline/.test(note)), said ? [`film.timeline.json, next to the video, ${said}`] : [], name);

@@ -6,6 +6,7 @@
 // stops being JSON.
 
 const fs = require("node:fs");
+const { ofFile, changedGiven } = require("./given");
 
 // The order of the bytes of a text in UTF-16 with no byte order mark. UTF-8
 // text has no NUL, and in UTF-16 each digit, space and Latin letter (an
@@ -41,29 +42,32 @@ function decodeText(buf) {
   return buf.toString("utf8");
 }
 
-// What `read` makes of a regular file, given its descriptor and its stat, or
-// null where something else has its name. It is opened without waiting: at a
-// named pipe that came to the name since it was looked at, an open waits in
-// the system for a writer, where neither Ctrl-C nor a kill reaches the run.
-function ofFile(file, read) {
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+// Refuses a run one of whose files is no longer the one it was given
+// (given.js), as a video exported once more to its name while the run read it.
+function stillGiven() {
+  const other = changedGiven();
+  if (other) throw new Error(`Cannot read ${other.file}: ${other.why}`);
+}
+
+// What `open` gives, a read of a file the run was given or a program's work on
+// one, asked about before and after: what is said of a file written over
+// meanwhile, as that it is cut short, is not told as a fault of the file's.
+async function asGiven(open) {
+  stillGiven();
   try {
-    const stat = fs.fstatSync(fd);
-    return stat.isFile() ? read(fd, stat) : null;
+    return await open();
   } finally {
-    fs.closeSync(fd);
+    stillGiven();
   }
 }
 
-// The file as text, or an error with code EFBIG and the size, when known,
-// once it holds more than `most` bytes.
+// The file as text, or an error with code EFBIG and the size once it holds
+// more than `most` bytes, and with code EISDIR for a folder. A named pipe that
+// has the name by now is not waited at (given.js ofFile()).
 function readAtMost(file, most) {
-  const fd = fs.openSync(file, "r");
-  try {
-    const stat = fs.fstatSync(fd);
-    if (stat.isDirectory()) throw Object.assign(new Error(`${file} is a folder`), { code: "EISDIR" });
-    const big = (size) => Object.assign(new Error(`${file} holds more than ${most} bytes`), { code: "EFBIG", size });
-    if (stat.isFile() && stat.size > most) throw big(stat.size);
+  const bytes = ofFile(file, (fd, { size }) => {
+    const big = () => Object.assign(new Error(`${file} holds more than ${most} bytes`), { code: "EFBIG", size });
+    if (size > most) throw big();
     const chunks = [];
     const chunk = Buffer.allocUnsafe(1 << 16);
     let total = 0;
@@ -71,13 +75,13 @@ function readAtMost(file, most) {
       const n = fs.readSync(fd, chunk, 0, chunk.length, null);
       if (n === 0) break;
       total += n;
-      if (total > most) throw big(stat.isFile() ? stat.size : null);
+      if (total > most) throw big();
       chunks.push(Buffer.from(chunk.subarray(0, n)));
     }
-    return decodeText(Buffer.concat(chunks));
-  } finally {
-    fs.closeSync(fd);
-  }
+    return Buffer.concat(chunks);
+  });
+  if (bytes) return decodeText(bytes);
+  throw fs.statSync(file).isDirectory() ? Object.assign(new Error(`${file} is a folder`), { code: "EISDIR" }) : new Error(`${file} is no file any more`);
 }
 
 // The same, read without holding up the process, for a pipe or a device:
@@ -260,4 +264,4 @@ function jsonProblem(err, text) {
 // The size of a file in words: "65 MB", or "more than 64 MB" for a pipe.
 const sizeText = (err, most) => (err.size ? `${Math.round(err.size / 1048576)} MB` : `more than ${Math.round(most / 1048576)} MB`);
 
-module.exports = { ofFile, readAtMost, readAtMostLater, decodeText, jsonShape, jsonProblem, badAt, sizeText };
+module.exports = { stillGiven, asGiven, readAtMost, readAtMostLater, decodeText, jsonShape, jsonProblem, badAt, sizeText };

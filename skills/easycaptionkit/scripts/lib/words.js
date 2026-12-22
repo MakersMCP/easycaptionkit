@@ -17,6 +17,7 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { width, SPACELESS } = require("./text");
 const { UNSHOWN, withoutHidden } = require("./unseen");
+const { homeOf } = require("./given");
 const { readAtMost, readAtMostLater, jsonShape, jsonProblem, sizeText } = require("./files");
 
 // The SHA-256 of the words of a words.json, as JSON: a words.json says
@@ -1029,7 +1030,8 @@ function unread(err, file) {
 // shell's <(...) or /dev/stdin is, is read without holding up the
 // process, so Ctrl-C or a kill still stops a run whose words have not
 // come yet: reading one at once would wait in the system, where no signal
-// gets through.
+// gets through. What the run knows as a file (given.js) is read as one, also
+// where a pipe came to its name since.
 async function loadWords(file) {
   let stat = null;
   try {
@@ -1037,7 +1039,7 @@ async function loadWords(file) {
   } catch {
     // Not there, which readWords says.
   }
-  if (!stat || stat.isFile() || stat.isDirectory()) return readWords(file);
+  if (homeOf(file) || !stat || stat.isFile() || stat.isDirectory()) return readWords(file);
   let content;
   try {
     content = await readAtMostLater(file, MAX_SIZE);

@@ -16,6 +16,7 @@ const { getSystemErrorMap } = require("node:util");
 const { track, kill } = require("./running");
 const { findProgram, programPath, placesOf, isBare, wholePath } = require("./program");
 const { UNSHOWN } = require("./unseen");
+const { ofFile } = require("./given");
 
 const WINDOWS = process.platform === "win32";
 
@@ -279,21 +280,18 @@ function happened(r) {
 // The first line of a file that starts with #!, which names the program
 // the system starts the file with, or null. It is opened without waiting,
 // as a named pipe put in the file's place since it was looked at would
-// wait for a writer for good, and read only when it is a file.
+// wait for a writer for good, and read only when it is a file (given.js).
 function bangLine(file) {
-  let fd;
   try {
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
-    if (!fs.fstatSync(fd).isFile()) return null;
-    const bytes = Buffer.alloc(256);
-    const got = bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, 0));
-    if (got.indexOf("#!") !== 0) return null;
-    const end = got.indexOf(10);
-    return got.subarray(0, end < 0 ? got.length : end).toString("utf8");
+    return ofFile(file, (fd) => {
+      const bytes = Buffer.alloc(256);
+      const got = bytes.subarray(0, fs.readSync(fd, bytes, 0, bytes.length, 0));
+      if (got.indexOf("#!") !== 0) return null;
+      const end = got.indexOf(10);
+      return got.subarray(0, end < 0 ? got.length : end).toString("utf8");
+    });
   } catch {
     return null;
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 

@@ -11,6 +11,7 @@ const { track, holds, wayTo, wayIn, writeFileIn } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { tell } = require("./media");
+const { asGiven } = require("./files");
 
 const { exe } = programs;
 
@@ -301,9 +302,12 @@ function tagSeconds(tags) {
 // (media.js); `kind` is that of a video the run wrote, OWN, which ffprobe
 // reads from that video's folder, as ffmpeg does (forFfmpeg).
 async function probe(file, bins, kind = null) {
-  const { format, skip } = kind || tell(file);
   const whole = path.resolve(file);
-  const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000, cwd: kind ? path.dirname(whole) : undefined });
+  const ask = async ({ format, skip }) => {
+    const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000, cwd: kind ? path.dirname(whole) : undefined });
+    return { format, skip, result };
+  };
+  const { format, skip, result } = kind ? await ask(kind) : await asGiven(() => ask(tell(file)));
   const { code, stdout, stderr } = result;
   if (code !== 0) {
     // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
@@ -529,7 +533,7 @@ async function packetsOf(v, bins) {
       if (!last || t >= last.pts) last = { pts: t, dur: length };
     }
   });
-  const result = await run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout });
+  const result = await asGiven(() => run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout }));
   lines.end();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
   return { video: { times: times.done(), count, last }, ends };
@@ -1140,7 +1144,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
       return "";
     }
   };
-  const result = await runToFile(bins.ffmpeg, args, {
+  const encode = () => runToFile(bins.ffmpeg, args, {
     quiet,
     busy: written,
     cwd,
@@ -1155,6 +1159,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
       }
     },
   });
+  const result = await asGiven(encode);
   if (result.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(output)}: ${whyFailed(result)}`);
   // `frameTags` are for frameAt: `retag`, as captioned.mp4 has the tags
   // setparams gave back, and for an SDR video `untag`, which leaves its

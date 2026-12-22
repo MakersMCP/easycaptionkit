@@ -9,7 +9,7 @@
 
 const fs = require("node:fs");
 const zlib = require("node:zlib");
-const { ofFile } = require("./files");
+const { ofFile } = require("./given");
 
 // No font file the captions use is this big, nor do its tables unpack to
 // more; a file made to unpack to gigabytes is not unpacked.
