@@ -119,7 +119,7 @@ const HEADS = {
   asf: [Buffer.from([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0, 0xaa, 0, 0x62, 0xce, 0x6c])],
   avi: [latin("RIFF\0\0\0\0AVI LIST"), latin("RIFF\0\0\0\0AMV LIST"), latin("ON2 \0\0\0\0ON2fLIST")],
   flv: [latin("FLV\x01\x05\0\0\0\x09\0\0\0\0")],
-  mxf: [Buffer.from([6, 0x0e, 0x2b, 0x34, 2, 5, 1, 1, 0x0d, 1, 2, 1, 1, 2, 4, 0])],
+  mxf: [Buffer.from([6, 0x0e, 0x2b, 0x34, 2, 5, 1, 1, 0x0d, 1, 2, 1, 1, 2, 4, 0, 0x83, 0, 0, 0x78, 0, 1, 0, 3])],
   dv: [Buffer.from([0x1f, 7, 0, 0x3f, 0, 0]), Buffer.from([0x1f, 7, 0, 0xbf, 0, 0])],
   ivf: [latin("DKIF\0\0\x20\0VP80")],
   yuv4mpegpipe: [latin("YUV4MPEG2 W2 H2 F25:1 Ip\nFRAME\n"), latin(`YUV4MPEG2 W64 H64 F25:1 Ip C420jpeg\nFRAME\n${"F".repeat(900)}<MpD\nc=IN IP${"F".repeat(5000)}`)],
@@ -160,15 +160,17 @@ test("each format of the table is told by the file's own first bytes, also behin
   const file = at("told.mkv");
   for (const [format, heads] of Object.entries(HEADS)) {
     for (const [i, head] of heads.entries()) {
+      // Frames after zero bytes are read from their first on.
+      const lead = ["ac3", "eac3", "mp3"].includes(format) ? [0, 300][i] : 0;
       fs.writeFileSync(file, head);
-      assert.deepEqual(tell(file), { format, skip: 0 }, `${format} ${i}`);
+      assert.deepEqual(tell(file), { format, skip: lead }, `${format} ${i}`);
       for (const tags of [[id3()], [id3("with a footer", true), id3("x".repeat(3000))]]) {
         const { length } = Buffer.concat(tags);
         fs.writeFileSync(file, Buffer.concat([...tags, head]));
         if (format === "mov") assert.throws(() => tell(file), { message: `Cannot read ${file}: ${TAGGED}` });
         else {
           // Every read passes the tags, whatever the ffmpeg.
-          assert.deepEqual(tell(file), { format, skip: length }, `${format} ${i} behind ${tags.length}`);
+          assert.deepEqual(tell(file), { format, skip: length + lead }, `${format} ${i} behind ${tags.length}`);
         }
       }
     }
@@ -554,6 +556,12 @@ test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain numb
   for (const length of [odd, even, 200, 300, 1000]) {
     assert.deepEqual(told(`${length}.mp3`, tag(length), mp3), { format: "mp3", skip: 10 + length }, String(length));
     assert.deepEqual(told(`${length}.aac`, tag(length), aac), { format: "aac", skip: 10 + length }, String(length));
+  }
+  // Some taggers counted the tag's own ten bytes in that number, and an empty
+  // tag of another's can follow: ffmpeg reads both, and either was told as none.
+  for (const [i, before] of [tag(120_000, u32(120_010)), Buffer.concat([tag(120_000), latin("ID3\x03\0\0\0\0\0\0")])].entries()) {
+    assert.deepEqual(told(`own-${i}.mp3`, before, mp3), { format: "mp3", skip: before.length }, String(i));
+    assert.deepEqual(told(`own-${i}.aac`, before, aac), { format: "aac", skip: before.length }, String(i));
   }
   // Sound that starts anywhere but at the tag's end, a tag as long as the file
   // or longer, and another kind behind such a tag are none.
