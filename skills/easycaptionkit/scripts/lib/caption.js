@@ -905,9 +905,17 @@ const encodingLine = (share) => `Encoding ${percentOf(share)}%`;
 // kinds ffmpeg reads with a picture reader (jpeg_pipe, png_pipe and the
 // other _pipe ones), or lasting no more than a tenth of a second. A picture
 // over sound, or one frame held for seconds, is a video, and is captioned.
+// So is a photo that holds a few pictures, one behind another: a phone's
+// HDR photo has a second one that says how bright each place is, and other
+// cameras put a preview there. The picture reader gives each as a frame, 25
+// a second, and a fifth of a second of them is no video to caption.
 const PICTURE = /_pipe$/;
+const PHOTO = 5;
 function notStill(video, name) {
-  if (video.frames <= 1 && !video.audio.length && (PICTURE.test(video.format) || !(video.duration > 0.1))) throw new Error(`${name} is a still picture, not a video`);
+  if (video.audio.length) return;
+  const picture = PICTURE.test(video.format);
+  if (video.frames <= 1 && (picture || !(video.duration > 0.1))) throw new Error(`${name} is a still picture, not a video`);
+  if (picture && video.frames <= PHOTO) throw new Error(`${name} is a photo that holds ${video.frames} pictures, as a phone's HDR photo or one with a preview in it does, not a video`);
 }
 
 // The words, cut to the video: words after its end are left out, a word

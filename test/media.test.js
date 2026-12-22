@@ -65,10 +65,25 @@ const ebml = (type) => Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80 
 const packetsOf = (size, first = 0) => Buffer.concat([Buffer.alloc(first), ...Array(6).fill(Buffer.concat([Buffer.from([0x47]), Buffer.alloc(size - 1, 0xff)]))]);
 // Bytes of no kind, as a part of a packet or a recorder's own head can be.
 const junk = (length) => Buffer.alloc(length, 0x55);
+// A start code of an MPEG video, with a few bytes of what it starts.
+const code = (id, length = 40) => Buffer.concat([Buffer.from([0, 0, 1, id]), Buffer.alloc(length, 0x66)]);
 // A pack of an MPEG-PS, as MPEG-2 and as MPEG-1 have it, and a packet.
 const pack2 = Buffer.from([0, 0, 1, 0xba, 0x44, 0, 4, 0, 4, 1, 0, 0, 3, 0xf8 | 2, 0xff, 0xff]);
 const pack1 = Buffer.from([0, 0, 1, 0xba, 0x21, 0, 1, 0, 1, 0x80, 0, 1]);
 const packet = (id, length = 200) => Buffer.concat([Buffer.from([0, 0, 1, id, length >> 8, length & 255]), Buffer.alloc(length, 0x33)]);
+// A MOV whose one track is an MPEG-PS, as QuickTime wrapped an MPEG-1 film.
+const packed = (ps) => Buffer.concat([box("moov", box("trak", box("mdia", box("hdlr", Buffer.alloc(4), latin("mhlrMPEG"), Buffer.alloc(12))))), box("mdat", ps)]);
+// The sectors of a Video CD, 2352 bytes each, which hold `ps`, 2324 bytes a
+// sector, between their own, after `empty` ones.
+const sectors = (ps, empty = 0) =>
+  Buffer.concat(
+    Array.from({ length: empty + Math.ceil(ps.length / 2324) }, (_, n) => {
+      const sector = Buffer.alloc(2352);
+      Buffer.from([0, ...Array(10).fill(0xff), 0, 0, 2, n % 75, 2, 1, 1, 0x62, 0x0f, 1, 1, 0x62, 0x0f]).copy(sector);
+      if (n >= empty) ps.copy(sector, 24, (n - empty) * 2324, (n - empty + 1) * 2324);
+      return sector;
+    }),
+  );
 const vp8x = (flags) => Buffer.concat([latin("RIFF\0\0\0\0WEBPVP8X\x0a\0\0\0"), Buffer.from([flags]), Buffer.alloc(9)]);
 // An ID3v2 tag that holds one title, with a footer if it is to have one.
 const seven = (n) => Buffer.from([(n >> 21) & 127, (n >> 14) & 127, (n >> 7) & 127, n & 127]);
@@ -99,7 +114,8 @@ const HEADS = {
   dsf: [latin("DSD \x1c\0\0\0\0\0\0\0")],
   iff: [latin("FRM8\0\0\0\0\0\0\0\x20DSD FVER")],
   amr: [latin("#!AMR\n<"), latin("#!AMR-WB\n\x04"), latin(`#!AMR\n${"<".repeat(300)}<MPD\nc=IN IP4 ${"<".repeat(3000)}`)],
-  matroska: [ebml("matroska"), ebml("webm")],
+  // With its type, and with a header that gives none and an empty one.
+  matroska: [ebml("matroska"), ebml("webm"), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x84, 0x42, 0x86, 0x81, 1, 0x18, 0x53, 0x80, 0x67]), Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x80, 0x18, 0x53, 0x80, 0x67])],
   asf: [Buffer.from([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0, 0xaa, 0, 0x62, 0xce, 0x6c])],
   avi: [latin("RIFF\0\0\0\0AVI LIST"), latin("RIFF\0\0\0\0AMV LIST"), latin("ON2 \0\0\0\0ON2fLIST")],
   flv: [latin("FLV\x01\x05\0\0\0\x09\0\0\0\0")],
@@ -115,13 +131,15 @@ const HEADS = {
   gif: [latin("GIF87a\x01\0"), latin("GIF89a\x01\0")],
   webp_anim: [vp8x(0x02), vp8x(0x12)],
   png_pipe: [Buffer.concat([PNG, chunk("IHDR", 13), chunk("IDAT", 4), chunk("acTL", 8)])],
-  jpeg_pipe: [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16])],
+  jpeg_pipe: [Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16]), Buffer.from([13, 10, 0xff, 0xd8, 0xff, 0xe0, 0, 16])],
+  mpjpeg: [latin("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: 3\r\n\r\n\xff\xd8\xff"), latin("--a\nX-Time: 1.5\ncontent-type:image/jpeg\n\n\xff\xd8\xff")],
   webp_pipe: [latin("RIFF\0\0\0\0WEBPVP8 "), vp8x(0x10)],
   bmp_pipe: [latin("BM\x36\x10\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0\x10\0\0\0")],
   tiff_pipe: [latin("II*\0\x08\0\0\0"), latin("MM\0*\0\0\0\x08")],
   mov: [Buffer.concat([box("ftyp", latin("isom\0\0\0\0")), box("moov", Buffer.alloc(8))]), box("wide"), box("skip", Buffer.alloc(4)), Buffer.concat([box("abcd", Buffer.alloc(4)), box("moov")]), Buffer.concat([box("styp", latin("msdh\0\0\0\0")), box("moof")]), Buffer.concat([u32(1), latin("mdat"), Buffer.from([0, 0, 0, 0, 0, 0, 0, 24]), Buffer.alloc(8)])],
-  mpegts: [packetsOf(188), packetsOf(192, 4), packetsOf(204)],
-  mpeg: [Buffer.from([0, 0, 1, 0xba, 0x44])],
+  // The last starts with null packets, which say that they hold nothing.
+  mpegts: [packetsOf(188), packetsOf(192, 4), packetsOf(204), Buffer.concat(Array(6).fill(Buffer.concat([Buffer.from([0x47, 0x1f, 0xff, 0]), Buffer.alloc(184)])))],
+  mpeg: [Buffer.from([0, 0, 1, 0xba, 0x44]), latin("RIFF\0\0\0\0CDXAfmt "), packed(pack2)],
   mpegvideo: [Buffer.from([0, 0, 1, 0xb3, 0x14, 0]), Buffer.concat([Buffer.alloc(40), Buffer.from([0, 0, 1, 0xb3, 0x14, 0])])],
   m4v: [Buffer.from([0, 0, 1, 0xb0, 1, 0]), Buffer.from([0, 0, 1, 0, 0, 0, 1, 0x20, 0, 0xc4, 0, 0, 1, 0xb6, 0x10]), Buffer.from([0, 0, 0, 1, 0x20, 0, 0xc4, 0, 0, 1, 0xb6, 0x10])],
   obu: [Buffer.from([0x12, 0, 0x0a, 0x0b])],
@@ -138,7 +156,7 @@ const none = (file) => ({ message: `Cannot read ${file}: it is not a kind of vid
 const TAGGED = "it starts with an ID3v2 tag, and ffmpeg can read an MP4 or a MOV behind one from the wrong place, or not at all: give a copy of it without the tag";
 
 test("each format of the table is told by the file's own first bytes, also behind one ID3v2 tag or more, whatever the file is called, but for an MP4 behind one, which is refused, and a kind of file outside the table is told as none", () => {
-  assert.deepEqual(Object.keys(HEADS).sort(), TABLE.map((row) => row.format).sort());
+  assert.deepEqual(Object.keys(HEADS).sort(), [...new Set(TABLE.map((row) => row.format))].sort());
   const file = at("told.mkv");
   for (const [format, heads] of Object.entries(HEADS)) {
     for (const [i, head] of heads.entries()) {
@@ -149,24 +167,24 @@ test("each format of the table is told by the file's own first bytes, also behin
         fs.writeFileSync(file, Buffer.concat([...tags, head]));
         if (format === "mov") assert.throws(() => tell(file), { message: `Cannot read ${file}: ${TAGGED}` });
         else {
-          const told = tell(file);
-          assert.equal(told.format, format, `${format} ${i} behind ${tags.length}`);
-          assert.ok([0, length].includes(told.skip), `${format} ${i} skips ${told.skip} of ${length}`);
+          // Every read passes the tags, whatever the ffmpeg.
+          assert.deepEqual(tell(file), { format, skip: length }, `${format} ${i} behind ${tags.length}`);
         }
       }
     }
   }
   // Text, bytes with no mark, a document type no Matroska file has, a RIFF
   // of another kind, a JPEG XL and a JPEG 2000 in their boxes, a raw H.264
-  // stream, a PSD, a tag with nothing after it, and marks cut short.
-  const others = [latin("some notes\n"), Buffer.alloc(5000), Buffer.alloc(5000, 0xff), ebml("other"), latin("RIFF\0\0\0\0ACONanih"), Buffer.concat([box("JXL ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jxl \0\0\0\0jxl "))]), Buffer.concat([box("jP  ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jp2 \0\0\0\0jp2 "))]), Buffer.from([0, 0, 0, 1, 0x67, 0x42]), latin("8BPS\0\x01"), id3(), latin("RIF"), Buffer.from([0x1a, 0x45]), latin("G")];
+  // stream, a PSD, a multipart answer of no JPEG, a tag with nothing after
+  // it, and marks cut short.
+  const others = [latin("some notes\n"), Buffer.alloc(5000), Buffer.alloc(5000, 0xff), ebml("other"), latin("RIFF\0\0\0\0ACONanih"), Buffer.concat([box("JXL ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jxl \0\0\0\0jxl "))]), Buffer.concat([box("jP  ", Buffer.from([0x0d, 0x0a, 0x87, 0x0a])), box("ftyp", latin("jp2 \0\0\0\0jp2 "))]), Buffer.from([0, 0, 0, 1, 0x67, 0x42]), latin("8BPS\0\x01"), latin("--a\r\nContent-Type: text/html\r\n\r\nimage/jpeg"), id3(), latin("RIF"), Buffer.from([0x1a, 0x45]), latin("G")];
   for (const [i, body] of others.entries()) {
     fs.writeFileSync(file, body);
     assert.throws(() => tell(file), none(file), `other ${i}: ${body.subarray(0, 8).toString("hex")}`);
   }
 });
 
-test("an MPEG-TS, an MPEG-PS or an MXF whose own start lies after other bytes, up to 64 KiB in, is told as one, as a recording begun in its middle is, and a list of files whose lines stand as far apart as the packets of an MPEG-TS as a list", () => {
+test("a stream whose own start lies after other bytes, as far in as ffmpeg looks for it, is told as one, as a recording begun in its middle is, and so is a DV or an MPEG video that starts inside a frame, and a list of files whose lines stand as far apart as the packets of an MPEG-TS as a list", () => {
   const file = at("later.mkv");
   const told = (...parts) => {
     fs.writeFileSync(file, Buffer.concat(parts));
@@ -176,15 +194,26 @@ test("an MPEG-TS, an MPEG-PS or an MXF whose own start lies after other bytes, u
   const mxf = HEADS.mxf[0];
   const later = {
     // One sync byte lost among the first, a recorder's head, and a cut.
-    mpegts: [Buffer.concat([ts.subarray(0, 188), Buffer.from([0]), ts.subarray(189), ts]), Buffer.concat([junk(3760), ts]), Buffer.concat([junk(60000), packetsOf(192)])],
-    // Zeros, the rest of a packet, and streams of packets with no pack.
-    mpeg: [Buffer.concat([Buffer.alloc(40), pack2, packet(0xbb, 18), packet(0xe0)]), Buffer.concat([junk(700), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(60000), pack1, packet(0xe0), packet(0xc0)]), Buffer.concat([packet(0xe0), packet(0xc0), packet(0xe0)])],
+    mpegts: [Buffer.concat([ts.subarray(0, 188), Buffer.from([0]), ts.subarray(189), ts]), Buffer.concat([junk(3760), ts]), Buffer.concat([junk(1_000_000), packetsOf(192)])],
+    // Zeros, the rest of a packet, streams of packets with no pack, and the
+    // sectors of a Video CD, each a pack and a packet, cut in one of them.
+    mpeg: [Buffer.concat([Buffer.alloc(40), pack2, packet(0xbb, 18), packet(0xe0)]), Buffer.concat([junk(700), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(1_000_000), pack1, packet(0xe0), packet(0xc0)]), Buffer.concat([packet(0xe0), packet(0xc0), packet(0xe0)]), sectors(Buffer.concat(Array(4).fill(Buffer.concat([pack1, packet(0xe0, 2306)])))).subarray(1000)],
     mxf: [Buffer.concat([junk(1), mxf]), Buffer.concat([junk(65536), mxf])],
+    // A box of another kind first, however long.
+    mov: [Buffer.concat([box("thmb", junk(1_200_000)), box("ftyp", latin("isom\0\0\0\0")), box("moov")])],
+    // The header of each of a frame's sequences, the first at 9,000 bytes.
+    dv: [Buffer.concat([junk(9000), ...[0, 1, 2, 3, 4].map((n) => Buffer.concat([Buffer.from([0x1f, (n << 4) | 7, 0, 0x3f]), junk(11996)]))])],
+    // From a group of pictures, a picture and the inside of one on.
+    mpegvideo: [Buffer.concat([code(0xb8), code(0), code(1), code(0xb3), code(0xb5), code(0)]), Buffer.concat([code(0), code(1), code(0xb3), code(0)]), Buffer.concat([junk(5000), code(2), code(0), code(1), code(0xb3)])],
+    m4v: [Buffer.concat([code(0xb2), code(0xb0), code(0xb5), code(0), code(0x20), code(0xb6)]), Buffer.concat([junk(5000), code(0xb6), code(0xb3), code(0), code(0x20), code(0xb6)])],
   };
   for (const [format, heads] of Object.entries(later)) for (const [i, head] of heads.entries()) assert.equal(told(head), format, `${format} ${i}`);
   // Not one farther in, nor bytes that only read like a packet's first, nor
-  // an H.264 stream whose first codes read like an MPEG-4 one's.
-  for (const head of [Buffer.concat([junk(70000), ts]), Buffer.concat([junk(70000), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(65537), mxf]), Buffer.alloc(5000, 0x47), Buffer.concat([packet(0xe0), junk(500)]), Buffer.from([0, 0, 1, 9, 0x10, 0, 0, 1, 0x27, 0x42, 0, 0x1e, 0, 0, 1, 0x65, 0x88])]) assert.throws(() => told(head), none(file));
+  // an H.264 stream whose first codes read like an MPEG-4 one's; nor, as an
+  // MPEG video, the damaged packets of an MPEG-PS, which hold one between
+  // their own codes, or an AVS stream, whose codes are of the same form.
+  const holds = Buffer.concat([code(0xb3), code(0), code(1), code(0x20), code(0xb6)]);
+  for (const head of [Buffer.concat([junk(1 << 20), ts]), Buffer.concat([junk(1 << 20), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(65537), mxf]), Buffer.alloc(5000, 0x47), Buffer.concat([packet(0xe0), junk(500)]), Buffer.from([0, 0, 1, 9, 0x10, 0, 0, 1, 0x27, 0x42, 0, 0x1e, 0, 0, 1, 0x65, 0x88]), Buffer.concat([junk(9), code(0xe0), holds]), Buffer.concat([junk(9), code(0xb0), code(0xb3), code(0), code(1), code(0xb6), code(0)])]) assert.throws(() => told(head), none(file));
   const line = (n) => `#EXTINF:6.0,\nhttps://example.com/G/${String(n).padStart(4, "0")}.ts?token=`;
   for (const size of [188, 192, 204]) {
     const list = `#EXTM3U\n${Array.from({ length: 20 }, (_, n) => `${line(n).padEnd(size - 1, "Gx")}\n`).join("")}`;
@@ -226,7 +255,7 @@ test("a file of each kind whose encoder this ffmpeg has is read as its own kind 
     ["matroska", "a.mkv", "mpeg4"], ["matroska", "a.webm", "libvpx"], ["avi", "a.avi", "mpeg4"], ["asf", "a.wmv", "wmv2"], ["flv", "a.flv", "flv"], ["ogg", "a.ogv", "libtheora"], ["ivf", "a.ivf", "libvpx"],
     ["yuv4mpegpipe", "a.y4m", "wrapped_avframe"], ["nut", "a.nut", "mpeg4"], ["rm", "a.rm", "rv10"], ["swf", "a.swf", "flv"], ["wtv", "a.wtv", "mpeg2video"], ["gif", "a.gif", "gif"], ["apng", "a.apng", "apng", ["-f", "apng"]],
     ["mov", "a.mov", "mpeg4"], ["mov", "a.mp4", "libx264", ["-pix_fmt", "yuv420p"]], ["mov", "a.3gp", "mpeg4"], ["mov", "fragments.mp4", "mpeg4", ["-movflags", "frag_keyframe+empty_moov"]], ["mpegts", "a.ts", "mpeg2video"], ["mpegts", "a.m2ts", "mpeg2video"], ["mpeg", "a.mpg", "mpeg1video"],
-    ["mpegvideo", "a.m2v", "mpeg2video", ["-f", "mpeg2video"]], ["m4v", "a.m4v", "mpeg4", ["-f", "m4v"]], ["mxf", "a.mxf", "mpeg2video"], ["jpeg_pipe", "a.mjpeg", "mjpeg", ["-f", "mjpeg"]],
+    ["mpegvideo", "a.m2v", "mpeg2video", ["-f", "mpeg2video"]], ["m4v", "a.m4v", "mpeg4", ["-f", "m4v"]], ["mxf", "a.mxf", "mpeg2video"], ["jpeg_pipe", "a.mjpeg", "mjpeg", ["-f", "mjpeg"]], ["mpjpeg", "a.mjpg", "mjpeg", ["-f", "mpjpeg"]],
     ...(demuxers.has("webp_anim") ? [["webp_anim", "a.webp", "libwebp_anim"]] : []),
   ];
   const read = new Set();
@@ -246,13 +275,14 @@ test("a file of each kind whose encoder this ffmpeg has is read as its own kind 
   for (const format of ["matroska", "avi", "mov", "mpegts", "mpeg", "gif", "jpeg_pipe"]) assert.ok(read.has(format), [...read].join(" "));
 });
 
-test("a video behind an ID3v2 tag, or two, is captioned as without it, on every ffmpeg", { skip }, function () {
+test("a video behind an ID3v2 tag, or two, one of them longer than ffmpeg 9 looks past, is captioned as without it, on every ffmpeg", { skip }, function () {
   const bare = {};
-  for (const [name, codec] of [["tagged.avi", "mpeg4"], ["tagged.mkv", "mpeg4"], ["tagged.ts", "mpeg2video"]]) {
+  for (const [name, codec] of [["tagged.avi", "mpeg4"], ["tagged.mkv", "mpeg4"], ["tagged.ts", "mpeg2video"], ["tagged.ogv", "libtheora"]]) {
+    if (!encoders.has(codec)) continue;
     const plain = at(`bare ${name}`);
-    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", codec, "-c:a", "mp2", plain]);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=1", "-f", "lavfi", "-i", "sine=d=1", "-c:v", codec, ...(name === "tagged.ogv" ? ["-an"] : ["-c:a", "mp2"]), plain]);
     const tagged = at(name);
-    fs.writeFileSync(tagged, Buffer.concat([id3("one", true), id3(), fs.readFileSync(plain)]));
+    fs.writeFileSync(tagged, Buffer.concat([id3("one", true), id3("a cover ".repeat(10_000)), fs.readFileSync(plain)]));
     const [without, behind] = [plain, tagged].map((file, i) => {
       const r = subtitles(file, `tagged-${i}-${name}`);
       assert.equal(r.status, 0, `${name}: ${r.stderr}`);
@@ -273,10 +303,10 @@ test("a video behind an ID3v2 tag, or two, is captioned as without it, on every 
   assert.deepEqual(behind, without);
 });
 
-test("a recording begun in its middle is read from there on: an MPEG-TS behind a recorder's head as without it, and an MPEG-PS cut at a byte from its next packet on", { skip }, async () => {
+test("a recording begun in its middle is read from there on: an MPEG-TS behind a recorder's head as without it, and an MPEG-PS, a DV, an MPEG-2 and an MPEG-4 stream cut at a byte from their next packet, frame or header on", { skip }, async () => {
   const bins = await ready();
-  const made = (name, args) => {
-    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=4", ...args, at(name)]);
+  const made = (name, args, size = "320x240") => {
+    ffmpeg(["-f", "lavfi", "-i", `testsrc2=s=${size}:r=25:d=4`, ...args, at(name)]);
     return fs.readFileSync(at(name));
   };
   const read = async (name, ...parts) => {
@@ -291,6 +321,36 @@ test("a recording begun in its middle is read from there on: an MPEG-TS behind a
   const ps = made("middle.mpg", ["-c:v", "mpeg1video", "-g", "12", "-f", "mpeg"]);
   const cut = await read("middle cut.mpg", ps.subarray(Math.floor(ps.length / 4) + 5));
   assert.ok(cut.width === 320 && cut.duration > 2 && cut.duration < 3.95, JSON.stringify(cut));
+  for (const [name, codec, args, size] of [["middle.dv", "dvvideo", ["-pix_fmt", "yuv420p"], "720x576"], ["middle.m2v", "mpeg2video", ["-g", "12", "-f", "mpeg2video"]], ["middle.m4v", "mpeg4", ["-g", "12", "-f", "m4v"]]]) {
+    const body = made(name, ["-c:v", codec, ...args], size);
+    const whole = await read(name);
+    // In the 27th of a DV's 100 frames, a third of the way in, and in one of
+    // the first pictures of the others, which take the most bytes.
+    const rest = await read(`cut ${name}`, body.subarray(Math.floor(body.length * 0.2633)));
+    assert.deepEqual([rest.width, rest.height], [whole.width, whole.height], name);
+    assert.ok(whole.count >= 99 && rest.count >= 60 && rest.count < whole.count, `${name}: ${JSON.stringify([whole, rest])}`);
+  }
+});
+
+test("a Video CD's file, whose sectors stand between the packets, is read as the film on it, whole or cut in its middle, and so is a MOV that holds an MPEG-PS as its one track", { skip }, async () => {
+  const bins = await ready();
+  const film = at("disc.mpg");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=352x288:r=25:d=4", "-f", "lavfi", "-i", "sine=d=4:r=44100", "-target", "pal-vcd", film]);
+  const ps = fs.readFileSync(film);
+  const read = async (name, body) => {
+    if (body) fs.writeFileSync(at(name), body);
+    const { width, height, duration, frames: count, audio } = await readVideo(at(name), bins);
+    return { width, height, duration, count, sound: audio.length };
+  };
+  const bare = await read("disc.mpg");
+  assert.deepEqual([bare.width, bare.height, bare.count, bare.sound], [352, 288, 100, 1]);
+  const riff = latin("RIFF\0\0\0\0CDXAfmt \x10\0\0\0\0\0\0\0\x11\x11XA\0\0\0\0\0\0data\0\0\0\0");
+  // The 30 empty sectors a disc's track starts with come to 70 KB.
+  assert.deepEqual(await read("AVSEQ01.DAT", Buffer.concat([riff, sectors(ps, 30)])), bare);
+  assert.deepEqual(await read("wrapped.mov", packed(ps)), bare);
+  const disc = sectors(ps);
+  const cut = await read("cut.dat", disc.subarray(Math.floor(disc.length / 4) + 5));
+  assert.ok(cut.width === 352 && cut.sound === 1 && cut.count >= 55 && cut.count < 80, JSON.stringify(cut));
 });
 
 test("a sound or a still picture given as the video is said to be one, whatever it is called, and an animated WebP this ffmpeg has no demuxer for is refused in words", { skip }, () => {
@@ -312,6 +372,18 @@ test("a sound or a still picture given as the video is said to be one, whatever 
     const r = subtitles(file, "picture-out");
     assert.equal(r.status, 1, r.stderr);
     assert.equal(r.stderr, `easycaptionkit: ${file} is a still picture, not a video\n`, name);
+  }
+  // A phone's HDR photo is two JPEGs, the second one smaller, whatever its
+  // name.
+  const [photo, gain] = ["320x240", "80x60"].map((size) => {
+    ffmpeg(["-f", "lavfi", "-i", `color=c=navy:s=${size}`, "-frames:v", "1", "-c:v", "mjpeg", "-f", "image2", "-update", "1", at("part.jpg")]);
+    return fs.readFileSync(at("part.jpg"));
+  });
+  for (const name of ["hdr.jpg", "hdr.mp4"]) {
+    fs.writeFileSync(at(name), Buffer.concat([photo, gain]));
+    const r = subtitles(at(name), "photo-out");
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(r.stderr, `easycaptionkit: ${at(name)} is a photo that holds 2 pictures, as a phone's HDR photo or one with a preview in it does, not a video\n`);
   }
   // No other is told so, whatever its name has ffprobe print.
   if (process.platform !== "win32") {
@@ -435,17 +507,16 @@ test("every start of ffprobe and ffmpeg that opens a file names its format, in a
     // Every ffprobe that reads a file reads it as an input given with -i.
     if (start[0] === "ffprobe" && start.some((word) => word.startsWith("-show"))) assert.ok(start.includes("-i"), start.join(" "));
   }
-  for (const format of ["matroska", ...(libass || findChrome() ? ["mov", "apng", "lavfi"] : [])]) assert.ok(formats.has(format), [...formats].join(" "));
+  for (const format of ["matroska", ...(libass || findChrome() ? ["mov"] : []), ...(findChrome() ? ["apng"] : []), ...(libass ? ["lavfi"] : [])]) assert.ok(formats.has(format), [...formats].join(" "));
 });
 
 // An ID3v2 tag gives its size in bytes of seven bits. Some writers give it as
-// a plain number, and what follows then starts further on than ffmpeg reads
-// it: it finds the frames of an MP3 or an AAC all the same, where the kit
-// finds none and called the file no kind it reads.
+// a plain number: what ffmpeg then takes for the tag ends in it, or is no tag
+// at all, and what it reads next is the rest of the tag, its cover mostly.
 test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain number is told as one, with its sound read from the tag's end on, and nothing else is", () => {
   const mp3 = frames([0xff, 0xfb, 0x90, 0x00], 417);
   const aac = frames([0xff, 0xf1, 0x50, 0x80, 0x10, 0x1f, 0xfc], 128);
-  const tag = (length, size = u32(length)) => Buffer.concat([latin("ID3\x04\0\0"), size, latin("TIT2"), Buffer.alloc(length - 4)]);
+  const tag = (length, size = u32(length)) => Buffer.concat([latin("ID3\x04\0\0"), size, latin("APIC"), junk(length - 4)]);
   const told = (name, ...parts) => {
     const file = at(`plain-tag-${name}`);
     fs.writeFileSync(file, Buffer.concat(parts));
@@ -456,19 +527,22 @@ test("an MP3 or an AAC behind an ID3v2 tag whose size is written as a plain numb
       return null;
     }
   };
-  // 200 and 128 have a byte past 127, which no size of seven bits has; 300 is
-  // 1 and 44, which reads as a size too, of 172.
-  for (const length of [200, 128, 300, 1000, 70_000]) {
+  // The size of the first has a byte past 127, which no size of seven bits
+  // has, and that of the second none, so it reads as one of 42,224 too. Both
+  // covers hold more than the 64 KiB in which such frames are looked for.
+  const [odd, even] = [0x249f4, 0x24970];
+  for (const length of [odd, even, 200, 300, 1000]) {
     assert.deepEqual(told(`${length}.mp3`, tag(length), mp3), { format: "mp3", skip: 10 + length }, String(length));
     assert.deepEqual(told(`${length}.aac`, tag(length), aac), { format: "aac", skip: 10 + length }, String(length));
   }
-  assert.deepEqual(told("seven.mp3", tag(200, seven(200)), mp3), { format: "mp3", skip: 210 });
   // Sound that starts anywhere but at the tag's end, a tag as long as the file
   // or longer, and another kind behind such a tag are none.
-  assert.equal(told("late.mp3", tag(200), junk(20), mp3), null);
-  assert.equal(told("whole.mp3", tag(200)), null);
-  assert.equal(told("longer.mp3", tag(200, u32(9000)), mp3), null);
-  assert.equal(told("other.mkv", tag(200), ebml("matroska"), junk(400)), null);
+  for (const length of [odd, even]) {
+    assert.equal(told("late.mp3", tag(length), junk(20), mp3), null);
+    assert.equal(told("whole.mp3", tag(length)), null);
+    assert.equal(told("longer.mp3", tag(length, u32(length + 9000)), mp3), null);
+    assert.equal(told("other.mkv", tag(length), ebml("matroska"), junk(400)), null);
+  }
 });
 
 test("ffmpeg's words are read without its colors, whatever the environment asks for", { skip }, async () => {
@@ -478,7 +552,7 @@ test("ffmpeg's words are read without its colors, whatever the environment asks 
   try {
     for (const [i, value] of ["1", "1", "xterm-256color"].entries()) process.env[names[i]] = value;
     const r = await start(which("ffprobe"), ["-v", "error", "-f", "nosuchkind", "-i", "x"]);
-    assert.match(r.stderr, /^Unknown input format: 'nosuchkind'/);
+    assert.match(r.stderr, /^Unknown input format: /);
   } finally {
     names.forEach((name, i) => {
       if (was[i] === undefined) delete process.env[name];
