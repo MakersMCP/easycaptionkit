@@ -484,23 +484,33 @@ test("a playlist, a manifest or any other list of files, whatever it is called a
   for (const name of ["talk.mp4", other]) assert.ok(!given.some((word) => word.includes(name)), `${name} was given to ffprobe or ffmpeg`);
 });
 
-test("a list of files put in the video's place after the first look at it is read as the kind the video was told as, by ffprobe and by the ffmpeg that writes captioned.mp4, so what it names is never in the result", { skip: standIns }, () => {
+test("a list of files put in the video's place after the first look at it is read as the kind the video was told as, by ffprobe and by the ffmpeg that writes captioned.mp4, so neither reads what it names, and the refusal says that the file changed", { skip: standIns }, () => {
   const folder = at("swapped");
   fs.mkdirSync(folder);
   ffmpeg(["-i", video({ width: 320, height: 240, seconds: 2 }), "-c", "copy", "-f", "mpegts", path.join(folder, "another-film.ts")]);
   const list = path.join(folder, "list.txt");
   fs.writeFileSync(list, lists("another-film.ts")[1][1]);
   const film = path.join(folder, "talk.mp4");
-  const swap = `cp -f ${sq(list)} ${sq(film)}`;
+  // The program itself after that, with the exit code it ended with: 0 where it
+  // read the film the list names.
+  const ended = path.join(folder, "ended");
+  const swap = (name) => `cp -f ${sq(list)} ${sq(film)}; ${sq(which(name))} "$@"; code=$?; echo $code > ${sq(ended)}; exit $code`;
+  const changed = `easycaptionkit: Cannot read ${film}: it changed while the run worked. Run it again once nothing writes to it\n`;
+  const failed = () => {
+    assert.match(fs.readFileSync(ended, "utf8"), /^[1-9]\d*\n$/);
+    fs.rmSync(ended);
+  };
   fs.copyFileSync(video({ width: 320, height: 240, seconds: 1 }), film);
-  const probed = subtitles(film, "swapped-probe", { env: logged({ on: "-show_format", first: swap }).env });
+  const probed = subtitles(film, "swapped-probe", { env: logged({ on: "-show_format", first: swap("ffprobe") }).env });
   assert.equal(probed.status, 1, probed.stdout);
-  assert.equal(probed.stderr, `easycaptionkit: Cannot read ${film}: ffmpeg does not know it as a video, or it is cut short\n`);
+  assert.equal(probed.stderr, changed);
+  failed();
   if (!libass) return;
   fs.copyFileSync(video({ width: 320, height: 240, seconds: 1 }), film);
-  const burned = caption(film, "swapped-burn", { env: logged({ on: "-progress", first: swap }).env });
+  const burned = caption(film, "swapped-burn", { env: logged({ on: "-progress", first: swap("ffmpeg") }).env });
   assert.equal(burned.status, 1, burned.stdout);
-  assert.match(burned.stderr, /easycaptionkit: ffmpeg could not write captioned\.mp4: /);
+  assert.ok(burned.stderr.endsWith(changed), burned.stderr);
+  failed();
   assert.ok(!fs.existsSync(at("swapped-burn")));
 });
 

@@ -348,6 +348,9 @@ async function probe(file, bins, kind = null) {
     return { format, skip, result };
   };
   const { format, skip, result } = await ask(kind || (await asGiven(() => tell(file))));
+  // What it read, or why it could not, is of the file the run knows (files.js):
+  // one that is being written over reads as cut short.
+  stillGiven();
   const { code, stdout } = result;
   if (code !== 0) {
     // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
@@ -357,8 +360,6 @@ async function probe(file, bins, kind = null) {
     if (!result.signal && /Invalid data found|could not find codec|moov atom not found/i.test(result.own)) throw new Error(`Cannot read ${file}: ffmpeg does not know it as a video, or it is cut short`);
     throw new Error(`Cannot read ${file}: ${whyFailed(result, "ffprobe")}`);
   }
-  // What it read is of the file the run knows (files.js).
-  stillGiven();
   let info;
   try {
     info = JSON.parse(stdout);
@@ -577,8 +578,8 @@ async function packetsOf(v, bins) {
   stillGiven();
   const result = await run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout });
   lines.end();
-  if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
   stillGiven();
+  if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
   return { video: { times: times.done(), count, last }, ends };
 }
 
@@ -1204,8 +1205,8 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   });
   stillGiven();
   const result = await encode();
-  if (result.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(output)}: ${whyFailed(result)}`);
   stillGiven();
+  if (result.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(output)}: ${whyFailed(result)}`);
   // `frameTags` are for frameAt: `retag`, as captioned.mp4 has the tags
   // setparams gave back, and for an SDR video `untag`, which leaves its
   // primaries and transfer out of a picture of a frame. The PNG encoder
