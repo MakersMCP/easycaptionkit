@@ -2191,10 +2191,13 @@ test("the others the folder's default ACL names may read in the work folder, as 
   if (set.error || set.status !== 0) return this.skip("no setfacl, or this disk takes no ACLs");
   const r = begin(folder);
   try {
-    assert.match(path.basename(r.work), /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/);
-    const acl = spawnSync("getfacl", ["-p", "-n", r.work], { encoding: "utf8" }).stdout;
+    assert.match(path.basename(r.hidden), /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/);
+    const aclOf = (at) => spawnSync("getfacl", ["-p", "-n", at], { encoding: "utf8" }).stdout;
+    const acl = aclOf(r.hidden);
     assert.match(acl, /^mask::r-x$/m, acl);
     assert.doesNotMatch(acl, /#effective:---/, acl);
+    // They reach nothing the run makes there until it is in place.
+    assert.match(aclOf(r.work), /^mask::---$/m, aclOf(r.work));
   } finally {
     abandon(r);
   }

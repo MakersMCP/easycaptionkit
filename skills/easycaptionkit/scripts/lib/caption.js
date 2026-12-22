@@ -534,13 +534,15 @@ function outFolder(options, base, source, wordsFile) {
 
 // ─── the work folder ──────────────────────────────────────────────────────
 
-// The name a run gives its work folder (see workFolder): a folder by
+// The name a run gives its hidden work folder (see workFolder): a folder by
 // another name that starts so, as one planted to put words of its own
 // into the message that names it, is no run's, and stays. And the folders a
-// run makes in it.
+// run makes in it: all it makes in one, but the font files libass is given,
+// both open to nobody else, and what it moved out of the way. A run of 0.2.2 or
+// before made its files in the work folder itself.
 const WORK = /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/;
-const inWork = (work) => ["fonts", ".before", ".replaced"].map((name) => path.join(work, name));
-const removeWork = (work) => removeHeld(work, inWork(work), path.join(work, "owner.json"));
+const inWork = (hidden) => ["new", "fonts", ".before", ".replaced"].map((name) => path.join(hidden, name));
+const removeWork = (hidden) => removeHeld(hidden, inWork(hidden), path.join(hidden, "owner.json"));
 const DAY = 24 * 3600 * 1000;
 // The signals that stop a run, with the code it ends with: Ctrl+Break
 // sends SIGBREAK on Windows.
@@ -780,18 +782,20 @@ function begin(given, way = wayOut(given)) {
   // what it made, up to there. One that fails as it starts, as a work
   // folder the disk refuses, takes away what it made too, where it was
   // left with the folders made above it.
-  const made = fs.mkdirSync(dir, { recursive: true });
-  let work = "";
+  const run = { dir, given, way, made: fs.mkdirSync(dir, { recursive: true }), hidden: "", work: "", keep: false };
   try {
     hold(dir);
     recover(dir, given, way);
     sure(way, cannot(given));
-    work = workFolder(dir);
-    writeFileIn(path.join(work, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n", 0o644);
+    run.hidden = workFolder(dir);
+    writeFileIn(path.join(run.hidden, "owner.json"), JSON.stringify({ pid: process.pid, host: os.hostname(), started: new Date().toISOString() }) + "\n", 0o644);
+    // What a file of the run's is to be, and nobody may change before it is
+    // read back or goes to the out folder, whatever access that gives it.
+    run.work = path.join(run.hidden, "new");
+    makeOwnFolder(run.work, 0o700);
   } catch (err) {
-    throw failed({ dir, given, made, way, work, keep: false }, err);
+    throw failed(run, err);
   }
-  const run = { dir, given, made, way, work, keep: false };
   going.add(run);
   Object.assign(last, { folder: given, done: false });
   if (!watching.size) {
@@ -803,8 +807,8 @@ function begin(given, way = wayOut(given)) {
 
 // A run's work folder in `dir`, by a name no other run has. Others may read
 // in it as far as the umask or a default ACL lets them, as another user's
-// run reads there whether this one is still going, and add, replace or
-// remove nothing.
+// run reads there whether this one is still going, and which files of an
+// earlier run it left in .before, and add, replace or remove nothing.
 function workFolder(dir) {
   for (let n = 1; ; n++) {
     const work = path.join(dir, `.easycaptionkit-work-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
@@ -820,7 +824,8 @@ function workFolder(dir) {
 function release(run) {
   going.delete(run);
   if (run.stop) for (const signal of Object.keys(SIGNALS)) process.removeListener(signal, run.stop);
-  [run.dir, run.work, ...inWork(run.work)].forEach(letGo);
+  [run.dir, run.hidden, ...inWork(run.hidden)].forEach(letGo);
+  forgetGiven();
 }
 
 // The run's files, in a folder of their own next to the work folder, when
@@ -874,8 +879,12 @@ function finish(run, names, { stale = true, view = null } = {}) {
   // read it, a transcript still being written among them: it is of no one state
   // of that file.
   stillGiven();
-  const before = path.join(run.work, ".before");
-  makeFolderIn(before);
+  // Shut as the work folder is: what is in it goes back to the out folder where
+  // a move fails or the run is killed, so with the access the umask gives,
+  // under 002 say, a whole team could put files into a folder it may only read.
+  // Another user's next run can look into it and says whose files it holds.
+  const before = path.join(run.hidden, ".before");
+  makeOwnFolder(before);
   const moved = [];
   const placed = [];
   try {
@@ -919,7 +928,7 @@ function finish(run, names, { stale = true, view = null } = {}) {
     const had = lost && `the folder that had the name ${shown(lost)}`;
     const [it, is] = left.length === 1 ? ["it", "is"] : ["them", "are"];
     const now = stay.length
-      ? `The new ${stay.join(", ")} ${stay.length === 1 ? "is" : "are"} still in ${had || shown(run.dir)}${left.length ? `, and the earlier ${left.join(", ")} in ${path.join(path.basename(run.work), ".before")} there` : ""}`
+      ? `The new ${stay.join(", ")} ${stay.length === 1 ? "is" : "are"} still in ${had || shown(run.dir)}${left.length ? `, and the earlier ${left.join(", ")} in ${path.join(path.basename(run.hidden), ".before")} there` : ""}`
       : left.length
         ? `The earlier ${left.join(", ")} could not be put back and ${is} in ${had ? `${had}: once it has it again` : `${shown(before)}, where`} the next run into the folder puts ${it} back`
         : "The folder is as it was";
@@ -927,12 +936,12 @@ function finish(run, names, { stale = true, view = null } = {}) {
   }
   if (last.folder === run.given) last.done = true;
   try {
-    rename(before, path.join(run.work, ".replaced"));
+    rename(before, path.join(run.hidden, ".replaced"));
   } catch {
     // Removed under the name it has.
   }
   try {
-    removeWork(run.work);
+    removeWork(run.hidden);
   } catch {
     // The files are in place; the next run into this folder removes it.
   }
@@ -942,13 +951,13 @@ function finish(run, names, { stale = true, view = null } = {}) {
 // Ends a run that did not end well. Gives what a message adds of a folder it
 // worked in that is no longer there under its name, or "".
 function abandon(run) {
-  const lost = lostOn(run.work || run.dir);
+  const lost = lostOn(run.work || run.hidden || run.dir);
   const words = lost && lostWords(lost);
   const gone = lostOn(run.dir);
   // With no work folder yet, as where the disk refused it, there is none.
-  if (!run.keep && run.work) {
+  if (!run.keep && run.hidden) {
     try {
-      removeWork(run.work);
+      removeWork(run.hidden);
     } catch {
       // Gone with the next run into this folder.
     }
@@ -1091,7 +1100,7 @@ const boxesNotes = (boxes) => (boxes.length ? [`${boxesText(boxes, "chrome")} ${
 const fontsFolder = (look, dir) => (look.from === "fonts.css" && look.faces.length ? fromFolder(dir, path.dirname(look.faces[0].file)) : "");
 
 // The folder ffmpeg's ass filter finds the look's font files in, { dir,
-// names, left }: a folder of the work folder that holds those files alone,
+// names, left }: a folder of the run's hidden one that holds those files alone,
 // each linked, or copied where no link can be made, and the name each has
 // there with the file it is, or no folder when the look has none. libass
 // reads every file of the folder it is given into memory, and the folder
@@ -1104,13 +1113,13 @@ const fontsFolder = (look, dir) => (look.from === "fonts.css" && look.faces.leng
 // names one it cannot open by its name, which a line break cuts in two and
 // in which ffmpeg writes other control characters as ?, so such a file
 // goes in as font, with its extension.
-function fontsOfLook(look, work) {
+function fontsOfLook(look, hidden) {
   const names = new Map();
   const left = [];
   if (!look.faces.length) return { dir: "", names, left };
-  const dir = path.join(work, "fonts");
+  const dir = path.join(hidden, "fonts");
   // The user's own files are in it, by a name others would reach them by.
-  makeFolderIn(dir, 0o700);
+  makeOwnFolder(dir, 0o700);
   const taken = new Set();
   for (const file of new Set(look.faces.map((f) => f.file))) {
     const why = notFont(file);
@@ -1333,7 +1342,7 @@ async function captionVideo(videoFile, options) {
       // gives it for. Where captions.ass sets every letter in another font,
       // as Japanese over a Latin font, and for the files of other weights and
       // styles, which it draws nothing with, libass is not asked.
-      const fonts = fontsOfLook(look, run.work);
+      const fonts = fontsOfLook(look, run.hidden);
       const drawing = new Set(letters.own > 0 ? facesAt(look).map((f) => f.file) : []);
       const left = fonts.left.filter((l) => drawing.has(l.file));
       if (left.length) throw new Error(leftText(look, left));

@@ -52,10 +52,12 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // tried again, 50 ms later and then 50 ms more each time, for some 2 s in
 // all, and so is what fails with no code, as a folder in use does in Node
 // 24. A folder that stays is an error, as rmSync gives it, or with its name
-// alone where rmSync gave none.
+// alone where rmSync gave none. `still` says before each try whether the name
+// is the folder's yet: where it is not, nothing goes by it.
 const AGAIN = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOENT", "ENOTEMPTY", "EPERM"]);
-function removeFolder(dir, tries = 9) {
+function removeFolder(dir, tries = 9, still = () => true) {
   for (let n = 1; ; n++) {
+    if (!still()) return;
     let failure = null;
     try {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -207,30 +209,37 @@ function isOwn(at) {
   }
 }
 
-// Shuts a folder just made and held to others' writing where it is open to it
-// all the same: an ACL a network disk hands down can open it, and a folder of
-// this user's that a team may write in, moved to its name before it was held,
-// is no less open. Returns whether it is empty still.
-function shut(at) {
+// Shuts a folder just made and held to what others may do there past the mode
+// it was to have, `most`, where they may all the same: an ACL a network disk
+// hands down can open it, and a folder of this user's that a team may write in,
+// moved to its name before it was held, is no less open. A service that systemd
+// runs with RestrictSUIDSGID may set no mode with the setgid bit a team's
+// folder hands down, and sets the one without it (kit lessons 3.37). Returns
+// whether it is empty still.
+function shut(at, most) {
   const { fd } = held.get(at);
   const { mode } = fd === undefined ? { mode: 0 } : fs.fstatSync(fd);
-  if (!(mode & 0o022)) return true;
-  try {
-    fs.fchmodSync(fd, mode & 0o7755);
-  } catch {
-    // Its disk keeps no modes, or lets nobody change one.
+  if (!(mode & 0o777 & ~most)) return true;
+  for (const less of [mode & (0o7000 | most), mode & most]) {
+    try {
+      fs.fchmodSync(fd, less);
+      break;
+    } catch {
+      // Refused for its bit, or its disk keeps no modes or lets nobody change
+      // one, and it is used as it is.
+    }
   }
   return !fs.readdirSync(inside(at)).length;
 }
 
 // One nobody else may add, replace or remove a file in, though the umask or a
-// default ACL would let them: a file the run and its programs read there is
-// the one they wrote. Those that move to the out folder have the access the
-// umask gives, there already. Another user's that has its name by then is as
-// good as lost.
-function makeOwnFolder(at) {
-  makeFolderIn(at, 0o755);
-  if (held.get(at).id && !(isOwn(at) && shut(at))) held.get(at).id = null;
+// default ACL would let them, nor read in where `mode` is 0700: a file the run
+// and its programs read there is the one they wrote. It is made with that mode
+// and changed only where it is open all the same. Another user's that has its
+// name by then is as good as lost.
+function makeOwnFolder(at, mode = 0o755) {
+  makeFolderIn(at, mode);
+  if (held.get(at).id && !(isOwn(at) && shut(at, mode))) held.get(at).id = null;
 }
 
 // A file written in a folder held, never over one that is there.

@@ -108,9 +108,10 @@ test("a folder that comes to have the name of one a run works in, and a folder a
   // earlier ones away, and once its own were in place.
   const killed = `${WORK}999999999-deadbeef`;
   const owned = (files) => (out) => put(path.join(out, killed), { "owner.json": JSON.stringify(OWNER), ...files });
-  const written = owned({ "captions.srt": "killed", "fonts/Inter.ttf": "killed" });
+  // One of 0.2.2 made its files in the work folder itself.
+  const written = owned({ "new/captions.srt": "killed", "captions.vtt": "killed", "fonts/Inter.ttf": "killed" });
   const moved = (out) => {
-    owned({ "captions.srt": "killed" })(out);
+    owned({ "new/captions.srt": "killed" })(out);
     fs.mkdirSync(path.join(out, killed, ".before"));
     for (const name of ["captions.srt", "words.json"]) fs.renameSync(path.join(out, name), path.join(out, killed, ".before", name));
   };
@@ -119,18 +120,18 @@ test("a folder that comes to have the name of one a run works in, and a folder a
   // from one step on, for two reads alone, for all steps but a few, or at
   // each step.
   const runs = {
-    "a run over an earlier one": { on: ["", ".before", ".replaced", ".."], once: [".."], each: ["", ".replaced", ".."], turns: 6 },
+    "a run over an earlier one": { on: ["", "new", ".before", ".replaced", ".."], once: [".."], each: ["", "new", ".replaced", ".."], turns: 6 },
     "a first run": { first: true, on: [""], each: ["", ".."] },
-    "a run that fails as it writes": { fails: ["writeFileSync", "words.json"], on: [""] },
-    "a run whose last move fails": { fails: ["renameSync", "CAPTIONS.md"], on: ["", ".before"] },
+    "a run that fails as it writes": { fails: ["writeFileSync", "new/words.json"], on: [""] },
+    "a run whose last move fails": { fails: ["renameSync", "new/CAPTIONS.md"], on: ["", ".before"] },
     "a run into a folder where a file changed": { changed: true, on: ["", "../easycaptionkit-new"] },
-    "a run after one killed as it wrote": { left: written, on: ["", "fonts"], but: [""], away: 3 },
+    "a run after one killed as it wrote": { left: written, on: ["", "new", "fonts"], but: [""], away: 3 },
     "a run after one killed as it moved the earlier files away": { left: moved, on: ["", ".before"], but: [""], away: 2 },
     "a run after one killed with its files in place": { left: placed, on: ["", ".replaced"], but: [""], away: 3 },
   };
   const few = (n, step, turn) => n >= step && n < step + 2 + 2 * turn;
   const taken = { on: (n, step) => n >= step, once: few, but: (...args) => !few(...args), each: (n) => n > 0 };
-  const every = Object.fromEntries(["", ".before/", ".replaced/", "fonts/"].flatMap((at) => [...names, "letter.txt", "owner.json", "fontconfig.conf", "Inter.ttf"].map((name) => [at + name, `the user's own ${at}${name}`])));
+  const every = Object.fromEntries(["", "new/", ".before/", ".replaced/", "fonts/"].flatMap((at) => [...names, "letter.txt", "owner.json", "fontconfig.conf", "Inter.ttf"].map((name) => [at + name, `the user's own ${at}${name}`])));
   const kinds = [{ kind: "a link", link: true, full: true }, { kind: "a link to a folder with a letter", link: true }, { kind: "a folder", full: true }, { kind: "a folder with a letter" }];
   for (const [i, one] of kinds.entries()) {
     one.other = path.join(parent, `other${i}`);
@@ -138,6 +139,9 @@ test("a folder that comes to have the name of one a run works in, and a folder a
     one.was = all(one.other);
   }
   const truth = /something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it|^EEXIST: file already exists, mkdir '\S+'$|^Could not move the new files into \S+: EIO\. The (?:folder is as it was|earlier .+ could not be put back and (?:is|are) in the folder that had the name \S+: once it has it again the next run into the folder puts (?:it|them) back)$|^words\.json changed in \S+ while this run was going, so the run left the folder as it was\. Its files are in `\S+`: move them where you want them, or run again$|^EIO$/i;
+  // And what a look at the way there says of the moment it is asked in (links.js holdWay()).
+  const why = "(?:it is a link, and easycaptionkit writes to no folder that is one: give the folder it leads to as --out|\\S+, on its way, is a link easycaptionkit cannot follow to its end: give a folder that is not below it as --out|another folder came in its place while the run worked)";
+  const asked = new RegExp(`^(?:Cannot write to \\S+: ${why}|Could not move the new files into \\S+: ${why}\\. The folder is as it was)$`);
   // The out folder without the work folders of runs.
   const outIn = (at) => (fs.existsSync(at) ? all(at).filter((line) => !line.startsWith(WORK)) : []);
   const openNow = () => (linux ? fs.readdirSync("/proc/self/fd").length : 0);
@@ -240,11 +244,11 @@ test("a folder that comes to have the name of one a run works in, and a folder a
       // The folder has its name again, where there still is a place for it.
       if (isDir(path.dirname(it))) change(false);
       assert.deepEqual(all(theirs && !link ? it : other), was, told);
-      if (said) assert.match(said, truth, told);
+      if (said && !asked.test(said)) assert.match(said, truth, told);
       if (when === "each") assert.equal(said, "", told);
       if (when === "each") assert.deepEqual(started.all.filter((one) => !inHeld(one)), [], told);
       // Its files go, though a folder goes by its own name and so stays here.
-      if (when === "each" && inner !== ".replaced") assert.deepEqual(filesIn(out), names, told);
+      if (when === "each" && !["new", ".replaced"].includes(inner)) assert.deepEqual(filesIn(out), names, told);
       assert.doesNotMatch(said, /\/proc\//, told);
       if (!said) assert.match(fs.readFileSync(path.join(out, "captions.srt"), "utf8"), /one two three/, told);
       // The process of the run is gone, and the next run puts the earlier
@@ -519,7 +523,7 @@ test("a removal cut short at any step leaves a work folder the next run clears, 
   const out = path.join(folder, "cut-short");
   await run(out);
   const work = path.join(out, `${WORK}999999999-deadbeef`);
-  const killed = { "owner.json": JSON.stringify(OWNER), ...Object.fromEntries([...names, "fonts/Inter.ttf"].map((name) => [name, "killed"])) };
+  const killed = { "owner.json": JSON.stringify(OWNER), ...Object.fromEntries([...names, "captions.srt", "fonts/Inter.ttf"].map((name, i) => [i < names.length ? `new/${name}` : name, "killed"])) };
   // A killed run's folder first, then the run's own.
   let cut = 1;
   for (let done = 1; done >= cut - 1; cut++) {
@@ -651,7 +655,7 @@ test("a picture read back from the work folder is the one the run wrote: a link 
   for (const png of [link, name]) assert.throws(() => writeApng(path.join(at, "other.apng"), [{ png, ms: 40 }]), { message: `something else took the place of the file ${png} meanwhile` });
 });
 
-test("others may add, replace or remove nothing in the work folder of a run, whatever the umask lets them, nor write in the files there that say which process runs and what fontconfig is asked, nor reach the user's own fonts in the fonts folder; the folder there for the earlier files takes the umask, so that another user's run can put those back", { skip: process.platform === "win32" && "no such modes on Windows" }, async (t) => {
+test("others may add, replace or remove nothing in the work folder of a run or in the one there for the earlier files, whatever the umask lets them, nor write in the file that says which process runs, and reach nothing the run makes, nor the user's own fonts, until its files are in place", { skip: process.platform === "win32" && "no such modes on Windows" }, async (t) => {
   const { mkdirSync, writeFileSync } = fs;
   const umask = process.umask(0);
   t.after(() => {
@@ -672,7 +676,9 @@ test("others may add, replace or remove nothing in the work folder of a run, wha
     files[path.basename(at)] = modeOf(at);
   };
   for (let runs = 0; runs < 2; runs++) await run(out);
-  assert.deepEqual(modes, { modes: "777", ".easycaptionkit-work": "755", ".before": "777" });
+  assert.deepEqual(modes, { modes: "777", ".easycaptionkit-work": "755", new: "700", ".before": "755" });
+  const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8");
+  assert.ok(readme.includes("the hidden folder it works in until then is made with mode 755, so others who may write in the out folder can add, replace or remove no file in it, and what the run makes is in a folder of mode 700 inside, which nobody else may open. Once in place, the files have the access your umask, or an access list of the out folder, gives them."));
   // The files of the out folder have the access the umask gives there too.
   const { "fontconfig.conf": asked = "600", ...rest } = files;
   assert.equal(asked, "600");
@@ -749,9 +755,47 @@ test("a folder of the user's own that a team may write in, moved to the name of 
   fs.rmSync(path.join(out, name), { recursive: true });
   swapped({});
   const run = begin(out);
-  assert.deepEqual([mode(run.work), fs.readdirSync(run.work)], ["755", ["owner.json"]]);
+  assert.deepEqual([mode(run.hidden), fs.readdirSync(run.hidden).sort()], ["755", ["new", "owner.json"]]);
   assert.equal(abandon(run), "");
-  assert.ok(!fs.existsSync(run.work));
+  assert.ok(!fs.existsSync(run.hidden));
+});
+
+test("the folders a run makes for itself are shut where a disk opens them all the same, as an access list a network disk hands down does, also where the setgid bit of a team's folder may not be set again, as under systemd's RestrictSUIDSGID", { skip: process.platform === "win32" && "no such modes on Windows" }, async (t) => {
+  const { mkdirSync, fchmodSync, renameSync, linkSync } = fs;
+  t.after(() => Object.assign(fs, { mkdirSync, fchmodSync, renameSync, linkSync }));
+  const out = path.join(folder, "opened");
+  await run(out);
+  const mode = (at) => (fs.statSync(at).mode & 0o7777).toString(8);
+  fs.mkdirSync = (at, ...rest) => {
+    const made = mkdirSync(at, ...rest);
+    fs.chmodSync(at, 0o2777);
+    return made;
+  };
+  for (const [bit, refused] of [["2", false], ["", true]]) {
+    fs.fchmodSync = (fd, to) => {
+      if (refused && to & 0o7000) throw Object.assign(new Error("EPERM: operation not permitted, fchmod"), { code: "EPERM" });
+      return fchmodSync(fd, to);
+    };
+    const own = begin(out);
+    const modes = [mode(own.hidden), mode(own.work)];
+    put(own.work, Object.fromEntries(names.map((name) => [name, "new"])));
+    fs.renameSync = (...args) => {
+      if (modes.length < 3) modes.push(mode(path.join(own.hidden, ".before")));
+      return renameSync(...args);
+    };
+    finish(own, names, { stale: false });
+    fs.renameSync = renameSync;
+    assert.deepEqual(modes, [`${bit}755`, `${bit}700`, `${bit}755`]);
+  }
+  if (!libass) return;
+  // So is the one libass finds the user's own font files in.
+  let fonts = "";
+  fs.linkSync = (from, to) => {
+    fonts ||= mode(path.dirname(to));
+    return linkSync(from, to);
+  };
+  await caption(path.join(folder, "opened-video"), "--libass");
+  assert.equal(fonts, "700");
 });
 
 test("a work folder another user's killed run left, which this user may not remove, stays, and the run goes on beside it, with the earlier files it held put back, or stops and says so where only that user may put them back; one of the user's own that cannot be removed stops the run", { skip: (!process.getuid && "no such users on Windows") || (process.getuid() === 0 && "root may remove any folder") }, async (t) => {
@@ -793,9 +837,14 @@ test("a work folder another user's killed run left, which this user may not remo
   assert.equal(notes.filter((note) => left.test(note)).length, 1, notes.join("\n"));
   assert.deepEqual(fs.readdirSync(out).sort(), [path.basename(work), ...names].sort());
   assert.deepEqual(filesIn(work), ["captions.srt", "owner.json"]);
+  // Nor may this one look into the folder there that holds what a run since 0.2.3 made.
+  fs.chmodSync(work, 0o755);
+  fs.mkdirSync(path.join(work, "new"), { mode: 0 });
+  assert.match(recover(out, out).join("\n"), left);
+  assert.ok(fs.existsSync(path.join(work, "owner.json")));
   // Its owner's next run removes it.
   process.getuid = getuid;
-  fs.chmodSync(work, 0o755);
+  fs.chmodSync(path.join(work, "new"), 0o700);
   await run(out);
   assert.deepEqual(fs.readdirSync(out).sort(), names);
 });
@@ -866,15 +915,15 @@ test("a second run of one process into the out folder of a first is refused, and
   const first = begin(at);
   assert.throws(() => begin(at), /Another easycaptionkit run \(process \d+\) is writing to /);
   put(first.work, { "captions.srt": "new" });
-  fs.renameSync(first.work, path.join(folder, "two-runs-aside"));
-  put(first.work, { "captions.srt": "mine", "letter.txt": "mine" });
-  const was = all(first.work);
+  fs.renameSync(first.hidden, path.join(folder, "two-runs-aside"));
+  put(first.hidden, { "captions.srt": "mine", "letter.txt": "mine" });
+  const was = all(first.hidden);
   assert.throws(() => finish(first, ["captions.srt"]), /^Error: something else took the place of the folder \S+ meanwhile, and nothing was moved or removed through it$/);
   assert.match(abandon(first), /^something else took the place of the folder /);
-  assert.deepEqual(all(first.work), was);
+  assert.deepEqual(all(first.hidden), was);
   const last = begin(path.join(folder, "gone"));
-  fs.rmSync(last.work, { recursive: true });
-  assert.equal(abandon(last), `the folder ${last.work} is not there any more`);
+  fs.rmSync(last.hidden, { recursive: true });
+  assert.equal(abandon(last), `the folder ${last.hidden} is not there any more`);
   // An empty folder that came to the name of the one a run made is not removed in its place.
   const made = path.join(folder, "gone-too");
   const third = begin(made);

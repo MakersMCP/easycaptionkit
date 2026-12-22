@@ -40,7 +40,7 @@ const WORK_NAME_MOST = ".easycaptionkit-work-".length + 10 + 1 + 8;
 // The deepest path a run makes in its folder: a font file of the look, by
 // its own name of 255 bytes at most, in the fonts folder of the work
 // folder (caption.js fontsOfLook), /<work>/fonts/<name>. Every other file
-// it writes is nearer: captioned.timeline.json in the work folder, in its
+// it writes is nearer: captioned.timeline.json in the work folder's new or
 // .before, or in easycaptionkit-new-99 beside it.
 const OUT_ROOM = 1 + WORK_NAME_MOST + "/fonts/".length + NAME_MOST;
 const OUT_MOST = PATH_MOST - OUT_ROOM;
