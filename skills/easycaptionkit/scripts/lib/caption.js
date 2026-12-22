@@ -249,26 +249,27 @@ const bytesText = (size) => (size >= 2 ** 30 ? `${(size / 2 ** 30).toFixed(1)} G
 // the cuts in, read before any work: { copy }, what goes next to
 // captioned.mp4, { note } where the file by that name is not copied, with
 // why, or {} where there is no file by it. A link by that name is passed
-// over: a folder someone sent can hold one, and what it leads to, any file
-// the user can read, went into the folder that goes out with the video
-// until 0.2.0, whatever it held. It is opened as a file alone, no link
+// over: a folder someone sent can hold one, and what it led to, any file the
+// user can read, went into the folder that goes out with the video in 0.2.0
+// and before, whatever it held. It is opened as a file alone, no link
 // followed and no pipe waited for, as another can come in its place once it
 // was looked at.
 function timelineBeside(videoFile) {
   const file = timelineOf(videoFile);
   const note = (why) => ({ note: `${shown(path.basename(file))}, next to the video, ${why}, so it was not copied as captioned.timeline.json.` });
   const linked = () => note("is a link, and easycaptionkit copies no file through one");
+  const odd = () => note("is no file");
   const big = (size) => note(`is ${bytesText(size)}, far more than a launch-film timeline holds`);
   const there = lstatOf(file);
   if (!there) return {};
   if (there.isSymbolicLink()) return linked();
-  if (!there.isFile()) return {};
+  if (!there.isFile()) return odd();
   const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
   let fd;
   try {
     fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) return {};
+    if (!stat.isFile()) return odd();
     if (stat.size > MOST_TIMELINE) return big(stat.size);
     // One byte past the most, so a file that grew meanwhile is told too.
     const bytes = Buffer.alloc(MOST_TIMELINE + 1);
@@ -295,7 +296,10 @@ function filesOf(role, given) {
     const css = folder ? path.join(given, "fonts.css") : given;
     return [css, path.join(path.dirname(css), "fonts.json")];
   }
-  return [given];
+  // A link by the timeline's name is not read (timelineBeside()), so it may
+  // lead to a file of an earlier run.
+  const link = role === "timeline" && lstatOf(given);
+  return link && link.isSymbolicLink() ? [] : [given];
 }
 
 const SHA256 = /^[0-9a-f]{64}$/;

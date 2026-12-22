@@ -328,8 +328,131 @@ test("the sweep of what killed runs left takes a folder by a profile's name only
   assert.deepEqual(holds(victim), ["com.google.Chrome.aB3xYz", ...["SingletonCookie", "SingletonSocket", "wedding.jpg"].map((name) => path.join("com.google.Chrome.aB3xYz", name))]);
 });
 
+// A run can be killed outright as it removes its profile, by a second Ctrl-C or
+// by what stops a job that takes too long. What is left is known for a profile
+// by its Local State, so that goes last.
+test("a profile's Local State goes last, once nothing else is in it, so the sweep takes one whose removal was cut short, or that held a name that would not go", { skip }, () => {
+  const { removeProfile, clearOldProfiles } = require(CHROME_JS);
+  const tmp = path.join(h.dir, "cut-short");
+  const profile = path.join(tmp, "easycaptionkit-chrome-Half01");
+  const lay = () => {
+    for (const name of ["Default", "GrShaderCache", "config"]) {
+      fs.mkdirSync(path.join(profile, name, "in"), { recursive: true });
+      fs.writeFileSync(path.join(profile, name, "in", "a file"), "x");
+    }
+    for (const name of ["First Run", "Last Version", "Local State", "Variations"]) fs.writeFileSync(path.join(profile, name), "{}");
+  };
+  const real = fs.rmSync;
+  // Every name there as each removal starts.
+  lay();
+  const seen = [];
+  fs.rmSync = (at, options) => {
+    if (at === profile || at === path.join(profile, "Local State")) seen.push(fs.readdirSync(profile));
+    return real(at, options);
+  };
+  try {
+    removeProfile(profile);
+  } finally {
+    fs.rmSync = real;
+  }
+  assert.deepEqual(seen, [["Local State"]]);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+  // The process ends at the n-th removal.
+  for (let most = 0, ended = true; ended; most++) {
+    lay();
+    ended = false;
+    let calls = 0;
+    fs.rmSync = (at, options) => {
+      if (ended || calls++ === most) {
+        ended = true;
+        throw Object.assign(new Error("killed"), { code: "KILLED" });
+      }
+      return real(at, options);
+    };
+    try {
+      removeProfile(profile);
+    } catch (err) {
+      assert.equal(err.code, "KILLED");
+    } finally {
+      fs.rmSync = real;
+    }
+    if (ended) assert.ok(fs.existsSync(path.join(profile, "Local State")), `at removal ${most + 1}`);
+    clearOldProfiles(tmp, Date.now() + 2 * 24 * 3600 * 1000);
+    assert.deepEqual(fs.readdirSync(tmp), [], `at removal ${most + 1}`);
+  }
+  // A name that will not go: every other one goes, and the profile is told.
+  if (process.getuid && process.getuid() === 0) return;
+  lay();
+  const held = path.join(profile, "GrShaderCache", "in");
+  fs.chmodSync(held, 0o500);
+  try {
+    assert.throws(() => removeProfile(profile), { code: "EACCES" });
+    assert.deepEqual(fs.readdirSync(profile).sort(), ["GrShaderCache", "Local State"]);
+  } finally {
+    fs.chmodSync(held, 0o700);
+  }
+  clearOldProfiles(tmp, Date.now() + 2 * 24 * 3600 * 1000);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
+// Chrome takes the links to its socket's folder out of its profile as it closes,
+// and then the folder. One killed in between, as close() kills one that has not
+// ended in two seconds, leaves the folder with nothing that names it.
+test("the folder of the socket of a Chrome that is killed as it closes goes with its profile, though the profile does not name it any more", { skip }, async () => {
+  const { launch } = require(CHROME_JS);
+  const folder = path.join(h.dir, "closing");
+  const tmp = path.join(folder, "tmp");
+  fs.mkdirSync(tmp, { recursive: true });
+  const chrome = path.join(folder, "chrome");
+  // It hears on 3 and answers on 4, in JSON ended by a NUL, as Chrome does, and
+  // has the socket beside the profile, as Chrome has it on a Mac.
+  const script = `#!${process.execPath}
+const fs = require("fs");
+const path = require("path");
+if (process.argv.includes("--version")) {
+  console.log("Chromium 140.0.0.0, a stand-in");
+  process.exit(0);
+}
+const profile = process.argv.find((a) => a.startsWith("--user-data-dir=")).slice("--user-data-dir=".length);
+const socket = path.join(fs.mkdtempSync(path.join(path.dirname(profile), "org.chromium.Chromium.")), "SingletonSocket");
+fs.writeFileSync(${JSON.stringify(path.join(folder, "socket"))}, path.dirname(socket));
+fs.writeFileSync(socket, "");
+for (const dir of [profile, path.dirname(socket)]) fs.symlinkSync("0123456789", path.join(dir, "SingletonCookie"));
+fs.symlinkSync(socket, path.join(profile, "SingletonSocket"));
+let heard = "";
+fs.createReadStream(null, { fd: 3 }).on("data", (text) => {
+  heard += text;
+  for (let end; (end = heard.indexOf("\0")) >= 0; ) {
+    const { id, method } = JSON.parse(heard.slice(0, end));
+    heard = heard.slice(end + 1);
+    if (method === "Browser.close") for (const name of ["SingletonSocket", "SingletonCookie"]) fs.unlinkSync(path.join(profile, name));
+    else fs.writeSync(4, JSON.stringify({ id, result: {} }) + "\0");
+  }
+});
+setInterval(() => {}, 1000);
+`;
+  fs.writeFileSync(chrome, script, { mode: 0o755 });
+  const saved = { TMPDIR: process.env.TMPDIR, CHROME_PATH: process.env.CHROME_PATH };
+  process.env.TMPDIR = tmp;
+  process.env.CHROME_PATH = chrome;
+  try {
+    const browser = await launch({ width: 320, height: 240 });
+    const socket = fs.readFileSync(path.join(folder, "socket"), "utf8");
+    assert.deepEqual(fs.readdirSync(socket).sort(), ["SingletonCookie", "SingletonSocket"]);
+    await browser.close();
+    assert.equal(fs.existsSync(socket), false, socket);
+    assert.deepEqual(fs.readdirSync(tmp), []);
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
+
 // Node 24's rmSync ends with no error, and the folder there, once a name in it
-// goes away while it walks, as Chrome's helpers remove files as they end.
+// goes away while it walks, as Chrome's helpers remove files as they end; and
+// the error it throws for a folder in use has an empty code.
 test("a folder rmSync leaves behind without a word, or finds busy, is removed again until it is gone, and one that cannot be is told", { skip }, () => {
   const { removeFolder } = require("../skills/easycaptionkit/scripts/lib/running");
   const real = fs.rmSync;
@@ -339,7 +462,7 @@ test("a folder rmSync leaves behind without a word, or finds busy, is removed ag
     let calls = 0;
     fs.rmSync = (dir, options) => {
       const answer = answers[calls++];
-      if (answer) throw Object.assign(new Error(`${answer}: no`), { code: answer });
+      if (answer) throw Object.assign(new Error(`${answer}: no`), { code: answer === "no code" ? "" : answer });
       return answer === "" ? undefined : real(dir, options);
     };
     try {
@@ -354,6 +477,7 @@ test("a folder rmSync leaves behind without a word, or finds busy, is removed ag
   assert.deepEqual(asked([undefined]), [1, false]);
   assert.deepEqual(asked(["", "", undefined]), [3, false]);
   assert.deepEqual(asked(["EBUSY", "ENOTEMPTY", undefined]), [3, false]);
+  assert.deepEqual(asked(["no code", "no code", undefined]), [3, false]);
   assert.deepEqual(asked(["EACCES"]), [1, true, "EACCES: no"]);
   assert.deepEqual(asked(Array(9).fill("")), [9, true, `${folder} could not be removed`]);
   assert.deepEqual(asked(Array(9).fill("EBUSY")), [9, true, "EBUSY: no"]);

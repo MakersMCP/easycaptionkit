@@ -485,6 +485,25 @@ test("a web address given where a run reads a file is told as an address from a 
     const r = h.run([signed, "--words", "w.json", "--out", path.join(h.dir, "address-out"), ...dry], { cwd: start });
     assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: Cannot read ${signed}: easycaptionkit reads files, not addresses, so download it first\n`]);
   }
+  // A file that is there is a file, though a folder on its way is called
+  // https:, and is held to what the system takes as any other is. It is made
+  // and removed from there, as no whole path leads to it.
+  const name = `https://example.com/${"d".repeat(190)}/${"d".repeat(190)}/demo.mp4`;
+  const at = path.join(start, name);
+  assert.ok(bytes(at) > PATH_MOST);
+  const here = process.cwd();
+  process.chdir(start);
+  try {
+    fs.mkdirSync(path.dirname(name), { recursive: true });
+    fs.writeFileSync(name, "");
+    for (const dry of [[], ["--dry-run"]]) {
+      const r = h.run([name, "--words", "w.json", "--out", path.join(h.dir, "address-out"), ...dry], { cwd: start });
+      assert.deepEqual([r.status, r.stderr.split("\n")[0]], [2, `easycaptionkit: ${past("The video", FILE, name).replace(`has ${bytes(name)}`, `has ${bytes(at)}`)}`]);
+    }
+  } finally {
+    fs.rmSync("https:", { recursive: true, force: true });
+    process.chdir(here);
+  }
   // 256 bytes in 129 characters: past what this disk takes in a name, and no
   // name another disk could not take.
   if (takes(h.dir, nameOf(256))) return;

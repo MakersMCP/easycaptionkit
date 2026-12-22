@@ -49,8 +49,9 @@ const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 
 // it goes before it comes to it, as the files of a Chrome that is ending do,
 // and its own retries do not wait. What is still used, or goes meanwhile, is
 // tried again, 50 ms later and then 50 ms more each time, for some 2 s in
-// all. A folder that stays is an error, as rmSync gives it, or with its
-// name alone where rmSync gave none.
+// all, and so is what fails with no code, as a folder in use does in Node
+// 24. A folder that stays is an error, as rmSync gives it, or with its name
+// alone where rmSync gave none.
 const AGAIN = new Set(["EBUSY", "EMFILE", "ENFILE", "ENOENT", "ENOTEMPTY", "EPERM"]);
 function removeFolder(dir, tries = 9) {
   for (let n = 1; ; n++) {
@@ -61,7 +62,7 @@ function removeFolder(dir, tries = 9) {
       failure = err;
     }
     if (!fs.lstatSync(dir, { throwIfNoEntry: false })) return;
-    if (n >= tries || (failure && !AGAIN.has(failure.code))) throw failure || new Error(`${dir} could not be removed`);
+    if (n >= tries || (failure && failure.code && !AGAIN.has(failure.code))) throw failure || new Error(`${dir} could not be removed`);
     sleep(50 * n);
   }
 }

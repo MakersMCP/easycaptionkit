@@ -265,8 +265,8 @@ test("a file by a launch-film timeline's name far bigger than one is passed over
 });
 
 // A folder someone sent can hold, beside the video, a link by the timeline's
-// name to any file the user can read. Until 0.2.0 what it led to went into the
-// folder that goes out with the video.
+// name to any file the user can read. In 0.2.0 and before, what it led to went
+// into the folder that goes out with the video.
 test("a file beside the video goes with captioned.mp4 as its timeline only where it is one, a JSON object with a list of clips, and never through a link: any other is passed over and said, and nothing it holds is written", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "needs symbolic links") }, function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const root = out("beside");
@@ -280,6 +280,7 @@ test("a file beside the video goes with captioned.mp4 as its timeline only where
   fs.writeFileSync(real, text);
   const link = "is a link, and easycaptionkit copies no file through one, so it was not copied as captioned.timeline.json.";
   const none = "is no launch-film timeline, a JSON object with a list of clips, so it was not copied as captioned.timeline.json.";
+  const odd = "is no file, so it was not copied as captioned.timeline.json.";
   const cases = {
     "to-text": [(file) => fs.symlinkSync(secret, file), link],
     "to-timeline": [(file) => fs.symlinkSync(real, file), link],
@@ -289,8 +290,8 @@ test("a file beside the video goes with captioned.mp4 as its timeline only where
     "empty-clips": [(file) => fs.writeFileSync(file, '{"clips": [], "token": "the words of a private file"}'), none],
     list: [(file) => fs.writeFileSync(file, '[{"clips": [1]}]'), none],
     deep: [(file) => fs.writeFileSync(file, `{"clips": ${"[".repeat(100_000)}${"]".repeat(100_000)}}`), none],
-    folder: [(file) => fs.mkdirSync(file), ""],
-    pipe: [(file) => assert.equal(spawnSync("mkfifo", [file]).status, 0), ""],
+    folder: [(file) => fs.mkdirSync(file), odd],
+    pipe: [(file) => assert.equal(spawnSync("mkfifo", [file]).status, 0), odd],
     true: [(file) => fs.writeFileSync(file, text), "", text],
     // Its bytes are no UTF-8, as a tool that writes Latin-1 leaves them.
     latin: [(file) => fs.writeFileSync(file, Buffer.from('{"clips": [{"id": "caf\u00e9"}]}', "latin1")), "", '{\n  "clips": [\n    {\n      "id": "caf\ufffd"\n    }\n  ]\n}\n'],
@@ -306,6 +307,19 @@ test("a file beside the video goes with captioned.mp4 as its timeline only where
     assert.deepEqual(c.notes.filter((note) => /timeline/.test(note)), said ? [`film.timeline.json, next to the video, ${said}`] : [], name);
     for (const file of files(path.join(folder, "out"))) assert.ok(!fs.readFileSync(path.join(folder, "out", file)).includes("private file"), `${name}: ${file}`);
   }
+  // A link to a file of the run before is not read, so it stops no run into
+  // that folder; the same file by another name is, and does.
+  const folder = path.join(root, "to-text");
+  const again = [path.join(folder, "film.mp4"), "--words", words, "--libass", "--for", "square", "--out", path.join(folder, "out")];
+  const beside = path.join(folder, "film.timeline.json");
+  const env = { ...process.env, CHROME_PATH: "/nonexistent/chrome" };
+  fs.unlinkSync(beside);
+  fs.symlinkSync(path.join("out", "captions.srt"), beside);
+  assert.deepEqual(caption(again, { env, timeout: 120_000 }).notes.filter((note) => /timeline/.test(note)), [`film.timeline.json, next to the video, ${link}`]);
+  fs.unlinkSync(beside);
+  fs.linkSync(path.join(folder, "out", "captions.srt"), beside);
+  const r = h.run(again, { env });
+  assert.deepEqual([r.status, r.stderr], [1, `easycaptionkit: ${beside} is the captions.srt this run would write in ${path.join(folder, "out")}. Pick another --out\n`]);
 });
 
 test("a video cut short after its header is captioned as far as its frames go, with the sheet's frames in it", { skip }, () => {

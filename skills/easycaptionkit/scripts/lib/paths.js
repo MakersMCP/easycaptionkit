@@ -15,13 +15,13 @@
 // taken, still before any work and in a dry run too (diskRefusal). The
 // folder a run starts in is there, so no name of it is held; one that was
 // removed since is told before any path is made whole from it. A web address
-// given where a file is read is no path, and is told as an address whatever
-// its length from that folder and whatever a part of it holds (caption.js
-// notAddresses). Until 0.2.0 each path was held to 4096 bytes as given: a
-// folder of 4096 bytes was taken and its dry run said a run would work, an
-// input of 4096 bytes was said to be no such file, and a folder of 4048 to
-// 4095 bytes failed in Node's words once the run had made it, which stayed
-// behind with the folders made above it.
+// given where a file is read, with no file there by it, is no path: neither
+// its length from that folder nor a part of it is held, and it is told as an
+// address (caption.js notAddresses). Before 0.2.0 each path was held to 4096
+// bytes as given: a folder of 4096 bytes was taken and its dry run said a run
+// would work, an input of 4096 bytes was said to be no such file, and a
+// folder of 4048 to 4095 bytes failed in Node's words once the run had made
+// it, which stayed behind with the folders made above it.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -221,7 +221,8 @@ function startRefusal(options) {
   const why = folderRefusal();
   if (why) return why;
   for (const [label, value, bound] of pathsOf(options)) {
-    if (isAddress(value, bound)) continue;
+    // A file can be there all the same, below a folder called https:.
+    if (isAddress(value, bound) && !fs.existsSync(String(value))) continue;
     const size = bytes(path.resolve(String(value)));
     if (size > bound.most) return pastBound(label, value, size, bound);
   }

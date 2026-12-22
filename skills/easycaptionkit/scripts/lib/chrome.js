@@ -231,8 +231,8 @@ function chromeTemp(profile, { platform = process.platform } = {}) {
 // told to make it (chromeTemp()), a folder and no link, this user's own,
 // with the cookie the profile has. So a folder by a profile's name with
 // links of its own, as one put in the temporary folder, leads to no other
-// folder: until 0.2.0 any folder by such a name went, wherever it was, with
-// all in it.
+// folder: in 0.2.0 and before, any folder by such a name went, wherever it
+// was, with all in it.
 const SOCKET_FOLDER = /^(?:com\.google\.Chrome|org\.chromium\.Chromium|com\.microsoft\.Edge|com\.brave\.Browser)\.\w+$/;
 function socketFolder(profile) {
   const cookie = (dir) => fs.readlinkSync(path.join(dir, "SingletonCookie"));
@@ -264,6 +264,10 @@ const mine = (stat) => !process.getuid || stat.uid === process.getuid();
 // the two names Chrome makes in it, and the folder once it is empty. It is
 // looked at once more, as Chrome removes it as it closes, and another user
 // can put a link by its name in a shared temporary folder then.
+// The Local State goes last, with the profile itself, once nothing else is
+// in it: the sweep knows a profile by it (clearOldProfiles()), and a run that
+// is killed as its profile goes, or that cannot remove a name in it, leaves
+// one the sweep takes.
 function removeProfile(profile, socket = "") {
   const folder = socket || socketFolder(profile);
   try {
@@ -275,6 +279,22 @@ function removeProfile(profile, socket = "") {
   } catch {
     // Gone, as Chrome removed it.
   }
+  let names = [];
+  try {
+    names = fs.readdirSync(profile);
+  } catch {
+    // Not there, or told by its own removal below.
+  }
+  let failure = null;
+  for (const name of names) {
+    if (name === STATE) continue;
+    try {
+      removeFolder(path.join(profile, name), failure ? 1 : undefined);
+    } catch (err) {
+      failure = failure || err;
+    }
+  }
+  if (failure) throw failure;
   removeFolder(profile);
 }
 
