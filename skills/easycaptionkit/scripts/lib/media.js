@@ -249,11 +249,17 @@ function mpeg4(b) {
 // in it: a header the reader needs, a sequence's or a layer's, and a
 // picture's, and none that such a stream does not have. An MPEG-PS has the
 // same two between its packets' own, and an AVS stream codes of the same
-// form, and read as the stream alone neither gives its picture whole.
+// form, and read as the stream alone neither gives its picture whole. Nor does
+// a piece of an AVI, each of whose pictures stands behind the head of its
+// chunk, 00dc and its length, and whose sound would be lost.
 const START = Buffer.from([0x00, 0x00, 0x01]);
+const CHUNK = /^\d\dd[bc]$/;
 function raw(b, four) {
   const codes = new Set();
-  for (let at = b.indexOf(START); at >= 0 && at + 3 < b.length; at = b.indexOf(START, at + 3)) codes.add(b[at + 3]);
+  for (let at = b.indexOf(START); at >= 0 && at + 3 < b.length; at = b.indexOf(START, at + 3)) {
+    if (at >= 8 && CHUNK.test(b.toString("latin1", at - 8, at - 4))) return false;
+    codes.add(b[at + 3]);
+  }
   const header = (code) => (four ? code >= 0x20 && code <= 0x2f : code === 0xb3);
   const foreign = (code) => code >= 0xb9 || (four ? code >= 0x30 && code <= 0xaf : [0xb0, 0xb1, 0xb6].includes(code));
   return codes.has(four ? 0xb6 : 0x00) && [...codes].some(header) && ![...codes].some(foreign);

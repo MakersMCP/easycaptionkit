@@ -214,6 +214,16 @@ test("a stream whose own start lies after other bytes, as far in as ffmpeg looks
   // their own codes, or an AVS stream, whose codes are of the same form.
   const holds = Buffer.concat([code(0xb3), code(0), code(1), code(0x20), code(0xb6)]);
   for (const head of [Buffer.concat([junk(1 << 20), ts]), Buffer.concat([junk(1 << 20), pack2, packet(0xe0), packet(0xc0)]), Buffer.concat([junk(65537), mxf]), Buffer.alloc(5000, 0x47), Buffer.concat([packet(0xe0), junk(500)]), Buffer.from([0, 0, 1, 9, 0x10, 0, 0, 1, 0x27, 0x42, 0, 0x1e, 0, 0, 1, 0x65, 0x88]), Buffer.concat([junk(9), code(0xe0), holds]), Buffer.concat([junk(9), code(0xb0), code(0xb3), code(0), code(1), code(0xb6), code(0)])]) assert.throws(() => told(head), none(file));
+  // Nor a piece of an AVI, whose picture's chunks are the frames of an MPEG-4
+  // or an MPEG-2 stream, behind the head of each: read as the stream alone it
+  // would be a video without the file's sound, and as long as that piece.
+  const frame = (kind, body) => Buffer.concat([latin(kind), Buffer.from([body.length & 255, body.length >> 8, 0, 0]), body]);
+  for (const body of [Buffer.concat([code(0), code(0x20), code(0xb6)]), Buffer.concat([code(0xb3), code(0), code(1)])]) {
+    for (const kind of ["00dc", "00db", "12dc"]) {
+      for (const first of [junk(5000), Buffer.alloc(512)]) assert.throws(() => told(first, frame(kind, body), frame("01wb", junk(300)), frame(kind, body)), none(file), kind);
+    }
+    assert.match(told(junk(5000), latin("00dx"), Buffer.alloc(4), body), /^(?:m4v|mpegvideo)$/);
+  }
   // Nor fifteen that look like packets in the middle of other bytes, nor a
   // long page that holds a letter G at the distance of a packet, however often.
   for (const size of [188, 192, 204]) {
