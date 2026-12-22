@@ -17,6 +17,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
+const { ofFile } = require("./files");
 const { findProgram, wholePath } = require("./program");
 const { track, trackFolder, untrackFolder, removeFolder, kill, sleep } = require("./running");
 
@@ -674,8 +675,7 @@ function handed(url, html, files) {
   if (file === null) return null;
   if (Buffer.isBuffer(file)) return file.length > MOST_HANDED ? null : file;
   try {
-    const stat = fs.statSync(file);
-    return stat.isFile() && stat.size <= MOST_HANDED ? fs.readFileSync(file) : null;
+    return ofFile(file, (fd, stat) => (stat.size > MOST_HANDED ? null : fs.readFileSync(fd)));
   } catch {
     // Not there any more, or not to be read: the page does without it.
     return null;

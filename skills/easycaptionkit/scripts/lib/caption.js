@@ -16,14 +16,14 @@ const { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, 
 const { machineLetters, chromeBoxes, boxesIn } = require("./boxes");
 const { captionLayout, charsThatFit, defaultPlaces, shapeOf } = require("./places");
 const { chooseLook, variableFace, machineFont, fallbackFont } = require("./look");
-const { notFont, woff2Like } = require("./fontfile");
+const { notFont, woff2Like, copyFont } = require("./fontfile");
 const { quoted } = require("./programs");
 const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
-const { jsonShape, jsonProblem, decodeText } = require("./files");
+const { ofFile, jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll, inside, isFolder, hold, letGo, lostOn, lostWords, wayTo, byNames, makeFolderIn, makeOwnFolder, writeFileIn, rename, removeHeld } = require("./running");
 const { throughLink } = require("./links");
 const { slug, NAME_MOST, ADDRESS } = require("./paths");
@@ -132,18 +132,15 @@ const lstatOf = (file) => {
 };
 
 // A file's SHA-256, read in pieces, so a long video takes no more memory
-// than a short one.
+// than a short one, or null where no file has its name any more.
 function sha256Of(file) {
-  const hash = crypto.createHash("sha256");
-  const fd = fs.openSync(file, "r");
-  try {
+  return ofFile(file, (fd) => {
+    const hash = crypto.createHash("sha256");
     const chunk = Buffer.allocUnsafe(1 << 20);
     let n;
     while ((n = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) hash.update(chunk.subarray(0, n));
-  } finally {
-    fs.closeSync(fd);
-  }
-  return hash.digest("hex");
+    return hash.digest("hex");
+  });
 }
 
 // A JSON file of the folder as easycaptionkit wrote it: { data } when it
@@ -156,9 +153,9 @@ function sha256Of(file) {
 function readOwn(file) {
   let text;
   try {
-    const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > 64 * 1024 * 1024) return {};
-    text = decodeText(fs.readFileSync(file)).replace(/^\ufeff/, "");
+    const bytes = ofFile(file, (fd, stat) => (stat.size > 64 * 1024 * 1024 ? null : fs.readFileSync(fd)));
+    if (!bytes) return {};
+    text = decodeText(bytes).replace(/^\ufeff/, "");
   } catch {
     return {};
   }
@@ -620,14 +617,22 @@ function recoverWork(dir, given, work) {
     }
     const taken = kept.filter((file) => fs.lstatSync(wayTo(path.join(dir, file)), { throwIfNoEntry: false }));
     if (taken.length) throw new Error(`${code(fromStart(before))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${code(fromStart(work))} and run again`);
+    // Whether the system refused a step there as the folder is another user's.
+    const theirs = (err) => ["EACCES", "EPERM"].includes(err.code) && Boolean(process.getuid) && fs.statSync(inside(work)).uid !== process.getuid();
     for (const file of kept) {
-      rename(path.join(before, file), path.join(dir, file));
+      try {
+        rename(path.join(before, file), path.join(dir, file));
+      } catch (err) {
+        if (!theirs(err)) throw err;
+        const them = kept.length === 1 ? "it" : "them";
+        throw new Error(`${code(fromStart(before))} holds the earlier ${list(kept)} that another user's run, which was killed, had moved out of the way, and only they may put ${them} back: their next run into ${named(given)} does. Ask them for that, or pick another --out`);
+      }
       notes.push(`The earlier ${file}, which a run could not put back, went back into ${namedFromStart(given)} before this run started.`);
     }
     try {
       removeWork(work);
     } catch (err) {
-      if (!["EACCES", "EPERM"].includes(err.code) || !process.getuid || fs.statSync(inside(work)).uid === process.getuid()) throw err;
+      if (!theirs(err)) throw err;
       notes.push(`Another user's run that was killed left its work folder ${path.basename(work)} in ${namedFromStart(given)}. It stays there, as only they may remove it, and their next run into the folder does.`);
     }
   } catch (err) {
@@ -1093,7 +1098,15 @@ function fontsOfLook(look, work) {
       // Where no link can be made, as across file systems, a copy, which
       // stops the run with what the system said where it fails, as on a
       // full disk.
-      fs.copyFileSync(file, to, fs.constants.COPYFILE_EXCL);
+      copyFont(file, to);
+    }
+    // What came to the font's name since it was looked at, as a named pipe,
+    // at which ffmpeg would wait. Nobody else can change what is here.
+    const other = notFont(to);
+    if (other) {
+      fs.rmSync(to, { force: true });
+      left.push({ file, why: other });
+      continue;
     }
     names.set(name, file);
   }

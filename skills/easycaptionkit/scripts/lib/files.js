@@ -41,6 +41,20 @@ function decodeText(buf) {
   return buf.toString("utf8");
 }
 
+// What `read` makes of a regular file, given its descriptor and its stat, or
+// null where something else has its name. It is opened without waiting: at a
+// named pipe that came to the name since it was looked at, an open waits in
+// the system for a writer, where neither Ctrl-C nor a kill reaches the run.
+function ofFile(file, read) {
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    return stat.isFile() ? read(fd, stat) : null;
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 // The file as text, or an error with code EFBIG and the size, when known,
 // once it holds more than `most` bytes.
 function readAtMost(file, most) {
@@ -246,4 +260,4 @@ function jsonProblem(err, text) {
 // The size of a file in words: "65 MB", or "more than 64 MB" for a pipe.
 const sizeText = (err, most) => (err.size ? `${Math.round(err.size / 1048576)} MB` : `more than ${Math.round(most / 1048576)} MB`);
 
-module.exports = { readAtMost, readAtMostLater, decodeText, jsonShape, jsonProblem, badAt, sizeText };
+module.exports = { ofFile, readAtMost, readAtMostLater, decodeText, jsonShape, jsonProblem, badAt, sizeText };

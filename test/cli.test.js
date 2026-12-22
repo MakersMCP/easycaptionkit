@@ -423,6 +423,86 @@ test("a --brand or --fonts that is a pipe, or a kit folder whose brand.json or f
   assert.ok(fs.existsSync(path.join(out, "captions.ass")));
 });
 
+test("a named pipe that comes to the name of a font file, or of an earlier run's file, once a run has looked at it is waited on at no step: the run goes on without the file, or says what it found there", { skip: process.platform === "win32" && "needs mkfifo" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
+  // Loaded before the kit: gives the file's name to a pipe at the Nth touch of the file, right after a look at it or right before it is
+  // opened, copied or linked, of all its touches or of those WHERE names, by the call or the kit's own file it comes from.
+  const hook = write(
+    "pipe-comes.js",
+    `const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const { FILE: file, NTH, WHERE: where, NOLINK } = process.env;
+const real = { ...fs };
+let n = 0;
+const touched = (at, call) => {
+  if (typeof at !== "string" || require("node:path").resolve(at) !== file || !(call + new Error().stack).includes(where) || ++n !== Number(NTH)) return;
+  real.renameSync(file, file + ".aside");
+  if (spawnSync("mkfifo", [file]).status) process.exit(9);
+};
+for (const call of ["statSync", "lstatSync"]) fs[call] = (at, ...rest) => { const stat = real[call](at, ...rest); touched(at, call); return stat; };
+for (const call of ["openSync", "readFileSync", "copyFileSync", "linkSync"]) fs[call] = (at, ...rest) => {
+  touched(at, call);
+  if (call === "linkSync" && NOLINK) throw Object.assign(new Error("EXDEV: cross-device link not permitted, link"), { code: "EXDEV" });
+  return real[call](at, ...rest);
+};
+`
+  );
+  const words = write("pipe-comes.json", { words: evenWords("one two three", { start: 0.2 }) });
+  const kit = path.join(dir, "pipe-comes-kit");
+  const font = path.join(kit, "files", "own.ttf");
+  fs.mkdirSync(path.dirname(font), { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "fixtures", "inter-latin-400.ttf"), font);
+  fs.writeFileSync(path.join(kit, "fonts.css"), '@font-face { font-family: "Own"; src: url(files/own.ttf); font-weight: 400 900; }\n:root { --font-heading: "Own", sans-serif; }\n');
+  // A run in which the pipe comes at the Nth such touch, and whether it came.
+  const at = (file, nth, args, { where = "", ...env } = {}) => {
+    const r = spawnSync(process.execPath, ["--require", hook, CLI, ...args], { encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL", env: { ...process.env, FILE: file, NTH: String(nth), WHERE: where, ...env } });
+    const came = fs.existsSync(`${file}.aside`);
+    if (came) {
+      fs.rmSync(file);
+      fs.renameSync(`${file}.aside`, file);
+    }
+    assert.equal(r.signal, null, `${path.basename(file)}: the run waited at the pipe that came at touch ${nth} ${where}`);
+    return { ...r, came, last: r.stderr.split("\n").filter(Boolean).pop() };
+  };
+  // At every touch of a subtitles run: the font's, then an earlier run's files'.
+  const out = path.join(dir, "pipe-comes-out");
+  const make = ["subtitles", words, "--fonts", kit, "--out", out];
+  const ends = [
+    [font, 0, null],
+    [path.join(out, "captions.srt"), 1, /holds a captions\.srt that has changed since an earlier easycaptionkit run wrote it/],
+    [path.join(out, "captions.json"), 1, /captions\.json/],
+  ];
+  for (const [file, status, says] of ends) {
+    for (let nth = 1; ; nth++) {
+      const r = at(file, nth, make);
+      if (!r.came) {
+        assert.ok(nth > 2, `${path.basename(file)} was touched ${nth - 1} times`);
+        assert.equal(r.status, 0, r.stderr);
+        break;
+      }
+      assert.equal(r.status, status, r.stderr);
+      if (says) assert.match(r.last, says);
+    }
+  }
+  if (!hasFfmpeg) return;
+  // libass is given the font by a link, or by a copy where none can be made.
+  const film = video({ width: 320, height: 568, seconds: 2 });
+  const burn = (name, ...more) => [film, "--words", words, "--for", "tiktok", "--fonts", kit, "--out", path.join(dir, `pipe-comes-${name}`), ...more];
+  if (/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) {
+    for (const env of [{}, { NOLINK: "1" }]) {
+      const r = at(font, 1, burn("libass", "--libass"), { where: "linkSync", ...env });
+      assert.deepEqual([r.came, r.status], [true, 1], r.stderr);
+      assert.match(r.last, /^easycaptionkit: libass cannot be given files\/own\.ttf, a font file fonts\.css gives for Own: it (?:is no file|cannot be read), /);
+    }
+  }
+  if (!findChrome()) return;
+  const r = at(font, 1, burn("chrome"), { where: "chrome.js" });
+  assert.deepEqual([r.came, r.status], [true, 0], r.stderr);
+  const { notes } = JSON.parse(fs.readFileSync(path.join(dir, "pipe-comes-chrome", "captions.json"), "utf8"));
+  assert.ok(notes.includes("Chrome could not load the font Own; the next font in the list drew the captions."), notes.join("\n"));
+});
+
 test("a file that is not a video, a video with no picture and a still picture say so and leave no folder", { skip: !hasFfmpeg && "needs ffmpeg" }, () => {
   const words = write("cli-words2.json", { words: evenWords("one two three") });
   const notVideo = run([write("not-a-video.mp4", "hello"), "--words", words, "--out", path.join(dir, "cli-f"), "--libass"]);

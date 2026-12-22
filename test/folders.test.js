@@ -595,10 +595,11 @@ test("a folder of the user's own that a team may write in, moved to the name of 
   assert.ok(!fs.existsSync(run.work));
 });
 
-test("a work folder another user's killed run left, which this user may not remove, stays, and the run goes on beside it, with the earlier files it held put back; one of the user's own that cannot be removed stops the run", { skip: (!process.getuid && "no such users on Windows") || (process.getuid() === 0 && "root may remove any folder") }, async (t) => {
+test("a work folder another user's killed run left, which this user may not remove, stays, and the run goes on beside it, with the earlier files it held put back, or stops and says so where only that user may put them back; one of the user's own that cannot be removed stops the run", { skip: (!process.getuid && "no such users on Windows") || (process.getuid() === 0 && "root may remove any folder") }, async (t) => {
   const { getuid } = process;
   const out = path.join(folder, "of-another");
   const work = path.join(out, `${WORK}999999999-deadbeef`);
+  const before = path.join(work, ".before");
   await run(out);
   put(work, { "owner.json": JSON.stringify(OWNER), "captions.srt": "killed", ".before/of-no-run": "" });
   const away = (name) => fs.renameSync(path.join(out, name), path.join(work, ".before", name));
@@ -606,12 +607,22 @@ test("a work folder another user's killed run left, which this user may not remo
   fs.chmodSync(work, 0o555);
   t.after(() => {
     process.getuid = getuid;
-    if (fs.existsSync(work)) fs.chmodSync(work, 0o755);
+    for (const at of [work, before]) if (fs.existsSync(at)) fs.chmodSync(at, 0o755);
   });
   await assert.rejects(run(out), { code: "EACCES" });
   assert.ok(fs.existsSync(path.join(out, "captions.vtt")));
+  // Earlier files this user may not move out of there stop the run too, which says who may.
   away("captions.srt");
+  fs.chmodSync(before, 0o555);
+  const was = all(out);
+  await assert.rejects(run(out), { code: "EACCES" });
   process.getuid = () => getuid() + 1;
+  await assert.rejects(run(out), (err) => {
+    assert.match(err.message, /^`\S+of-another\/\.easycaptionkit-work-999999999-deadbeef\/\.before` holds the earlier captions\.srt that another user's run, which was killed, had moved out of the way, and only they may put it back: their next run into \S+of-another does\. Ask them for that, or pick another --out$/);
+    return true;
+  });
+  assert.deepEqual(all(out), was);
+  fs.chmodSync(before, 0o755);
   const left = new RegExp(`^Another user's run that was killed left its work folder ${path.basename(work)} in \\S+of-another\\. It stays there, as only they may remove it, and their next run into the folder does\\.$`);
   const said = recover(out, out);
   assert.equal(said.length, 2);

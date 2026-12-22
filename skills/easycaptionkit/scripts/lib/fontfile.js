@@ -9,6 +9,7 @@
 
 const fs = require("node:fs");
 const zlib = require("node:zlib");
+const { ofFile } = require("./files");
 
 // No font file the captions use is this big, nor do its tables unpack to
 // more; a file made to unpack to gigabytes is not unpacked.
@@ -266,9 +267,8 @@ const readFont = (file, index = 0) => loadFont(file, index).font;
 function loadFont(file, index = 0, budget = Infinity) {
   let size = 0;
   try {
-    const stat = fs.statSync(file);
-    if (!stat.isFile() || stat.size > MOST || stat.size > budget) return { font: null, size: 0 };
-    const buf = fs.readFileSync(file);
+    const buf = bytesOf(file, budget);
+    if (!buf) return { font: null, size: 0 };
     size = buf.length;
     const room = Math.min(MOST, budget - size);
     const wanted = ["head", "hhea", "OS/2", "cmap", "hmtx", "name"];
@@ -329,18 +329,16 @@ const KINDS = new Set(["wOF2", "wOFF", "ttcf", "\u0000\u0001\u0000\u0000", "OTTO
 // font file does", "is no file" or "cannot be read". Only those bytes are
 // read, so a video named as a font is not.
 function headOf(file) {
-  let fd;
   try {
-    const stat = fs.statSync(file);
-    if (!stat.isFile()) return { head: "", why: "is no file" };
-    if (stat.size > MOST) return { head: "", why: `is past ${MOST / 1048576} MB` };
-    fd = fs.openSync(file, "r");
-    const head = Buffer.alloc(4);
-    return fs.readSync(fd, head, 0, 4, 0) === 4 ? { head: tag(head, 0), why: "" } : { head: "", why: "does not start as a font file does" };
+    const none = { head: "", why: "is no file" };
+    if (!fs.statSync(file).isFile()) return none;
+    return ofFile(file, (fd, stat) => {
+      if (stat.size > MOST) return { head: "", why: `is past ${MOST / 1048576} MB` };
+      const head = Buffer.alloc(4);
+      return fs.readSync(fd, head, 0, 4, 0) === 4 ? { head: tag(head, 0), why: "" } : { head: "", why: "does not start as a font file does" };
+    }) || none;
   } catch {
     return { head: "", why: "cannot be read" };
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
   }
 }
 
@@ -366,4 +364,22 @@ function assScale(font) {
   return height > 0 ? height / font.unitsPerEm : 0;
 }
 
-module.exports = { readFont, loadFont, assScale, notFont, woff2Like };
+// The bytes of a font file, or null where it is past MOST or `budget`, or no
+// file has its name any more (see ofFile()).
+const bytesOf = (file, budget = Infinity) => ofFile(file, (fd, { size }) => (size > Math.min(MOST, budget) ? null : fs.readFileSync(fd)));
+
+// A font file copied to `to`, a name nothing has yet, where bytesOf() reads it:
+// the system's own copy waits at a named pipe as an open does. What the system
+// said of a copy that fails names both files, as it does of its own.
+function copyFont(file, to) {
+  const bytes = bytesOf(file);
+  if (!bytes) return;
+  try {
+    fs.writeFileSync(to, bytes, { flag: "wx" });
+  } catch (err) {
+    err.message = `${err.message.replace(/, (?:open '[\s\S]*'|write)$/, "")}, copyfile '${file}' -> '${to}'`;
+    throw err;
+  }
+}
+
+module.exports = { readFont, loadFont, assScale, notFont, woff2Like, copyFont };
