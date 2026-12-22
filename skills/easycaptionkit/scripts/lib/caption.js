@@ -523,18 +523,34 @@ const DAY = 24 * 3600 * 1000;
 const signalsOf = (platform) => ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129, ...(platform === "win32" ? { SIGBREAK: 149 } : {}) });
 const SIGNALS = signalsOf(process.platform);
 
+// What a work folder's owner.json holds, or null: read only as a file of its
+// own of the few bytes a run writes there. A folder that came from someone
+// else can hold a link by that name, or a named pipe, a read of which waits in
+// the system for a writer, where neither Ctrl-C nor a kill reaches the run.
+const MOST_OWNER = 4096;
+function ownerOf(work) {
+  const { O_RDONLY, O_NOFOLLOW = 0, O_NONBLOCK = 0 } = fs.constants;
+  let fd;
+  try {
+    fd = fs.openSync(path.join(work, "owner.json"), O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MOST_OWNER) return null;
+    const bytes = Buffer.alloc(MOST_OWNER);
+    return JSON.parse(bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0)));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
 // The run that owns a work folder, while it is still going: its process
 // is alive on this machine. A run on another machine (a shared folder)
 // cannot be asked, so its folder counts as live for a day. An owner.json
 // that is not the object a run writes, with its pid, host and start, as
 // null or a host that is no text, names no run.
 function liveOwner(work) {
-  let owner;
-  try {
-    owner = JSON.parse(fs.readFileSync(path.join(work, "owner.json"), "utf8"));
-  } catch {
-    return null;
-  }
+  const owner = ownerOf(work);
   if (!owner || typeof owner !== "object" || typeof owner.host !== "string" || typeof owner.started !== "string") return null;
   if (!Number.isInteger(owner.pid) || !(Date.now() - Date.parse(owner.started) < DAY)) return null;
   if (owner.host !== os.hostname()) return owner;

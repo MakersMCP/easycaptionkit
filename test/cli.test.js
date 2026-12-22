@@ -1928,6 +1928,29 @@ test("a signal that comes while a subtitles run works without a pause, cutting a
   }
 });
 
+test("a work folder whose owner.json is a named pipe, a link or longer than a run writes it is no run's, and goes: a read of the pipe held the run for good, where neither Ctrl-C nor a kill reached it", { skip: process.platform === "win32" && "needs mkfifo" }, () => {
+  const { spawnSync } = require("node:child_process");
+  const words = write("cli-odd-owner-words.json", { words: evenWords("one two three") });
+  const live = { pid: process.pid, host: require("node:os").hostname(), started: new Date().toISOString() };
+  const elsewhere = write("cli-odd-owner-elsewhere.json", live);
+  const kinds = {
+    pipe: (at) => assert.equal(spawnSync("mkfifo", [at]).status, 0),
+    link: (at) => fs.symlinkSync(elsewhere, at),
+    long: (at) => fs.writeFileSync(at, JSON.stringify({ ...live, more: "x".repeat(5000) })),
+    folder: (at) => fs.mkdirSync(at),
+  };
+  for (const [kind, make] of Object.entries(kinds)) {
+    const folder = path.join(dir, `cli-odd-owner-${kind}`);
+    const work = path.join(folder, ".easycaptionkit-work-1234-0123abcd");
+    fs.mkdirSync(work, { recursive: true });
+    make(path.join(work, "owner.json"));
+    const r = run(["subtitles", words, "--out", folder], { timeout: 60_000, killSignal: "SIGKILL" });
+    assert.deepEqual([r.status, r.signal], [0, null], `${kind}: ${r.stderr}`);
+    assert.equal(fs.existsSync(work), false, kind);
+  }
+  assert.deepEqual(JSON.parse(fs.readFileSync(elsewhere, "utf8")), live);
+});
+
 test("a run into a folder another run is writing to stops; a work folder a stopped run left goes", () => {
   const os = require("node:os");
   const words = write("cli-live-words.json", { words: evenWords("one two three") });
