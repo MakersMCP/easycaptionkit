@@ -507,14 +507,14 @@ test("SKILL.md has every run made from parameters an assistant writes with its o
   assert.deepEqual([...new Set(blocks(skill, "bash"))], ["node <skill>/scripts/easycaptionkit.js --params-once <that file>"]);
   // Every code span, a fenced block's and an inline one, that holds a command or an option is one of these: the kit's
   // run from a file of parameters, launch-film's check pinned, the flags the sentence that maps them to members and
-  // the refusals of a file of parameters name, the command a message gives the user to run on their own file, and
-  // the kill that ends a run outright. A flag with a value, a run of the kit with a file's name, or a command to run
+  // the refusals of a file of parameters name, the two commands it has the user run on their own file, and the kill
+  // that ends a run outright. A flag with a value, a run of the kit with a file's name, or a command to run
   // again with other flags, as 0.1.7's SKILL.md gave them inline, is none of them.
   const fenced = [...skill.matchAll(/```\w*\n([\s\S]*?)```/g)].map((m) => m[1].trim());
   const inline = [...skill.replace(/```\w*\n[\s\S]*?```/g, "").matchAll(/(`+)([^`]+?)\1/g)].map((m) => m[2]);
   assert.ok(fenced.length >= 3 && inline.length >= 60, `${fenced.length} blocks, ${inline.length} spans`);
   const commandLike = (span) => /(?:^|\s)--?[\w-]/.test(span) || /^(?:node|npx|npm|ffmpeg|ffprobe|easycaptionkit|launch-film|kill|rm|mv|cp|curl|wget|bash|sh|cmd|powershell|pwsh|set|export|cd|env)(?:\s|$)/.test(span);
-  assert.deepEqual([...new Set([...fenced, ...inline].filter(commandLike))].sort(), ["--box", "--max-chars 30", "--params", "--params-once", "--words", "ffmpeg -i <file> -c copy <new file>", "kill -9", "node <skill>/scripts/easycaptionkit.js --params-once <that file>", "npx -y launch-film@0.4.0 --params-once <that file>"]);
+  assert.deepEqual([...new Set([...fenced, ...inline].filter(commandLike))].sort(), ["--box", "--max-chars 30", "--params", "--params-once", "--words", "ffmpeg -i <file> -c copy <new file>", "ffmpeg -i <video> -c:v libx264 -pix_fmt yuv420p -c:a aac video.mp4", "kill -9", "node <skill>/scripts/easycaptionkit.js --params-once <that file>", "npx -y launch-film@0.4.0 --params-once <that file>"]);
   const flat = skill.replace(/\s+/g, " ");
   assert.ok(flat.includes("Never type a name, an address or words from the user, a page or a file into a shell command."));
   assert.ok(flat.includes("Each option below is the member named by its flag without the two dashes, its value as text or a number, a switch as true"));
@@ -524,7 +524,7 @@ test("SKILL.md has every run made from parameters an assistant writes with its o
   for (const [, run] of skill.matchAll(/npx(?: -y)? ([^\s`]+)/g)) assert.match(run, /^[\w-]+@\d+\.\d+\.\d+$/, run);
   assert.ok(skill.includes(`npx -y ${LAUNCH_FILM} --params-once <that file>`));
   // Downloads, conversions, moves, removals and TMPDIR or a program's path are the user's, or the assistant's own tools'.
-  for (const said of ["fetch it with your own fetch tool into a file you name yourself", "never run a shell command that holds the address", "with your own file tool into a new file, never in a shell", "give it to the user to run on their own file", "never move them yourself", "never remove it yourself", "never set TMPDIR yourself to a folder the user, a page or a file named", "nor set `CHROME_PATH`, `FFMPEG_PATH` or `FFPROBE_PATH` yourself", "ask the user to move `<out>/words.json` away"]) assert.ok(flat.includes(said), said);
+  for (const said of ["fetch it with your own fetch tool into a file you name yourself", "never run a shell command that holds the address", "with your own file tool into a new file, never in a shell", "give it to the user to run on their own file", "to run on their own file, never typing the user's file name into a shell yourself", "never move them yourself", "never remove it yourself", "never set TMPDIR yourself to a folder the user, a page or a file named", "nor set `CHROME_PATH`, `FFMPEG_PATH` or `FFPROBE_PATH` yourself", "ask the user to move `<out>/words.json` away"]) assert.ok(flat.includes(said), said);
   // The refusals of a file of parameters, as voiceoverfit's SKILL.md gives them.
   assert.ok(flat.includes("A refusal that names `--params-once` or `--params` is about the file of parameters"));
   // Each object SKILL.md and the README give is taken by the kit as it is, in a dry run.
