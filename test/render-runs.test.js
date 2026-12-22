@@ -543,7 +543,16 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
     assert.ok(command.includes(given), command);
     const profile = path.join(tmp, command.slice(command.indexOf(given) + given.length).split(/[\s/]/)[0]);
     assert.ok(fs.readFileSync(told, "utf8").split("\n").includes(`CHROME_CONFIG_HOME=${path.join(profile, "config")}`), fs.readFileSync(told, "utf8"));
-    const handlers = holding("--database=").map((pid) => fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ")).filter((command) => command.includes(path.basename(profile)));
+    // The handlers of every Chrome on the machine are looked through, those of the other test files too, and one can be
+    // gone before its command line is read again.
+    const commandOf = (pid) => {
+      try {
+        return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ");
+      } catch {
+        return "";
+      }
+    };
+    const handlers = holding("--database=").map(commandOf).filter((command) => command.includes(path.basename(profile)));
     for (const command of handlers) assert.ok(command.includes(`--database=${path.join(profile, "config")}${path.sep}`), command);
     await browser.close();
     assert.deepEqual(chromesUnder(tmp), []);
