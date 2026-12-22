@@ -11,7 +11,7 @@ const { track, holds, wayTo, wayIn, writeFileIn } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { tell } = require("./media");
-const { asGiven } = require("./files");
+const { stillGiven, asGiven } = require("./files");
 
 const { exe } = programs;
 
@@ -129,17 +129,23 @@ const CRASHES = new Set(["SIGSEGV", "SIGBUS", "SIGILL", "SIGABRT", "SIGFPE"]);
 // 'setparams'" in the place of ffmpeg's last line, "Error : Invalid
 // argument". ffmpeg itself takes SIGTERM and SIGINT, ends with code 255,
 // and says so only at a level -loglevel error leaves out: code 255 with
-// nothing said is that.
-function whyFailed({ code, signal, stderr }, who = "it", { video = true } = {}) {
+// nothing said is that. The lines are ffmpeg's own (ownLines()), and where
+// none of those tells, any, as a library's in it.
+function whyFailed({ code, signal, stderr, own }, who = "it", { video = true } = {}) {
   if (signal === "SIGKILL") return `${who} was stopped by SIGKILL, as the system stops a program when memory runs out. Run again with fewer jobs at once${video ? ", or with a smaller video" : ""}`;
   if (signal) return CRASHES.has(signal) ? `${who} crashed (${signal})` : `${who} was stopped by ${signal}`;
-  const lines = String(stderr || "")
-    .split(/\r?\n|\r/)
-    .filter((line) => line.trim() && !/^\s/.test(line))
-    .map((line) => line.replace(/^(?:\[[^\]]*\]\s*)+/, "").trim())
-    .filter(Boolean);
-  const telling = lines.filter((line) => !CLOSING.some((closing) => closing.test(line)));
-  const said = telling.filter((line) => WRONG.test(line)).pop() || telling.pop();
+  const linesOf = (text) =>
+    String(text || "")
+      .split(/\r?\n|\r/)
+      .filter((line) => line.trim() && !/^\s/.test(line))
+      .map((line) => line.replace(/^(?:\[[^\]]*\]\s*)+/, "").trim())
+      .filter(Boolean);
+  const told = (lines) => {
+    const telling = lines.filter((line) => !CLOSING.some((closing) => closing.test(line)));
+    return telling.filter((line) => WRONG.test(line)).pop() || telling.pop();
+  };
+  const lines = linesOf(stderr);
+  const said = told(linesOf(own)) || told(lines);
   if (said) return said;
   if (code === 255) return `${who} ended with code 255, as ffmpeg does when a signal such as SIGTERM or SIGINT stops it`;
   return lines.pop() || `${who} ended with code ${code} and said nothing`;
@@ -184,12 +190,46 @@ function forFfmpeg(args, cwd) {
   return { args: args.map((arg, i) => (i === at ? `./${path.basename(arg)}` : arg)), cwd: path.dirname(args[at]) };
 }
 
+// ffmpeg and ffprobe are started with their colors on, as in a terminal of 16
+// colors, whatever the environment asks for: every message they print at
+// -loglevel warning or error then starts with a color's code, and the
+// "[name @ 0x...] " before one has a color of its own. In a word of a file's or
+// in a name they print the escape character of such a code as a ?, so a line
+// break there starts a line with no code. That line was read as one of ffmpeg's
+// own, and "File 'x' already exists. Exiting." in it had a picture that was
+// made refused.
+const COLOR = /\x1b\[[\d;]*m/g;
+const COLORED = /^(?:\x1b\[0m)?\x1b\[\d;3\dm/m;
+const MESSAGE = /^(?:\x1b\[0m)?(?:(?:\x1b\[\d;3\dm\[[^\x1b\]]*\] \x1b\[0m)+|\x1b\[\d;3\dm(?!\[))/;
+function inColor(env) {
+  const colored = { ...env, AV_LOG_FORCE_COLOR: "1", TERM: "dumb" };
+  for (const name of ["AV_LOG_FORCE_NOCOLOR", "AV_LOG_FORCE_256COLOR", "NO_COLOR"]) delete colored[name];
+  return colored;
+}
+const plain = (said) => said.replace(COLOR, "");
+
+// The lines of ffmpeg's own in what it printed, `said`, without their colors,
+// for the files it was given by `names`: a line break in one of these, which it
+// prints as it is, stands as the ? it prints for other control characters, so
+// that the message that names the file is one line. With no color in what it
+// printed, as from a program in ffmpeg's place, all lines that start at the
+// left edge.
+const BREAK = /\r\n|[\n\r\u2028\u2029]/;
+function ownLines(said, names) {
+  const own = COLORED.test(said) ? MESSAGE : /^\S/;
+  let text = said;
+  for (const name of names) {
+    const printed = name.replace(/[\x01-\x07\x0e-\x1f]/g, "?");
+    if (BREAK.test(name)) text = text.split(printed).join(printed.replace(/[\n\r\u2028\u2029]/g, "?"));
+  }
+  return text.split(BREAK).filter((line) => own.test(line)).map(plain).join("\n");
+}
+
 // Runs a program to its end, in the folder `cwd` when given, or in the
 // folder of a picture it writes, which forFfmpeg names, with PATH's
-// absolute folders alone on its PATH (program.js wholePath), and with its
-// colors off whatever the environment asks for, as AV_LOG_FORCE_COLOR does:
-// a color's code stands before the words the kit looks for. A run that
-// prints nothing for `quiet` ms is stopped, so a stuck ffmpeg is an
+// absolute folders alone on its PATH (program.js wholePath). `stderr` is what
+// it printed without its colors, and `own` the lines of it that are its own. A
+// run that prints nothing for `quiet` ms is stopped, so a stuck ffmpeg is an
 // error, not a hang, unless what `busy` gives, as the size and the time of
 // the file it writes, changed in that time: ffmpeg prints nothing while it
 // writes a whole MP4 again to move its index to the front. With `binary`,
@@ -210,14 +250,14 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     };
     let child;
     try {
-      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd: cwd && wayIn(cwd), env: { ...wholePath(process.env), NO_COLOR: "1", AV_LOG_FORCE_NOCOLOR: "1" } }));
+      child = track(spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], cwd: cwd && wayIn(cwd), env: inColor(wholePath(process.env)) }));
     } catch (err) {
       reject(failed(err));
       return;
     }
     let stdout = "";
     const chunks = [];
-    let stderr = "";
+    let said = "";
     let timer = null;
     child.on("error", (err) => {
       clearTimeout(timer);
@@ -225,7 +265,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     });
     child.on("close", (code, signal) => {
       clearTimeout(timer);
-      resolve({ code, signal, stdout: bytes ? Buffer.concat(chunks) : stdout, stderr });
+      resolve({ code, signal, stdout: bytes ? Buffer.concat(chunks) : stdout, stderr: plain(said), own: ownLines(said, args.filter((_, i) => args[i - 1] === "-i")) });
     });
     // With no file descriptor left for them Node makes no pipes, and says
     // why a moment later.
@@ -249,7 +289,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
     });
     child.stderr.on("data", (d) => {
       arm();
-      stderr = (stderr + d).slice(-40_000);
+      said = (said + d).slice(-40_000);
     });
   });
 }
@@ -264,7 +304,7 @@ const THERE = /^File '.*' already exists\. Exiting\.$/m;
 async function runToFile(binary, args, options = {}) {
   fs.rmSync(wayTo(path.resolve(options.cwd || "", args[args.length - 1])), { force: true });
   const result = await run(binary, ["-hide_banner", "-nostdin", "-n", "-loglevel", "error", ...args], options);
-  return result.code === 0 && THERE.test(result.stderr) ? { ...result, code: 1 } : result;
+  return result.code === 0 && THERE.test(result.own) ? { ...result, code: 1 } : result;
 }
 
 // ─── what the video is ────────────────────────────────────────────────────
@@ -307,17 +347,18 @@ async function probe(file, bins, kind = null) {
     const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000, cwd: kind ? path.dirname(whole) : undefined });
     return { format, skip, result };
   };
-  const { format, skip, result } = kind ? await ask(kind) : await asGiven(() => ask(tell(file)));
-  const { code, stdout, stderr } = result;
+  const { format, skip, result } = await ask(kind || (await asGiven(() => tell(file))));
+  const { code, stdout } = result;
   if (code !== 0) {
     // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
     // one of an animated WebP. It says so before it writes anything, where
-    // one that opened the file has started its JSON: a line break in the
-    // file's name or in its own words starts no such line of ffprobe's.
-    if (!stdout && /^Unknown input format/m.test(stderr)) throw new Error(`Cannot read ${file}: this ffmpeg cannot read a file of its kind: it has no ${format} demuxer${format === "webp_anim" ? ", as ffmpeg 9 has" : ""}. Turn it into an MP4 first`);
-    if (!result.signal && /Invalid data found|could not find codec|moov atom not found/i.test(stderr)) throw new Error(`Cannot read ${file}: ffmpeg does not know it as a video, or it is cut short`);
+    // one that opened the file has started its JSON.
+    if (!stdout && /^Unknown input format/m.test(result.own)) throw new Error(`Cannot read ${file}: this ffmpeg cannot read a file of its kind: it has no ${format} demuxer${format === "webp_anim" ? ", as ffmpeg 9 has" : ""}. Turn it into an MP4 first`);
+    if (!result.signal && /Invalid data found|could not find codec|moov atom not found/i.test(result.own)) throw new Error(`Cannot read ${file}: ffmpeg does not know it as a video, or it is cut short`);
     throw new Error(`Cannot read ${file}: ${whyFailed(result, "ffprobe")}`);
   }
+  // What it read is of the file the run knows (files.js).
+  stillGiven();
   let info;
   try {
     info = JSON.parse(stdout);
@@ -533,9 +574,11 @@ async function packetsOf(v, bins) {
       if (!last || t >= last.pts) last = { pts: t, dur: length };
     }
   });
-  const result = await asGiven(() => run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout }));
+  stillGiven();
+  const result = await run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout });
   lines.end();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
+  stillGiven();
   return { video: { times: times.done(), count, last }, ends };
 }
 
@@ -990,7 +1033,7 @@ async function libassUnopened(bins, dir, fontsDir, names) {
     // The fonts folder by its name from `dir`, where ffmpeg runs, as the
     // burn gives it.
     const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "warning", "-f", "lavfi", "-i", "color=c=black:s=16x16:r=1:d=1", "-vf", libassFilter("fonts.ass", path.relative(dir, fontsDir)), "-frames:v", "1", "-f", "null", "-"], { cwd: dir });
-    const unopened = unopenedOf(result.stderr, names);
+    const unopened = unopenedOf(result.own, names);
     if (!unopened.length && (result.code !== 0 || result.signal)) throw new Error(`ffmpeg failed when asked whether libass can use the font files of fonts.css: ${whyFailed(result, "it", { video: false })}`);
     return unopened;
   } finally {
@@ -998,17 +1041,17 @@ async function libassUnopened(bins, dir, fontsDir, names) {
   }
 }
 
-// Which of the font files `names` libass said it could not use, in what
-// ffmpeg printed, `stderr`: as libass 0.15 to 0.17 say it, "Error opening
+// Which of the font files `names` libass said it could not use, in ffmpeg's
+// own lines, `own`: as libass 0.15 to 0.17 say it, "Error opening
 // memory font 'inter.woff2'" for one it could not open, and "Error getting
 // metadata for embedded font 'inter.ttf'" for one whose names it could not
 // read, as a file with no family name, which it passes over. Once for each
 // time ffmpeg starts the filter, read by the words after the
 // "[Parsed_ass_0 @ 0x...]" that starts the line. [{ name, line }], with
 // those words.
-function unopenedOf(stderr, names) {
+function unopenedOf(own, names) {
   const said = new Map();
-  for (const line of String(stderr || "").split(/\r?\n|\r/)) {
+  for (const line of String(own || "").split(/\r?\n|\r/)) {
     const words = line.replace(/^(?:\[[^\]]*\]\s*)+/, "").trim();
     const m = /^Error (?:opening memory font|getting metadata for embedded font) '(.*)'$/.exec(words);
     if (m) said.set(m[1], words);
@@ -1159,8 +1202,10 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
       }
     },
   });
-  const result = await asGiven(encode);
+  stillGiven();
+  const result = await encode();
   if (result.code !== 0) throw new Error(`ffmpeg could not write ${path.basename(output)}: ${whyFailed(result)}`);
+  stillGiven();
   // `frameTags` are for frameAt: `retag`, as captioned.mp4 has the tags
   // setparams gave back, and for an SDR video `untag`, which leaves its
   // primaries and transfer out of a picture of a frame. The PNG encoder

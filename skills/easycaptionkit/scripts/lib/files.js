@@ -49,9 +49,9 @@ function stillGiven() {
   if (other) throw new Error(`Cannot read ${other.file}: ${other.why}`);
 }
 
-// What `open` gives, a read of a file the run was given or a program's work on
-// one, asked about before and after: what is said of a file written over
-// meanwhile, as that it is cut short, is not told as a fault of the file's.
+// What `open` gives, a read of files the run was given, asked about before and
+// after: what is said of a file written over meanwhile, as that its JSON ends
+// too soon, is not told as a fault of the file's.
 async function asGiven(open) {
   stillGiven();
   try {

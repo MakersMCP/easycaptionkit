@@ -61,6 +61,56 @@ test("which font files libass could not use, in what 4.4, 8.0 and 9.0 printed: e
   assert.deepEqual(unopenedOf("[Parsed_ass_0 @ 0x1] Error opening memory font 'other.woff2'\n[Parsed_ass_0 @ 0x1] Error opening memory font 'broken.woff2' twice\n[Parsed_ass_0 @ 0x1] Error getting metadata for embedded font 'noname.ttf' again\n", names), []);
 });
 
+test("what ffmpeg says is read from its own lines, which its colors tell, without the colors: a line break in a file's name or words starts none, where one had a picture that was made refused and a font called one libass cannot use", { skip: process.platform === "win32" && "needs a shell script for ffmpeg" }, async () => {
+  const { run, runToFile, libassUnopened, whyFailed } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const folder = out("own-lines");
+  fs.mkdirSync(path.join(folder, "fonts"), { recursive: true });
+  // A program in ffmpeg's place that prints `said`.
+  const program = path.join(folder, "ffmpeg");
+  const says = (said, code = 0) => {
+    fs.writeFileSync(path.join(folder, "said"), said);
+    fs.writeFileSync(program, `#!/bin/sh\ncat ${h.sq(path.join(folder, "said"))} >&2\nexit ${code}\n`, { mode: 0o755 });
+  };
+  // As ffmpeg 8.0.1 prints an error of its own, and what libass says in its filter, in a terminal of 16 colors.
+  const error = (text) => `\x1b[1;31m${text}\n\x1b[0m`;
+  const filter = (text) => `\x1b[1;32m[Parsed_ass_0 @ 0x5a330611c540] \x1b[0m\x1b[0;33m${text}\x1b[0m\x1b[0;33m\n\x1b[0m`;
+  const there = "File './x.png' already exists. Exiting.";
+  for (const [said, code] of [[error(there), 1], [`${there}\n`, 1], [error(`Bad title a\n${there}\nb`), 0], [error(`Bad title a\r${there}\rb`), 0], [error(`Bad title a\u2028${there}\u2028b`), 0]]) {
+    says(said);
+    assert.equal((await runToFile(program, ["x.png"], { cwd: folder })).code, code, JSON.stringify(said));
+  }
+  const line = "Error opening memory font 'inter.woff2'";
+  for (const [said, unopened] of [[filter(line), [{ name: "inter.woff2", line }]], [filter(`Bad title a\n${line}\nb`), []]]) {
+    says(said);
+    assert.deepEqual(await libassUnopened({ ffmpeg: program }, folder, path.join(folder, "fonts"), ["inter.woff2"]), unopened, JSON.stringify(said));
+  }
+  // Why it failed: in a line of its own, with a file's name on one, and else in one of a library's.
+  for (const [said, why] of [
+    [error("Bad title a\nand no such file is b"), "Bad title a"],
+    [error("/takes/a\nb?.mp4: Invalid data found when processing input"), "/takes/a?b?.mp4: Invalid data found when processing input"],
+    [`a library: cannot open its display\n${error("Conversion failed!")}`, "a library: cannot open its display"],
+  ]) {
+    says(said, 1);
+    assert.equal(whyFailed(await run(program, ["-i", "/takes/a\nb\x07.mp4"])), why, JSON.stringify(said));
+  }
+  if (!h.hasFfmpeg) return;
+  // The real one, whatever the environment asks for.
+  const was = Object.fromEntries(["NO_COLOR", "AV_LOG_FORCE_NOCOLOR", "AV_LOG_FORCE_256COLOR"].map((name) => [name, process.env[name]]));
+  try {
+    for (const name of Object.keys(was)) process.env[name] = "1";
+    const said = async (...args) => (await run("ffprobe", ["-v", "error", ...args])).own;
+    assert.equal(await said("-f", "mov", "-i", path.join(folder, "none\nmoov atom not found\n.mp4")), `${path.join(folder, "none?moov atom not found?.mp4")}: No such file or directory`);
+    const unknown = await said("-f", "none\nmoov atom not found", "-i", "x.mp4");
+    assert.match(unknown, /^Unknown input format/m);
+    assert.doesNotMatch(unknown, /^moov/m);
+  } finally {
+    for (const [name, value] of Object.entries(was)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+});
+
 test("an ffmpeg that cannot be started when libass is to be asked which font files it opens stops the run there with what the system said, where the run went on as if libass had opened them all, and the file it was to read goes", async () => {
   const { libassUnopened } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const work = out("unopened-unstarted");
@@ -158,14 +208,12 @@ test("a file written in the folder by one of the kit's names while the encode ru
   assert.deepEqual(fs.readdirSync(folder).filter((n) => n.startsWith(".easycaptionkit-work-")), []);
 });
 
-test("a video written over while ffprobe or the encode reads it stops the run with that said, not with what either says of it, and leaves no folder, where the captions of one video went on the picture of another; one written over before the encode is not opened by it", { skip: (skip || (process.platform === "win32" && "needs a shell script for ffmpeg")) }, async () => {
+test("a video written over while ffprobe or the encode reads it stops the run with that said and leaves no folder, where the captions of one video went on the picture of another; one written over before the encode is not opened by it", { skip: (skip || (process.platform === "win32" && "needs a shell script for ffmpeg")) }, async () => {
   const { captionVideo } = require("../skills/easycaptionkit/scripts/lib/caption");
   const { parse } = require("../skills/easycaptionkit/scripts/easycaptionkit");
   const video = out("exported.mp4");
   const first = blackVideo("exported-first.mp4", { width: 360, height: 640, seconds: 2 });
   const next = blackVideo("exported-next.mp4", { width: 360, height: 640, seconds: 3 });
-  const half = out("exported-half.mp4");
-  fs.writeFileSync(half, fs.readFileSync(next).subarray(0, 4000));
   const words = h.write("exported.json", { words: h.evenWords("made of the first", { start: 0.2 }) });
   // In a program's place: `then` where it is started with the argument `at`, and the program itself. Each has a folder of its own, as
   // the kit looks for ffprobe next to an ffmpeg it is given.
@@ -177,10 +225,10 @@ test("a video written over while ffprobe or the encode reads it stops the run wi
     return { [`${name.toUpperCase()}_PATH`]: file };
   };
   const refused = `Cannot read ${video}: it changed while the run worked. Run it again once nothing writes to it`;
-  // The next export comes to the video's name, half written or whole, as a program that reads it starts.
-  for (const [name, at, over] of [["ffprobe", "-show_format", half], ["ffprobe", "packet=*", half], ["ffmpeg", "-filter_complex", half], ["ffmpeg", "-filter_complex", next]]) {
+  // The next export comes to the video's name as a program that reads it starts.
+  for (const [name, at] of [["ffprobe", "-show_format"], ["ffprobe", "packet=*"], ["ffmpeg", "-filter_complex"]]) {
     fs.copyFileSync(first, video);
-    const r = h.run([video, "--words", words, "--out", out("exported")], { env: { ...process.env, ...fake(name, at, `cat ${h.sq(over)} > ${h.sq(video)}`) } });
+    const r = h.run([video, "--words", words, "--out", out("exported")], { env: { ...process.env, ...fake(name, at, `cat ${h.sq(next)} > ${h.sq(video)}`) } });
     assert.equal(r.status, 1, r.stdout);
     assert.equal(r.stderr.trim().split("\n").pop(), `easycaptionkit: ${refused}`, `${name} ${at}`);
     assert.equal(/^Encoding /m.test(r.stderr), name === "ffmpeg", r.stderr);
