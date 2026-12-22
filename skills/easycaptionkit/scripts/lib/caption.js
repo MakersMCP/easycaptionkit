@@ -824,13 +824,13 @@ const encodingLine = (share) => `Encoding ${percentOf(share)}%`;
 
 // A still picture given as the video, as a thumbnail or a poster frame can
 // be, is refused as musicfit refuses one, where its length of a frame said
-// the words belong to another video: one frame and no sound, read by one
-// of ffmpeg's picture readers (image2 for a JPEG, png_pipe and the other
-// _pipe ones), or lasting no more than a tenth of a second. A picture over
-// sound, or one frame held for seconds, is a video, and is captioned.
-const PICTURE = /^(?:image2|image2pipe|\w+_pipe)$/;
+// the words belong to another video: one frame and no sound, of one of the
+// kinds ffmpeg reads with a picture reader (jpeg_pipe, png_pipe and the
+// other _pipe ones), or lasting no more than a tenth of a second. A picture
+// over sound, or one frame held for seconds, is a video, and is captioned.
+const PICTURE = /_pipe$/;
 function notStill(video, name) {
-  if (video.frames <= 1 && !video.audio.length && (PICTURE.test(video.container) || !(video.duration > 0.1))) throw new Error(`${name} is a still picture, not a video`);
+  if (video.frames <= 1 && !video.audio.length && (PICTURE.test(video.format) || !(video.duration > 0.1))) throw new Error(`${name} is a still picture, not a video`);
 }
 
 // The words, cut to the video: words after its end are left out, a word
@@ -1229,7 +1229,7 @@ async function captionVideo(videoFile, options) {
 
     // What the result is, measured: its frames' own times give the frame
     // each change shows on, whatever the frame rate does.
-    const [result, times] = await Promise.all([ffmpeg.probe(out, bins), ffmpeg.frameTimes(out, bins)]);
+    const [result, times] = await Promise.all([ffmpeg.probe(out, bins, ffmpeg.OWN), ffmpeg.frameTimes(out, bins)]);
     const rate = ffmpeg.rateOf(times, result.fps);
     if (rate.variable) notes.push(`The video's frame rate varies (${round(rate.fps, 3)} fps on average); every frame keeps its own time.`);
     // A caption state starts at its time to the millisecond on Chrome's

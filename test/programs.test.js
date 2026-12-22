@@ -757,7 +757,8 @@ function startsFrom(start, env, work, { runs = false } = {}) {
   if (${runs}) {
     const ffmpeg = lib("ffmpeg.js");
     const file = ${JSON.stringify(path.join(work, "video.mp4"))};
-    require("node:fs").writeFileSync(file, "");
+    // The first box of an MP4, all that is read before ffprobe is started.
+    require("node:fs").writeFileSync(file, "\\0\\0\\0\\x08moov");
     for (const step of [() => ffmpeg.capabilities(bins, bins.version), () => ffmpeg.probe(file, bins), () => ffmpeg.frameAt(bins, file, 0, ${JSON.stringify(path.join(work, "frame.png"))}), () => lib("chrome.js").launch({ width: 320, height: 240 })]) {
       try {
         await step();

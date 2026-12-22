@@ -10,6 +10,7 @@ const { spawn } = require("node:child_process");
 const { track } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
+const { tell } = require("./media");
 
 const { exe } = programs;
 
@@ -249,6 +250,18 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
 
 // ─── what the video is ────────────────────────────────────────────────────
 
+// The arguments that open a video, { file, format, skip }, in every start of
+// ffprobe and ffmpeg: the kind it was told as (media.js tell()), so that
+// they read it with that one demuxer and open no other file, whatever its
+// name or its contents say and whatever is put in its place meanwhile; the
+// bytes every read passes before it, as the tags at its start; and its
+// whole path, as they read a name like take1:final.mp4 as a protocol and
+// its path.
+const opening = ({ file, format, skip = 0 }) => [...(skip ? ["-skip_initial_bytes", String(skip)] : []), "-f", format, "-i", path.resolve(file)];
+
+// The kind of the one video the run writes itself, captioned.mp4.
+const OWN = { format: "mov", skip: 0 };
+
 function ratio(text) {
   const m = /^(\d+(?:\.\d+)?)[:/](\d+(?:\.\d+)?)$/.exec(String(text || ""));
   if (!m) return NaN;
@@ -265,16 +278,18 @@ function tagSeconds(tags) {
 
 // The first video stream as it is shown: turned upright when the file says
 // it is rotated, and with square pixels. Its frame rate, the length the
-// file states (0 where it states none), color and sound.
-async function probe(file, bins) {
-  if (!fs.existsSync(file)) throw new Error(`Cannot read ${file}: no such file`);
-  if (fs.statSync(file).isDirectory()) throw new Error(`${file} is a folder, not a video`);
-  // ffmpeg reads a name like take1:final.mp4 as a protocol and its path; a
-  // whole path is only ever a file.
+// file states (0 where it states none), color and sound. Its kind is told by
+// its own first bytes before ffprobe opens it, and one of none is refused
+// (media.js); `kind` is that of a video the run wrote, OWN.
+async function probe(file, bins, kind = null) {
+  const { format, skip } = kind || tell(file);
   const whole = path.resolve(file);
-  const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", whole], { quiet: 60_000 });
+  const result = await run(bins.ffprobe, ["-v", "error", "-print_format", "json", "-show_format", "-show_streams", "-show_chapters", ...opening({ file: whole, format, skip })], { quiet: 60_000 });
   const { code, stdout, stderr } = result;
   if (code !== 0) {
+    // An ffprobe that has no such demuxer, as none before ffmpeg 9 has the
+    // one of an animated WebP.
+    if (/^Unknown input format/m.test(stderr)) throw new Error(`Cannot read ${file}: this ffmpeg cannot read a file of its kind: it has no ${format} demuxer${format === "webp_anim" ? ", as ffmpeg 9 has" : ""}. Turn it into an MP4 first`);
     if (!result.signal && /Invalid data found|could not find codec|moov atom not found/i.test(stderr)) throw new Error(`Cannot read ${file}: ffmpeg does not know it as a video, or it is cut short`);
     throw new Error(`Cannot read ${file}: ${whyFailed(result, "ffprobe")}`);
   }
@@ -322,12 +337,14 @@ async function probe(file, bins) {
   return {
     file: whole,
     name: file,
+    // Its kind and what comes before it, for opening().
+    format,
+    skip,
     // The stream to caption by its number in the file: a cover picture
     // stored as a video stream can come before it.
     index: video.index,
     // The stream's time base, which every frame's time is a whole number of.
     timeBase: tb && Number(tb[1]) > 0 && Number(tb[2]) > 0 ? `${tb[1]}:${tb[2]}` : "",
-    container: (info.format && info.format.format_name) || "",
     codec: video.codec_name || "",
     stored: { width: Number(video.width), height: Number(video.height) },
     width,
@@ -391,7 +408,7 @@ async function probe(file, bins) {
 // is where the last frame starts.
 async function readVideo(file, bins) {
   const v = await probe(file, bins);
-  const { video: own, ends } = await packetsOf(file, bins, v.index);
+  const { video: own, ends } = await packetsOf(v, bins);
   const notes = [];
   if (!own.times.length) {
     if (v.duration > 0) return { ...v, times: new Float64Array(0), picture: { start: 0, end: v.duration, last: 0 }, sound: 0, soundPast: false, notes };
@@ -460,9 +477,9 @@ function numbers() {
   };
 }
 
-// The packets of a video, read without decoding them, as ffmpeg shows and
-// plays them, a line of ffprobe's at a time, so a long video takes no more
-// than its frames' times: of the video stream `index`, the times of its
+// The packets of a video, probe()'s, read without decoding them, as ffmpeg
+// shows and plays them, a line of ffprobe's at a time, so a long video takes
+// no more than its frames' times: of its video stream, the times of its
 // packets, in seconds, how many it has with a time and without, and its
 // last packet's time and length, NaN where it gives none; of every other
 // stream, where its last packet ends. { video: { times, count, last: {
@@ -472,7 +489,7 @@ function numbers() {
 // the keyframe before the cut, at times before 0, and no player shows
 // them. A packet with no time to be shown at, as an AVI gives a B-frame's,
 // has the time it is decoded at, which ffmpeg gives that frame too.
-async function packetsOf(file, bins, index) {
+async function packetsOf(v, bins) {
   const times = numbers();
   let count = 0;
   let last = null;
@@ -483,29 +500,29 @@ async function packetsOf(file, bins, index) {
     const i = Number(stream);
     const t = Number.isFinite(parseFloat(pts)) ? parseFloat(pts) : parseFloat(dts);
     const length = parseFloat(dur);
-    if (i === index) count++;
+    if (i === v.index) count++;
     if (!Number.isFinite(t)) return;
-    if (i !== index) ends.set(i, Math.max(ends.has(i) ? ends.get(i) : -Infinity, t + (length > 0 ? length : 0)));
+    if (i !== v.index) ends.set(i, Math.max(ends.has(i) ? ends.get(i) : -Infinity, t + (length > 0 ? length : 0)));
     else {
       times.push(t);
       if (!last || t >= last.pts) last = { pts: t, dur: length };
     }
   });
-  const result = await run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", path.resolve(file)], { quiet: 120_000, onStdout: lines.onStdout });
+  const result = await run(bins.ffprobe, ["-v", "error", "-show_entries", "packet=stream_index,pts_time,dts_time,duration_time,flags", "-of", "csv=p=0", ...opening(v)], { quiet: 120_000, onStdout: lines.onStdout });
   lines.end();
-  if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(file)}: ${whyFailed(result, "ffprobe")}`);
+  if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
   return { video: { times: times.done(), count, last }, ends };
 }
 
-// Every frame's time in a video's first video stream, in order, read from
-// its packets without decoding them, a line at a time.
+// Every frame's time in the one video stream of a video the run wrote, in
+// order, read from its packets without decoding them, a line at a time.
 async function frameTimes(file, bins) {
   const times = numbers();
   const lines = byLine((line) => {
     const t = parseFloat(line);
     if (Number.isFinite(t)) times.push(t);
   });
-  const result = await run(bins.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", path.resolve(file)], { quiet: 120_000, onStdout: lines.onStdout });
+  const result = await run(bins.ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", ...opening({ file, ...OWN })], { quiet: 120_000, onStdout: lines.onStdout });
   lines.end();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(file)}: ${whyFailed(result, "ffprobe")}`);
   return times.done().sort();
@@ -1038,7 +1055,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   const deep = v.hdr && caps.tenBit;
   const level = hdrLevel(v);
   const dim = level < 1 ? `colorchannelmixer=rr=${level}:gg=${level}:bb=${level},` : "";
-  const inputs = [...color.input, "-i", v.file];
+  const inputs = [...color.input, ...opening(v)];
   // Tags the scaler converts with, before anything converts the picture.
   const retag = caps.setparams && color.retag ? `setparams=${color.retag}` : "";
   const first = `[0:${v.index}]${retag ? `${retag},` : ""}${fill ? fillChain(fill) : ""}${prepareChain(v, deep, color)}`;
@@ -1127,7 +1144,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   return { notes: sound.notes, tracks: sound.tracks, color, deep, level, frameTags: { retag: retag ? color.retag : "", untag } };
 }
 
-// One frame of a video at a time, scaled to `width`, as JPEG or PNG.
+// One frame of a video the run wrote, scaled to `width`, as JPEG or PNG.
 // -update 1 writes the name as it is: a % in it is not a frame number. A
 // frame whose path is long goes by its name from its folder (forFfmpeg),
 // so the run names both files by their whole paths: the captioned video
@@ -1137,10 +1154,10 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
 async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "" } = {}) {
   const steps = [...(retag ? [`setparams=${retag}`] : []), ...(width ? [`scale=${width}:-2:flags=lanczos`] : []), ...(untag ? [`setparams=${untag}`] : [])];
   const scale = steps.length ? ["-vf", steps.join(",")] : [];
-  const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", Math.max(0, t).toFixed(3), "-i", file, "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });
+  const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-y", "-loglevel", "error", "-ss", Math.max(0, t).toFixed(3), ...opening({ file, ...OWN }), "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });
   if (result.code !== 0) throw new Error(`ffmpeg could not take a frame at ${t.toFixed(2)} s: ${whyFailed(result)}`);
   if (!fs.existsSync(output)) throw new Error(`ffmpeg could not take a frame at ${t.toFixed(2)} s: it found none there`);
   return output;
 }
 
-module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, burn, frameAt, run, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
+module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, burn, frameAt, run, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };

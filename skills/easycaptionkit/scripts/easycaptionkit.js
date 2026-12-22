@@ -96,10 +96,13 @@ an earlier run.
 
 The video and the words are files on this machine, not addresses, so
 download them first, and --brand and --fonts take what easybrandkit and
-easyfontkit make from a site. Needs Node 22 or newer, ffmpeg 4.4 or newer
-and Chrome, Chromium, Edge or Brave. Set FFMPEG_PATH and CHROME_PATH to
-pick them, each as a whole path or a name on PATH, and FFPROBE_PATH for an
-ffprobe that is not next to ffmpeg or on PATH. Nothing leaves your machine.`;
+easyfontkit make from a site. The video is read as what it holds, whatever
+it is called: the README names the kinds, and any other is refused, as a
+playlist or another list of files is. Needs Node 22 or newer, ffmpeg 4.4 or
+newer and Chrome, Chromium, Edge or Brave. Set FFMPEG_PATH and CHROME_PATH
+to pick them, each as a whole path or a name on PATH, and FFPROBE_PATH for
+an ffprobe that is not next to ffmpeg or on PATH. Nothing leaves your
+machine.`;
 
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js). video and words are a

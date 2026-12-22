@@ -116,7 +116,7 @@ test("why ffmpeg failed: the line that names the filter or option, not the closi
 test("the encode is let go on while it prints nothing and writes its file, as +faststart writes a whole MP4 again after the last frame, and stopped when it neither prints nor writes", { skip: process.platform === "win32" && "needs a shell script for ffmpeg" }, async () => {
   const { burn } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const caps = { encoder: { name: "libx264", args: ["-c:v", "libx264"] }, colorNames: {}, setparams: true, fpsMode: true, aac: true, libass: true, overlay: true };
-  const video = { file: out("quiet-in.mp4"), index: 0, color: { range: "tv", space: "", transfer: "", primaries: "" }, hdr: false, sar: 1, width: 360, height: 640, out: { width: 360, height: 640 }, audio: [], timeBase: "1:15360", duration: 2 };
+  const video = { file: out("quiet-in.mp4"), format: "mov", skip: 0, index: 0, color: { range: "tv", space: "", transfer: "", primaries: "" }, hdr: false, sar: 1, width: 360, height: 640, out: { width: 360, height: 640 }, audio: [], timeBase: "1:15360", duration: 2 };
   // In ffmpeg's place: progress to the end, then silence of more than twice
   // the 3 s the encode is given here, writing or not. With 600 ms given, a
   // machine under load took longer to start one `sleep 0.1`, and the encode
