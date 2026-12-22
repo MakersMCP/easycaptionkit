@@ -28,7 +28,8 @@ const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 // none, a comment, HTML or an autolink, an entity, the brackets of a link
 // or an image, emphasis, strikethrough and a table's cell. Plain letters
 // open none, so a file whose names and words are escaped has the
-// structure of one with plain names.
+// structure of one with plain names. A &lt; and a &amp;, as the file writes a
+// < and the & of an entity in them, are that character and no more.
 // A list item's own text can start a block of its own, a heading, a list
 // or a quote, as "- 1. x" holds a list in the item.
 function blockOf(line) {
@@ -83,7 +84,7 @@ function structure(text) {
         i += tag[0].length;
         continue;
       }
-      const entity = /^&(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/.exec(rest);
+      const entity = /^&(?!lt;|amp;)(?:#\d{1,7}|#[xX][\da-fA-F]{1,6}|[A-Za-z][A-Za-z\d]{1,31});/.exec(rest);
       if (entity) {
         inline.push("entity");
         i += entity[0].length;
@@ -167,25 +168,40 @@ test("every name and word CAPTIONS.md shows is written as Markdown on one line: 
       const [a, b] = [render(plain), render(hostile)];
       assert.deepEqual(structure(b), structure(a), `${way}, ${kind}:\n${b}`);
       // The names are there, escaped.
-      assert.ok(b.includes("\\# n \\<!-- c --\\> \\[l\\](e.x) !\\[i\\](i.png) \\*e\\* \\_e\\_ \\*\\*b\\*\\* \\`t\\` \\~\\~s\\~\\~ \\&amp; \\| \\<b\\>x 1. y"), `${way}, ${kind}: a name escaped`);
+      assert.ok(b.includes("\\# n &lt;!-- c --\\> \\[l\\](e.x) !\\[i\\](i.png) \\*e\\* \\_e\\_ \\*\\*b\\*\\* \\`t\\` \\~\\~s\\~\\~ &amp;amp; \\| &lt;b\\>x 1. y"), `${way}, ${kind}: a name escaped`);
     }
   }
   // The words of a caption too, and a family, a license fact and an address.
   const md = captionsMarkdown(factsOf(true));
-  assert.ok(md.includes('"\\#start \\<!--c--\\> \\[l\\](e.x) !\\[i\\](i.png) \\*e\\* \\_e\\_ \\`t\\` \\~\\~s\\~\\~ \\&amp; \\| \\<b\\>x\\</b\\> 1. open the board"'), md);
-  assert.match(md, /^- Font: \\# f \\\[l\\\]\(e\.x\) !\\\[i\\\]\(i\.png\) \\\*e\\\* \\_e\\_ \\`t\\` \\~\\~s\\~\\~ \\&amp; \\\| 1\. z Brandface 700, from fonts\.css/m);
+  assert.ok(md.includes('"\\#start &lt;!--c--\\> \\[l\\](e.x) !\\[i\\](i.png) \\*e\\* \\_e\\_ \\`t\\` \\~\\~s\\~\\~ &amp;amp; \\| &lt;b\\>x&lt;/b\\> 1. open the board"'), md);
+  assert.match(md, /^- Font: \\# f \\\[l\\\]\(e\.x\) !\\\[i\\\]\(i\.png\) \\\*e\\\* \\_e\\_ \\`t\\` \\~\\~s\\~\\~ &amp;amp; \\\| 1\. z Brandface 700, from fonts\.css/m);
   assert.match(md, /^easyfontkit read .* \(<https:\/\/example\.com\/eula\/%23%20n%20%3C!--%20c%20--%3E%20%5Bl%5D\(e\.x\)%20!%5Bi%5D\(i\.png\)%20\*e\*%20_e_%20\*\*b\*\*%20%60t%60%20~~s~~%20%26amp%3B%20%7C%20%3Cb%3Ex%201\.%20y>\)\.$/m);
   // A note that starts with a name starts no heading of its own in its list item.
-  assert.match(md, /^- \\# n \\<!-- c/m);
+  assert.match(md, /^- \\# n &lt;!-- c/m);
   // Plain names, letters, digits and an underscore between two of them, read as they did.
   assert.ok(captionsMarkdown(factsOf(false)).includes("# Captions for v.mp4"));
   const { shown } = require("../skills/easycaptionkit/scripts/lib/text");
   assert.equal(shown("my_film_2.mp4"), "my_film_2.mp4");
 });
 
+// GitHub makes a link of a web address in words by itself, and takes a backslash
+// right after it for a part of the address: its own renderer made a picture of
+// "http://a.example/\\<img src=x\\>" on 2026-12-22, and none of what stands here.
+// Between angle brackets it takes a reference for its character.
+test("what follows a web address in a name, a license or a caption's words stays text in CAPTIONS.md as GitHub shows it, HTML too, and an address stays that address with a character reference in it, as the &copy; of ?a=1&copy;=2", () => {
+  const said = "http://a.example/<img src=http://b.example/p.png>";
+  const license = { family: "Inter", status: "commercial", name: `EULA ${said} &shy; & Co; &#173;`, url: "https://example.com/eula?a=1&copy;=2&#173;&#xAD;&b=3&c;d", maker: "Maker" };
+  const md = captionsMarkdown(factsOf(false, (F, N, base) => ({ look: { ...base.look, license }, reading: { ...base.reading, fast: [{ n: 1, start: 0.5, cps: 30, text: `see ${said}` }] }, notes: [`${said} is a name`] })));
+  assert.ok(md.includes("EULA http://a.example/&lt;img src=http://b.example/p.png\\> &amp;shy; & Co; &\\#173;"), md);
+  assert.ok(md.includes("(<https://example.com/eula?a=1&amp;copy;=2&amp;#173;&amp;#xAD;&b=3&amp;c;d>)"), md);
+  assert.ok(md.includes('"see http://a.example/&lt;img src=http://b.example/p.png\\>"'), md);
+  assert.match(md, /^- http:\/\/a\.example\/&lt;img src=http:\/\/b\.example\/p\.png\\> is a name/m);
+  assert.doesNotMatch(md, /<img|\\</);
+});
+
 test("the README says CAPTIONS.md writes names and words as Markdown on one line", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
-  assert.ok(readme.includes("CAPTIONS.md writes each name and word with a backslash before each character that would start Markdown of its own, a link, an image, emphasis, code, HTML, a comment, a heading, a list or a table's cell, so the file renders as the kit wrote it."));
+  assert.ok(readme.includes("CAPTIONS.md writes each name and word so that no character in it starts Markdown of its own, a link, an image, emphasis, code, HTML, a comment, a heading, a list or a table's cell: with a backslash before it, or as `&lt;` or `&amp;`, so the file renders as the kit wrote it."));
 });
 
 test("a run's CAPTIONS.md writes the names of its video, its words file, the font kit's family, file and license facts, a font asked for by name and launch-film's timeline, and the words of a fast caption, as Markdown on one line, so it has the structure of a run with plain names", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
@@ -230,7 +246,7 @@ test("a run's CAPTIONS.md writes the names of its video, its words file, the fon
   assert.ok(Object.keys(plain).length >= 2);
   for (const label of Object.keys(plain)) {
     assert.deepEqual(structure(hostile[label]), structure(plain[label]), `${label}:\n${hostile[label]}`);
-    assert.ok(hostile[label].includes("\\# n \\<!-- c --\\> \\[l\\](e.x)"), `${label}: the names, escaped`);
+    assert.ok(hostile[label].includes("\\# n &lt;!-- c --\\> \\[l\\](e.x)"), `${label}: the names, escaped`);
     // The words of the fast captions are text in a list item, and no more.
     const fast = hostile[label].split("\n").filter((line) => / a second: "/.test(line));
     assert.ok(fast.length >= 1, label);
@@ -238,7 +254,7 @@ test("a run's CAPTIONS.md writes the names of its video, its words file, the fon
   }
   const caption = hostile["a caption drawn by libass"] || hostile["a caption drawn by Chrome"];
   if (caption) {
-    assert.match(caption, /^- \\# n \\<!-- c --\\> .* clip\.timeline\.json, next to the video, (?:could not be read|is no launch-film timeline)/m);
-    assert.match(caption, /a second: "\\#start \\<!--c--\\>/);
+    assert.match(caption, /^- \\# n &lt;!-- c --\\> .* clip\.timeline\.json, next to the video, (?:could not be read|is no launch-film timeline)/m);
+    assert.match(caption, /a second: "\\#start &lt;!--c--\\>/);
   }
 });

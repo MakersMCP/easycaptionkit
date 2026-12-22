@@ -66,28 +66,34 @@ function installText(items) {
 // shown() writes it, with a backslash before each character that would
 // start Markdown of its own, a backslash, a backtick, the brackets of a
 // link or an image, the angle brackets of HTML, a comment or an address,
-// emphasis and strikethrough, a heading, a table's cell and an entity, an
+// emphasis and strikethrough, a heading and a table's cell, an
 // underscore but between two letters or digits, where it starts no
 // emphasis, and where the text starts, a hyphen, a plus or the dot or
-// bracket after a number, which would start a list. A video named with
+// bracket after a number, which would start a list. A < is written as &lt;
+// and the & of an entity as &amp;: right after a web address GitHub takes a
+// backslash for a part of the address, and the < then started HTML, such as
+// a picture from another site, up to 0.2.2. A video named with
 // <!-- hid the rest of CAPTIONS.md in any view that renders it, and a
 // name or a word could add a link, an image, a heading or a cell of its
 // own, as reframekit's md() and musicfit's FIT.md writer keep out. The
 // kit's own words hold none of these, so its sentences read as they did.
+const REFERENCES = { "<": "&lt;", "&": "&amp;" };
 const md = (text) =>
   shown(text)
-    .replace(/[\\`*[\]<>|#~&]/g, "\\$&")
+    .replace(/[\\`*[\]<>|#~]|&(?=[a-z][a-z0-9]*;)/gi, (c) => REFERENCES[c] || `\\${c}`)
     .replace(/(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\_")
     .replace(/^[-+]/, "\\$&")
     .replace(/^(\d+)([.)])/, "$1\\$2");
 
 // An address as CAPTIONS.md writes it: in angle brackets as the browser
 // writes it, so it is one link to that address and no more, or as md()
-// writes text where it is no web address or would end the brackets.
+// writes text where it is no web address or would end the brackets. Between
+// them a character reference, as the &copy; of ?a=1&copy;=2, is taken for its
+// character, so its & stands as &amp;.
 function mdAddress(raw) {
   try {
     const url = new URL(String(raw));
-    if (/^https?:$/.test(url.protocol) && !/[\s<>\p{Cc}]/u.test(url.href)) return `<${url.href}>`;
+    if (/^https?:$/.test(url.protocol) && !/[\s<>\p{Cc}]/u.test(url.href)) return `<${url.href.replace(/&(?=(?:[a-z][a-z0-9]*|#x?[0-9a-f]+);)/gi, "&amp;")}>`;
   } catch {
     // Not an address.
   }
