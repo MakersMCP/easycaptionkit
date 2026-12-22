@@ -1989,19 +1989,24 @@ test("the encode is let go on while it prints nothing and writes its file, as +f
   const { burn } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const caps = { encoder: { name: "libx264", args: ["-c:v", "libx264"] }, colorNames: {}, setparams: true, fpsMode: true, aac: true, libass: true, overlay: true };
   const video = { file: out("quiet-in.mp4"), index: 0, color: { range: "tv", space: "", transfer: "", primaries: "" }, hdr: false, sar: 1, width: 360, height: 640, out: { width: 360, height: 640 }, audio: [], timeBase: "1:15360", duration: 2 };
-  // In ffmpeg's place: progress to the end, then two seconds of silence, writing or not.
+  // In ffmpeg's place: progress to the end, then silence of more than twice
+  // the 3 s the encode is given here, writing or not. With 600 ms given, a
+  // machine under load took longer to start one `sleep 0.1`, and the encode
+  // that writes was stopped (2 of 5 runs at a load of 94 on 24 cores). The
+  // two progress lines come 1 s apart, as two that are read as one are one
+  // step of the progress (1 of 6 runs with 0.1 s between them).
   const fake = (name, write) => {
     const file = path.join(h.dir, "quiet-bin", name);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, `#!/bin/sh\nfor a in "$@"; do out="$a"; done\nprintf 'out_time_us=1000000\\nprogress=continue\\n'\nsleep 0.1\nprintf 'out_time_us=2000000\\nprogress=continue\\n'\ni=0\nwhile [ $i -lt 20 ]; do\n  ${write ? 'printf x >> "$out"' : ":"}\n  sleep 0.1\n  i=$((i + 1))\ndone\nprintf 'progress=end\\n'\nexit 0\n`, { mode: 0o755 });
+    fs.writeFileSync(file, `#!/bin/sh\nfor a in "$@"; do out="$a"; done\nprintf 'out_time_us=1000000\\nprogress=continue\\n'\nsleep 1\nprintf 'out_time_us=2000000\\nprogress=continue\\n'\ni=0\nwhile [ $i -lt 65 ]; do\n  ${write ? 'printf x >> "$out"' : ":"}\n  sleep 0.1\n  i=$((i + 1))\ndone\nprintf 'progress=end\\n'\nexit 0\n`, { mode: 0o755 });
     return file;
   };
   const shares = [];
-  const made = await burn({ bins: { ffmpeg: fake("writing", true) }, caps, video, output: out("quiet-out.mp4"), ass: out("quiet.ass"), onProgress: (share) => shares.push(share), quiet: 600 });
+  const made = await burn({ bins: { ffmpeg: fake("writing", true) }, caps, video, output: out("quiet-out.mp4"), ass: out("quiet.ass"), onProgress: (share) => shares.push(share), quiet: 3000 });
   assert.deepEqual(made.tracks, []);
   assert.deepEqual(shares, [0.5, 1]);
-  assert.equal(fs.statSync(out("quiet-out.mp4")).size, 20);
-  await assert.rejects(burn({ bins: { ffmpeg: fake("stuck", false) }, caps, video, output: out("quiet-stuck.mp4"), ass: out("quiet.ass"), quiet: 600 }), /^Error: stuck stopped answering for 1 s and was stopped$/);
+  assert.equal(fs.statSync(out("quiet-out.mp4")).size, 65);
+  await assert.rejects(burn({ bins: { ffmpeg: fake("stuck", false) }, caps, video, output: out("quiet-stuck.mp4"), ass: out("quiet.ass"), quiet: 3000 }), /^Error: stuck stopped answering for 3 s and was stopped$/);
 });
 
 test("a file written in the folder by one of the kit's names while the encode runs stays there, and the run's files go in a folder of their own",{ skip: (skip || (process.platform === "win32" && "needs a shell script for ffmpeg")) }, () => {
