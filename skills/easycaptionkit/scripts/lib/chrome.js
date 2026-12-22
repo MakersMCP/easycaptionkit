@@ -18,7 +18,7 @@ const path = require("node:path");
 const { spawn, spawnSync } = require("node:child_process");
 const programs = require("./programs");
 const { ofFile } = require("./given");
-const { othersRename, makeTemp, isMade, forgetTemp } = require("./temp");
+const { othersRename, makeTemp, isOurs, forgetTemp } = require("./temp");
 const { findProgram, wholePath } = require("./program");
 const { track, trackFolder, untrackFolder, removeFolder, kill, sleep } = require("./running");
 
@@ -72,7 +72,7 @@ const CHROME = {
     // run too, and stops none that Chrome answered.
     const remove = (dir) => {
       try {
-        removeFolder(dir, undefined, () => isMade(dir));
+        removeFolder(dir, undefined, () => isOurs(dir));
       } catch {
         // Left to a later run.
       }
@@ -278,8 +278,9 @@ const mine = (stat) => !process.getuid || stat.uid === process.getuid();
 // The Local State goes last, with the profile itself, once nothing else is
 // in it: the sweep knows a profile by it (clearOldProfiles()), and a run that
 // is killed as its profile goes, or that cannot remove a name in it, leaves
-// one the sweep takes. `still` says before each step whether the profile's
-// name is the run's profile's yet (temp.js isMade()).
+// one the sweep takes. `still` says before each step whether what has the
+// profile's name is the run's to remove: its profile, or a folder that a helper
+// of Chrome's made there again as it ended (temp.js isOurs()).
 function removeProfile(profile, socket = "", still = () => true) {
   if (!still()) return;
   const folder = socket || socketFolder(profile);
@@ -460,7 +461,7 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   // that nothing leads to.
   let socket = "";
   const remove = (dir) => {
-    removeProfile(dir, socket, () => isMade(dir));
+    removeProfile(dir, socket, () => isOurs(dir));
     forgetTemp(dir);
   };
   const profile = trackFolder(made, remove);

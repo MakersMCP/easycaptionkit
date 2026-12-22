@@ -370,6 +370,32 @@ test("a profile's links take away the folder of its own Chrome's socket alone: a
   assert.deepEqual(holds(tmp), ["com.google.Chrome.aB3xYz", path.join("com.google.Chrome.aB3xYz", "notes.txt")]);
 });
 
+test("a folder that a helper of Chrome makes again as it ends, at the name of the profile or of the folder Chrome was asked its version in, goes too, with what is in it", { skip }, () => {
+  const { chrome, folder, tmp } = standIn("made-again");
+  // The first time one of the two goes, it is there again with a file in it. The
+  // first is moved away, as a disk can give the next one the number of one that
+  // is gone.
+  const again = path.join(folder, "again.js");
+  fs.writeFileSync(again, `const fs = require("node:fs");
+const { rmSync } = fs;
+const seen = new Set();
+fs.rmSync = (at, options) => {
+  if (seen.has(at) || !/easycaptionkit-(?:ask|chrome)-\\w{6}(?:.[0-9a-f]{16})?$/.test(at)) return rmSync(at, options);
+  seen.add(at);
+  fs.renameSync(at, \`${path.join(folder, "gone")}-\${process.pid}-\${seen.size}\`);
+  fs.mkdirSync(at);
+  fs.writeFileSync(at + "/settings.dat", "");
+};
+process.on("exit", () => console.log(seen.size));
+`);
+  for (const mode of [0o1777, 0o755, 0o777]) {
+    fs.chmodSync(tmp, mode);
+    const r = spawnSync(process.execPath, ["--require", again, "-e", `require(${JSON.stringify(CHROME_JS)}).launch({ width: 320, height: 240 }).catch((err) => console.log(err.message));`], { encoding: "utf8", timeout: 60_000, env: { ...process.env, CHROME_PATH: chrome, TMPDIR: tmp } });
+    assert.equal(r.stdout, "Chrome stopped (exit 1)\n2\n", r.stderr);
+    assert.deepEqual(fs.readdirSync(tmp), [], mode.toString(8));
+  }
+});
+
 test("the sweep of what killed runs left takes a folder by a profile's name only with the file each profile has, an empty one, and the empty folder Chrome was asked its version in, and never goes where a planted profile's links lead", { skip }, () => {
   const { clearOldProfiles } = require(CHROME_JS);
   const root = path.join(h.dir, "sweep");
