@@ -57,8 +57,8 @@ const onWay = (dir, folder, paths = path) => (folder === paths.resolve(dir) ? "i
 // It is asked before each step that makes, moves or removes something in that
 // folder or around it. In 0.2.0 and before, a run went through any link, with
 // no --out given too, where a link had the name of the folder a run makes, and
-// up to 0.2.2 it went on behind a link that came to the name of the folder it
-// was started in.
+// up to 0.2.2 it went on in another folder, or behind a link to one, that came
+// to the name of the folder it was started in or of one on the way.
 const wayOut = (dir, files = []) => holdWay(dir, { kit: "easycaptionkit", files: files.filter(Boolean), homeOf });
 function sure(way, said) {
   const why = way.wrong();
