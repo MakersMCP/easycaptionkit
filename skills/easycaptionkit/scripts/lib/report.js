@@ -329,12 +329,12 @@ const runWith = (program) => code(`${program || NPX} --params-once <that file>`)
 const runsLine = (program) => `Each run given here is written as its parameters, a JSON object: write it to a new file and run ${runWith(program)} from the folder this run was started in, which reads that file and removes it once it takes the parameters, before any other work. The paths in it are given from that folder.`;
 const makeWith = (program) => `write it to a new file and run ${runWith(program)} from the folder this run was started in, as its paths are given from there`;
 
-// launch-film's check of the captioned video, as launch-film 0.4.2 takes
+// launch-film's check of the captioned video, as launch-film 0.4.3 takes
 // it: its parameters, which a reader writes to a new file, and npx with
 // that version, so the run is the one this release was made for (kit
 // lessons 9.2). The version is said here alone; SKILL.md and the README
 // give the same and no other, as a test holds.
-const LAUNCH_FILM = "launch-film@0.4.2";
+const LAUNCH_FILM = "launch-film@0.4.3";
 const checkLine = (film) => `launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: fromStart(film) })} to a new file and run ${code(`npx -y ${LAUNCH_FILM} --params-once <that file>`)} from the folder this run was started in.`;
 
 // The options of a run as its parameters, with `more` in their place: the
