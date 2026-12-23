@@ -216,6 +216,7 @@ Text from outside, the words and the names of files, folders and fonts, reaches 
 - [easyscreenshotkit](https://github.com/MakersMCP/easyscreenshotkit) records a demo video of a site, with the steps.json captions can follow.
 - [launch-film](https://github.com/MakersMCP/launch-film) turns a site into a short launch film, and its `check` measures any video.
 - [musicfit](https://github.com/MakersMCP/musicfit) fits a music track to a video cut and ducks it under a voice.
+- [easysfxkit](https://github.com/MakersMCP/easysfxkit) lays the sounds of clicks, keys and transitions on the moments of a finished demo video.
 
 ## License
 
