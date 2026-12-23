@@ -58,6 +58,8 @@ const CHROME = {
     return listed.filter(Boolean).map((file) => ({ file, name: "Chrome", where: "installed on this machine" }));
   },
   ask: process.platform !== "win32",
+  // A script CHROME_PATH names can leave a program running beside Chrome.
+  leaves: true,
   // Asked its version as it is started to draw (see browserEnv()).
   startIn: () => {
     let made;
@@ -590,6 +592,9 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     let wait = null;
     await Promise.race([told, new Promise((resolve) => (wait = setTimeout(resolve, 500)))]);
     clearTimeout(wait);
+    // Where this process was busy as the time ran out, what came in
+    // meanwhile is read before an immediate, but not before a timer.
+    await new Promise((resolve) => setImmediate(resolve));
     const why = whyStopped(stderr, temp);
     // SIGKILL is how the system stops a program when memory runs out, as
     // on a machine running many jobs, and such a program says nothing.
@@ -598,6 +603,10 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     for (const waiting of pending.values()) waiting.reject(dead);
     pending.clear();
     fall(dead);
+    // A program that a wrapper script left running beside Chrome holds the
+    // other ends of its pipes, and the run's process waited for that program
+    // to end before it did, the run over.
+    for (const pipe of [child.stderr, child.stdio[3], child.stdio[4]]) pipe.destroy();
   });
   child.on("error", (err) => {
     dead = refused(err);

@@ -574,6 +574,104 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
   assert.deepEqual(fs.readdirSync(tmp).filter((n) => n.startsWith("easycaptionkit-chrome-")), []);
 });
 
+// CHROME_PATH can name a script that starts Chrome and leaves another program running, which then holds the other ends
+// of Chrome's pipes. A run waited for that program each time: as Chrome was asked its version, and after its files were
+// in place and its summary printed, before its process ended.
+test("a run asks Chrome its version, draws and exits, or says why Chrome did not start and exits, though a program that Chrome's wrapper left running holds its pipes", { skip: skip || (process.platform === "win32" && "the wrapper is a shell script"), timeout: 400_000 }, async () => {
+  const folder = path.join(h.dir, "leftover");
+  fs.mkdirSync(folder);
+  const pids = path.join(folder, "pids");
+  const clip = h.video({ width: 360, height: 640, seconds: 1 });
+  const words = h.write("leftover.json", { words: h.evenWords("left") });
+  const wrapper = (name, then) => {
+    const file = path.join(folder, name);
+    fs.writeFileSync(file, `#!/bin/sh\nsleep 600 &\necho $! >> ${h.sq(pids)}\n${then}\n`, { mode: 0o755 });
+    return file;
+  };
+  const chrome = `exec ${h.sq(findChrome())} "$@"`;
+  // The run's end, or `held` where its JSON was out and its process still there 20 s later.
+  const run = (name, file) =>
+    new Promise((resolve) => {
+      const child = require("node:child_process").spawn(process.execPath, [h.CLI, clip, "--words", words, "--out", path.join(folder, name), "--json"], { env: { ...process.env, CHROME_PATH: file } });
+      let stdout = "";
+      let stderr = "";
+      let timer = null;
+      child.stdout.on("data", (d) => {
+        stdout += d;
+        if (timer || !/\n\}\n$/.test(stdout)) return;
+        timer = setTimeout(() => {
+          resolve({ stdout, stderr, held: true });
+          child.kill("SIGKILL");
+        }, 20_000);
+      });
+      child.stderr.on("data", (d) => (stderr += d));
+      child.on("close", (status) => {
+        clearTimeout(timer);
+        resolve({ status, stdout, stderr });
+      });
+    });
+  try {
+    const drawn = await run("drawn", wrapper("chrome", chrome));
+    assert.equal(drawn.held, undefined, `the run printed its JSON and had not exited 20 s later\n${drawn.stderr}`);
+    assert.equal(drawn.status, 0, drawn.stderr);
+    assert.ok(fs.existsSync(path.join(folder, "drawn", "captioned.mp4")));
+    // One that answers its version and stops before it draws, with what it said.
+    const stopped = await run("stopped", wrapper("chrome-stops", `[ "$1" = --version ] && ${chrome}\necho "no display to draw on" >&2\nexit 3`));
+    assert.equal(stopped.held, undefined, `the run said why it failed and had not exited 20 s later\n${stopped.stderr}`);
+    assert.equal(stopped.status, 1, stopped.stderr);
+    assert.match(stopped.stderr, /Chrome stopped \(exit 3\): no display to draw on/);
+    // The programs left behind are the wrapper's own, and still there: none was waited for.
+    const left = fs.readFileSync(pids, "utf8").split("\n").filter(Boolean).map(Number);
+    assert.ok(left.length >= 4, `${left.length} left`);
+    for (const pid of left) assert.doesNotThrow(() => process.kill(pid, 0), `${pid} ended`);
+  } finally {
+    for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").split("\n").filter(Boolean) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Ended already.
+      }
+    }
+  }
+});
+
+// What such a program says as Chrome stops is waited for half a second. The run is kept busy here from just after the
+// script's end until that is over, in an immediate, as the timers that fell due come before the pipes then.
+test("why Chrome stopped is told by what came in while the run was busy as its wait for Chrome's last words ended", { skip: process.platform === "win32" && "the stand-in is a shell script" }, () => {
+  const folder = path.join(h.dir, "last-words");
+  fs.mkdirSync(folder);
+  const [chrome, pid, gone, begun, told] = ["chrome", "pid", "gone", "begun", "told"].map((name) => path.join(folder, name));
+  fs.writeFileSync(chrome, `#!/bin/sh
+[ "$1" = --version ] && { echo "Google Chrome 999.0.0.0"; exit 0; }
+{ while [ ! -e ${h.sq(begun)} ]; do sleep 0.05; done; echo "no display to draw on" >&2; : > ${h.sq(told)}; exec sleep 600; } &
+echo $! > ${h.sq(pid)}
+: > ${h.sq(gone)}
+exit 3
+`, { mode: 0o755 });
+  const script = `const fs = require("node:fs");
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+require(${JSON.stringify(path.resolve(__dirname, "../skills/easycaptionkit/scripts/lib/chrome.js"))}).launch({ width: 320, height: 240 }).then(() => console.log("started"), (err) => console.log(err.message));
+const look = setInterval(() => {
+  if (!fs.existsSync(${JSON.stringify(gone)})) return;
+  clearInterval(look);
+  setTimeout(() => setImmediate(() => {
+    fs.writeFileSync(${JSON.stringify(begun)}, "");
+    for (const since = Date.now(); !fs.existsSync(${JSON.stringify(told)}) && Date.now() - since < 30_000; ) nap(20);
+    nap(700);
+  }), 200);
+}, 10);`;
+  try {
+    const r = spawnSync(process.execPath, ["-e", script], { encoding: "utf8", timeout: 60_000, env: { ...process.env, CHROME_PATH: chrome } });
+    assert.equal(r.stdout, "Chrome stopped (exit 3): no display to draw on\n", r.stderr);
+  } finally {
+    try {
+      process.kill(Number(fs.readFileSync(pid, "utf8")), "SIGKILL");
+    } catch {
+      // It was not started, or has ended.
+    }
+  }
+});
+
 test("a run stopped while the same Ctrl-C ends its ffmpeg first says it was stopped, as JSON on stdout too with --json, and ends by the signal", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "needs a shell script for ffmpeg") }, async function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const video = blackVideo("black-group-int.mp4", { width: 360, height: 640, seconds: 2 });

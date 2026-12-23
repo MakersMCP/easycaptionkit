@@ -49,6 +49,10 @@ const worded = (err) => known(err)[1] || err.code || String(err.message || err);
 // seconds to say its version.
 const LIMIT = 120_000;
 
+// How long after a program ended what it printed is still waited for, in
+// milliseconds, where one it left running holds its output (see ask()).
+const LEFT_OPEN = 1_000;
+
 // ─── where a program is ───────────────────────────────────────────────────
 
 // A file this user may run, as a shell takes one: a file, not a folder,
@@ -194,14 +198,21 @@ function barred(file) {
 // where given, are the environment and the folder it starts with; the
 // environment is otherwise the run's, with PATH's absolute folders alone
 // on PATH (program.js wholePath), as every program a run starts is handed.
-function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = undefined } = {}) {
+// With `leaves`, for a program that can end and leave another running that
+// holds its output, as a script that starts Chrome can, what it printed is
+// taken once it has ended, and the one it left is not waited for.
+function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = undefined, leaves = false } = {}) {
   return new Promise((resolve) => {
     let child;
+    // Its pipes, which keep this process going for as long as they are open.
+    const letGo = () => {
+      for (const pipe of [child.stdout, child.stderr]) if (pipe) pipe.destroy();
+    };
     // Ends it, and its pipes with it: one that hands its output on to a
     // program that goes on running may never close them.
     const stop = () => {
       kill(child);
-      for (const pipe of [child.stdout, child.stderr]) if (pipe) pipe.destroy();
+      letGo();
     };
     try {
       child = track(spawn(file, args, { stdio: ["ignore", "pipe", "pipe"], env: env || wholePath(process.env), ...(cwd ? { cwd } : {}) }), stop);
@@ -236,7 +247,20 @@ function ask(file, args, { limit = LIMIT, cap = 1 << 20, env = undefined, cwd = 
       stop();
       end({ late: true });
     }, limit);
-    child.on("close", (code, signal) => end({ code, signal, stdout: Buffer.concat(said.stdout).toString("utf8"), stderr: Buffer.concat(said.stderr).toString("utf8") }));
+    const told = (code, signal) => end({ code, signal, stdout: Buffer.concat(said.stdout).toString("utf8"), stderr: Buffer.concat(said.stderr).toString("utf8") });
+    child.on("close", told);
+    if (!leaves) return;
+    child.on("exit", (code, signal) => {
+      if (done) return;
+      clearTimeout(timer);
+      const taken = () => {
+        letGo();
+        told(code, signal);
+      };
+      // Where this process was busy as the time ran out, what came in
+      // meanwhile is read before an immediate, but not before a timer.
+      timer = setTimeout(() => setImmediate(taken), LEFT_OPEN);
+    });
   });
 }
 
@@ -349,7 +373,7 @@ function startFailure(file, err, name = path.basename(file)) {
 // ─── finding a program and asking it ──────────────────────────────────────
 
 // A program a run looks for, as ffmpeg.js and chrome.js give it: { name,
-// variable, args, answers, names, first, known, ask, none, advice }.
+// variable, args, answers, names, first, known, ask, leaves, none, advice }.
 // `name` is what messages call it, `variable` the one that names it,
 // `args` what asks its version and `answers(stdout)` whether what it
 // printed then answers as it does, after it exited with 0. `names` are its
@@ -359,7 +383,8 @@ function startFailure(file, err, name = path.basename(file)) {
 // has nothing by its names, as package managers put it there for an agent
 // or an app whose PATH is short. With `ask` false, a program is taken once
 // nothing is in the way of running it, as Chrome on Windows, which prints
-// no version. `none` is the message when there is none, and `advice` the
+// no version. With `leaves`, one it left running is not waited for (see
+// ask()). `none` is the message when there is none, and `advice` the
 // sentence that ends one about a program the run cannot use: `variable`
 // for one the variable names, `next` for ffprobe next to ffmpeg, `found`
 // for the others, and `late` for one that gave no answer in time.
@@ -401,7 +426,7 @@ async function walk(spec, places, limit, { alone = false } = {}) {
       const start = spec.startIn ? spec.startIn() : null;
       let r;
       try {
-        r = await ask(place.file, spec.args, { limit, cap: 1 << 16, ...(start ? { env: start.env, cwd: start.cwd } : {}) });
+        r = await ask(place.file, spec.args, { limit, cap: 1 << 16, leaves: spec.leaves, ...(start ? { env: start.env, cwd: start.cwd } : {}) });
       } finally {
         if (start) start.done();
       }

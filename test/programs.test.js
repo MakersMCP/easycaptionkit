@@ -442,6 +442,52 @@ test("an ffmpeg, ffprobe or Chrome that gives no answer in time when asked its v
   }
 });
 
+// A script in Chrome's place can end and leave a program running that holds its output: what the script said is its
+// answer, a second after it ended. The run waited for the program left behind, and after 120 s said the script had
+// given no answer.
+test("a script in Chrome's place that answered its version and left another program running with its output open is taken by its answer, though the run is busy as that second ends, and one that said nothing is told as such, not as late", { skip: !posix && "the stand-ins are shell scripts" }, async () => {
+  const { CHROME } = require("../skills/easycaptionkit/scripts/lib/chrome");
+  const folder = path.join(dir, "leaves");
+  fs.mkdirSync(folder);
+  const pids = path.join(folder, "pids");
+  const standIn = (name, left, said) => {
+    const file = path.join(folder, name);
+    fs.writeFileSync(file, `#!/bin/sh\n${left} &\necho $! >> ${sq(pids)}\n${said}\n`, { mode: 0o755 });
+    return file;
+  };
+  const saved = process.env.CHROME_PATH;
+  const ask = async (file) => {
+    process.env.CHROME_PATH = file;
+    const began = Date.now();
+    const r = await programs.find(CHROME, 60_000).catch((err) => ({ why: err.why || err.message }));
+    return { ...r, took: Date.now() - began };
+  };
+  try {
+    const answers = standIn("answers", "sleep 600", 'echo "Google Chrome 999.0.0.0"');
+    const taken = await ask(answers);
+    assert.equal(taken.stdout, "Google Chrome 999.0.0.0\n", taken.why);
+    assert.ok(taken.took < 30_000, `${taken.took} ms`);
+    const silent = standIn("silent", "sleep 600", "exit 0");
+    assert.equal((await ask(silent)).why, `CHROME_PATH points to ${silent}, which did not run as Chrome: it printed nothing and exited with 0`);
+    // What it said by the end of that second is read, however long this process was busy meanwhile.
+    // Busy in an immediate, as the timers that fell due come before the pipes then.
+    const busy = setTimeout(() => setImmediate(() => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2_000)), 600);
+    const late = await ask(standIn("says-later", '{ sleep 0.8; echo "Google Chrome 998.0.0.0"; exec sleep 600; }', "exit 0"));
+    clearTimeout(busy);
+    assert.equal(late.stdout, "Google Chrome 998.0.0.0\n", late.why);
+  } finally {
+    if (saved === undefined) delete process.env.CHROME_PATH;
+    else process.env.CHROME_PATH = saved;
+    for (const pid of fs.existsSync(pids) ? fs.readFileSync(pids, "utf8").split("\n").filter(Boolean) : []) {
+      try {
+        process.kill(Number(pid), "SIGKILL");
+      } catch {
+        // Ended already.
+      }
+    }
+  }
+});
+
 // A run asks Chrome its version while it asks ffmpeg: one that ffmpeg stopped
 // went on to the end of Chrome's answer, 120 s at most.
 test("a run that an ffmpeg stops waits for no answer of a slow Chrome, and leaves none running and no folder of the asking", { skip: !posix && "the stand-ins are shell scripts" }, () => {
