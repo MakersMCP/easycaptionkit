@@ -902,6 +902,30 @@ test("a work folder another user's killed run left, which this user may not remo
     return true;
   });
   assert.deepEqual(all(out), was);
+  // Killed a moment later, as its new files went in: the folder has the names
+  // again, and what to do with the earlier ones is for that user to say.
+  put(out, { "captions.srt": "new" });
+  const later = all(out);
+  const only = /^`\S+of-another\/\.easycaptionkit-work-999999999-deadbeef\/\.before` holds the earlier captions\.srt that another user's run, which was killed, had moved out of the way, and \S+of-another has a file by that name again\. Only they may move it and remove `\S+of-another\/\.easycaptionkit-work-999999999-deadbeef`: ask them for that, or pick another --out$/;
+  const own = /^`\S+of-another\/\.easycaptionkit-work-999999999-deadbeef\/\.before` holds the earlier captions\.srt that a run could not put back, and \S+of-another has a file by that name again\. Move it where you want it, remove `\S+of-another\/\.easycaptionkit-work-999999999-deadbeef` and run again$/;
+  const says = (words) => assert.throws(() => recover(out, out), (err) => {
+    assert.match(err.message, words);
+    return true;
+  });
+  // Both folders have to let this user write for the steps it is given.
+  for (const [mode, inner, words] of [[0o555, 0o555, only], [0o755, 0o555, only], [0o555, 0o755, only], [0o755, 0o755, own]]) {
+    fs.chmodSync(work, 0o755);
+    fs.chmodSync(before, inner);
+    fs.chmodSync(work, mode);
+    says(words);
+  }
+  process.getuid = getuid;
+  fs.chmodSync(before, 0o555);
+  says(own);
+  process.getuid = () => getuid() + 1;
+  assert.deepEqual(all(out), later);
+  fs.rmSync(path.join(out, "captions.srt"));
+  fs.chmodSync(work, 0o555);
   fs.chmodSync(before, 0o755);
   const left = new RegExp(`^Another user's run that was killed left its work folder ${path.basename(work)} in \\S+of-another\\. It stays there, as only they may remove it, and their next run into the folder does\\.$`);
   const said = recover(out, out);

@@ -10,7 +10,9 @@ const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { tell, TABLE, READS } = require("../skills/easycaptionkit/scripts/lib/media");
-const { ready, readVideo } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+const { ROWS } = require("../skills/easycaptionkit/scripts/lib/kinds");
+const { keepGiven, forgetGiven } = require("../skills/easycaptionkit/scripts/lib/given");
+const { ready, readVideo, probe, packetsOf: timesOf } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { dir, hasFfmpeg, ffmpeg, video, write, evenWords, run, sq } = require("./helpers");
 
@@ -184,6 +186,26 @@ test("each format of the table is told by the file's own first bytes, also behin
     fs.writeFileSync(file, body);
     assert.throws(() => tell(file), none(file), `other ${i}: ${body.subarray(0, 8).toString("hex")}`);
   }
+});
+
+// What the kinds the shared table has and this kit does not read start with.
+const UNREAD = {
+  svg: latin("<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>"),
+  ico: Buffer.concat([Buffer.from([0, 0, 1, 0, 1, 0, 16, 16, 0, 0, 1, 0, 32, 0, 0x68, 4, 0, 0, 22, 0, 0, 0]), Buffer.alloc(1128)]),
+};
+
+test("a kind of file the shared table has and this kit does not read, a drawing or an icon, is told as none, and nothing opens it", { skip: standIns }, () => {
+  assert.deepEqual(ROWS.filter((row) => !TABLE.includes(row)).map(({ id }) => id).sort(), Object.keys(UNREAD).sort());
+  const { env, starts } = logged();
+  for (const [id, body] of Object.entries(UNREAD)) {
+    const file = at(`${id} named.mp4`);
+    fs.writeFileSync(file, body);
+    assert.throws(() => tell(file), none(file), id);
+    const r = subtitles(file, "unread", { env });
+    assert.equal(r.status, 1, id);
+    assert.equal(r.stderr, `easycaptionkit: ${none(file).message}\n`);
+  }
+  assert.ok(!starts().flat().some((word) => word.includes(" named.mp4")), "given to ffprobe or ffmpeg");
 });
 
 test("a stream whose own start lies after other bytes, as far in as ffmpeg looks for it, is told as one, as a recording begun in its middle is, and so is a DV or an MPEG video that starts inside a frame, and a list of files whose lines stand as far apart as the packets of an MPEG-TS as a list", () => {
@@ -484,7 +506,7 @@ test("a playlist, a manifest or any other list of files, whatever it is called a
   for (const name of ["talk.mp4", other]) assert.ok(!given.some((word) => word.includes(name)), `${name} was given to ffprobe or ffmpeg`);
 });
 
-test("a list of files put in the video's place after the first look at it is read as the kind the video was told as, by ffprobe and by the ffmpeg that writes captioned.mp4, so neither reads what it names, and the refusal says that the file changed", { skip: standIns }, () => {
+test("a list of files put in the video's place after the first look at it is read as the kind the video was told as, by ffprobe and by the ffmpeg that writes captioned.mp4, so neither reads what it names, and the refusal says that the file changed", { skip: standIns }, async () => {
   const folder = at("swapped");
   fs.mkdirSync(folder);
   ffmpeg(["-i", video({ width: 320, height: 240, seconds: 2 }), "-c", "copy", "-f", "mpegts", path.join(folder, "another-film.ts")]);
@@ -505,6 +527,26 @@ test("a list of files put in the video's place after the first look at it is rea
   assert.equal(probed.status, 1, probed.stdout);
   assert.equal(probed.stderr, changed);
   failed();
+  // And by the ffprobe that reads its frames' times.
+  const times = "packet=stream_index,pts_time,dts_time,duration_time,flags";
+  fs.copyFileSync(video({ width: 320, height: 240, seconds: 1 }), film);
+  const read = subtitles(film, "swapped-times", { env: logged({ on: times, first: swap("ffprobe") }).env });
+  assert.equal(read.status, 1, read.stdout);
+  assert.equal(read.stderr, changed);
+  failed();
+  // One put there before that ffprobe starts is given to none.
+  fs.copyFileSync(video({ width: 320, height: 240, seconds: 1 }), film);
+  const { env, starts } = logged();
+  const bins = { ffprobe: env.FFPROBE_PATH };
+  keepGiven(film);
+  try {
+    const v = await probe(film, bins);
+    fs.copyFileSync(list, film);
+    await assert.rejects(timesOf(v, bins), { message: changed.slice("easycaptionkit: ".length, -1) });
+  } finally {
+    forgetGiven();
+  }
+  assert.ok(starts().length > 0 && !starts().flat().includes(times), "no ffprobe is started on the list");
   if (!libass) return;
   fs.copyFileSync(video({ width: 320, height: 240, seconds: 1 }), film);
   const burned = caption(film, "swapped-burn", { env: logged({ on: "-progress", first: swap("ffmpeg") }).env });

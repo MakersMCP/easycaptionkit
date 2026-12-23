@@ -617,6 +617,16 @@ function recover(dir, given, way = wayOut(given)) {
   }
 }
 
+// Whether this user may put a file in a folder held, and take one out.
+function mayWrite(folder) {
+  try {
+    fs.accessSync(inside(folder), fs.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function recoverWork(dir, given, work, way) {
   const notes = [];
   if (!isFolder(work)) return notes;
@@ -645,10 +655,17 @@ function recoverWork(dir, given, work, way) {
     } catch {
       // Nothing was kept.
     }
+    // Whether the folder is another user's, and whether the system refused a
+    // step there as it is.
+    const anothers = () => Boolean(process.getuid) && fs.statSync(inside(work)).uid !== process.getuid();
+    const theirs = (err) => ["EACCES", "EPERM"].includes(err.code) && anothers();
     const taken = kept.filter((file) => fs.lstatSync(wayTo(path.join(dir, file)), { throwIfNoEntry: false }));
-    if (taken.length) throw new Error(`${code(fromStart(before))} holds the earlier ${list(taken)} that a run could not put back, and ${named(given)} has ${taken.length === 1 ? "a file by that name" : "files by those names"} again. Move ${taken.length === 1 ? "it" : "them"} where you want ${taken.length === 1 ? "it" : "them"}, remove ${code(fromStart(work))} and run again`);
-    // Whether the system refused a step there as the folder is another user's.
-    const theirs = (err) => ["EACCES", "EPERM"].includes(err.code) && Boolean(process.getuid) && fs.statSync(inside(work)).uid !== process.getuid();
+    if (taken.length) {
+      const [again, them] = taken.length === 1 ? ["a file by that name again", "it"] : ["files by those names again", "them"];
+      const held = `${code(fromStart(before))} holds the earlier ${list(taken)} that`;
+      if (anothers() && !(mayWrite(before) && mayWrite(work))) throw new Error(`${held} another user's run, which was killed, had moved out of the way, and ${named(given)} has ${again}. Only they may move ${them} and remove ${code(fromStart(work))}: ask them for that, or pick another --out`);
+      throw new Error(`${held} a run could not put back, and ${named(given)} has ${again}. Move ${them} where you want ${them}, remove ${code(fromStart(work))} and run again`);
+    }
     for (const file of kept) {
       sure(way, cannot(given));
       try {
