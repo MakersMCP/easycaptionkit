@@ -8,9 +8,10 @@
 // fonts' families in brand.json, fonts.css and fonts.json, the font asked
 // for by name and the words themselves. While they run, /proc is read every
 // 50 ms, and a preload notes every program the kit starts, which sees what
-// 50 ms misses, as fc-match: no process holds the canary in its command
-// line or its environment but as part of an absolute path given to ffmpeg
-// or ffprobe, the one place the owner's rule I3 lets a local run's own
+// 50 ms misses, as fc-match, and strace, where it is here, every program
+// Chrome starts or tries to start: no process holds the canary in its
+// command line or its environment but as part of an absolute path given to
+// ffmpeg or ffprobe, the one place the owner's rule I3 lets a local run's own
 // file names go; Chrome's profile folder, which stands on Chrome's command
 // line, is under TMPDIR, which holds no canary. A --params-once file is
 // gone before the first program starts, and the files the runs write hold
@@ -21,12 +22,37 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { spawn } = require("node:child_process");
+const { spawn, spawnSync } = require("node:child_process");
 const h = require("./helpers");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 
 const skip = (process.platform !== "linux" && "reads /proc") || (!h.hasFfmpeg && "needs ffmpeg") || (!findChrome() && "needs Chrome");
 const PRELOAD = path.join(__dirname, "fixtures", "canary-spawns.js");
+
+// Where strace may follow a program and every program it starts, as Linux
+// lets a process trace its own children, stopping it at its starts of programs
+// alone (--seccomp-bpf, strace 5.3), not at each call of the system: "", else
+// why not.
+function noStrace() {
+  const probe = spawnSync("strace", ["-f", "--seccomp-bpf", "-qq", "-e", "trace=execve", "-o", "/dev/null", "--", "true"], { encoding: "utf8", timeout: 30_000 });
+  return probe.status === 0 ? "" : `no strace that may follow a program here: ${String(probe.stderr || probe.error).trim()}`;
+}
+
+// Chrome under strace, through a script CHROME_PATH names, which writes a file
+// for each process, `log` and its pid, so no line of one is cut by another's.
+// Chrome alone, as strace slows the encodes down, and ffmpeg, ffprobe, fc-match
+// and fc-list start no program.
+function tracedChrome(log) {
+  const wrapper = `${log}-chrome`;
+  fs.writeFileSync(wrapper, `#!/bin/sh\nexec strace -f -ff --seccomp-bpf -qq -s 65536 -e trace=execve,execveat -e signal=none -o ${h.sq(log)} -- ${h.sq(findChrome())} "$@"\n`, { mode: 0o755 });
+  return wrapper;
+}
+const execsOf = (log) =>
+  fs
+    .readdirSync(path.dirname(log))
+    .filter((name) => name.startsWith(`${path.basename(log)}.`))
+    .flatMap((name) => fs.readFileSync(path.join(path.dirname(log), name), "utf8").split("\n"))
+    .filter((line) => line.startsWith("exec"));
 
 // Every 50 ms, each process this user may read: the canary in its command
 // line or its environment, other than as part of an absolute path given to
@@ -127,7 +153,12 @@ test("the canary of I9: captioning with Chrome and with libass, subtitles with a
   fs.writeFileSync(path.join(h.dir, "canary-words.txt"), canary);
   const spawns = path.join(h.dir, "canary-spawns.log");
   fs.writeFileSync(spawns, "");
-  const env = (watched = "") => ({ ...h.onPath(), CANARY_WORDS: path.join(h.dir, "canary-words.txt"), CANARY_SPAWNS: spawns, ...(watched ? { SPAWNED_WATCH: watched } : {}) });
+  // Chrome under strace where it can be, which sees every program Chrome starts or tries to.
+  const untraced = noStrace();
+  if (untraced) t.diagnostic(`${untraced}: the programs Chrome starts are seen through /proc alone`);
+  const log = path.join(h.dir, "canary-strace");
+  const traced = untraced ? {} : { CHROME_PATH: tracedChrome(log) };
+  const env = (watched = "") => ({ ...h.onPath(), ...traced, CANARY_WORDS: path.join(h.dir, "canary-words.txt"), CANARY_SPAWNS: spawns, ...(watched ? { SPAWNED_WATCH: watched } : {}) });
   const job = (name, object) => {
     const file = path.join(h.dir, `canary-${name}.json`);
     fs.writeFileSync(file, JSON.stringify(object));
@@ -180,6 +211,13 @@ test("the canary of I9: captioning with Chrome and with libass, subtitles with a
   assert.ok(started.some((p) => /chrom/i.test(p.program)), "Chrome started");
   assert.deepEqual(started.filter((p) => p.argv || p.env), []);
   assert.deepEqual(started.filter((p) => p.watched === true), []);
+  // Nor did any that Chrome started or tried to start, and strace saw Chrome's own start and those of its helpers.
+  if (!untraced) {
+    const execs = execsOf(log);
+    t.diagnostic(`strace: ${execs.length} starts by Chrome and its helpers`);
+    assert.deepEqual(execs.filter((line) => line.includes(canary)).map((line) => line.replaceAll(canary, "<canary>")), []);
+    for (const own of ['"--user-data-dir=', '"--type=']) assert.ok(execs.some((line) => line.includes(own)), `strace saw no start with ${own}`);
+  }
   // The runs write the canary, in UTF-8 or UTF-16, only where they write the user's text, the names and the words:
   // the reports and the subtitle files of their own folders, and the timeline copied as it was.
   const text = new Set(["CAPTIONS.md", "captions.json", "words.json", "captions.srt", "captions.vtt", "captions.ass"]);
