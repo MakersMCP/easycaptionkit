@@ -2099,6 +2099,33 @@ test("a folder by a work folder's name whose owner.json is a named pipe, a link 
   assert.deepEqual(JSON.parse(fs.readFileSync(elsewhere, "utf8")), live);
 });
 
+// A process that has ended and that nobody took up, so its number still
+// answers, as in many a container: what the shell turns into never asks for
+// the child it started. Beside it one that runs.
+async function untaken(t) {
+  const keeper = require("node:child_process").spawn("/bin/sh", ["-c", "sleep 0 & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+  t.after(() => keeper.kill("SIGKILL"));
+  const pid = Number(await new Promise((resolve) => keeper.stdout.once("data", resolve)));
+  const state = () => /\) (\S)/.exec(fs.readFileSync(`/proc/${pid}/stat`, "latin1"))[1];
+  for (const began = Date.now(); state() !== "Z"; await new Promise((resolve) => setTimeout(resolve, 5))) assert.ok(Date.now() - began < 40_000, `the child is ${state()}`);
+  process.kill(pid, 0);
+  return { ended: pid, runs: keeper.pid };
+}
+
+test("a run that was killed is over where no process takes it up, though its number still answers: the next run goes on, and what it left goes", { skip: process.platform !== "linux" && "reads /proc", timeout: 60_000 }, async (t) => {
+  const { ended, runs } = await untaken(t);
+  const words = write("cli-untaken-words.json", { words: evenWords("one two three") });
+  const folder = path.join(dir, "untaken");
+  const work = path.join(folder, ".easycaptionkit-work-1-0000dddd");
+  for (const [pid, status] of [[runs, 1], [ended, 0]]) {
+    fs.mkdirSync(work, { recursive: true });
+    fs.writeFileSync(path.join(work, "owner.json"), JSON.stringify({ pid, host: require("node:os").hostname(), started: new Date().toISOString() }));
+    const r = run(["subtitles", words, "--out", folder]);
+    assert.equal(r.status, status, r.stderr);
+    assert.equal(fs.existsSync(work), status === 1);
+  }
+});
+
 test("a run into a folder another run is writing to stops; a work folder a stopped run left goes", () => {
   const os = require("node:os");
   const words = write("cli-live-words.json", { words: evenWords("one two three") });
