@@ -124,7 +124,7 @@ test("a profile that cannot be given its Local State, as on a full disk, starts 
 // Chrome makes a socket in its temporary folder, whose path takes 107 bytes
 // on Linux, and starts in its profile, not in the folder the run was started
 // in, from which a relative TMPDIR, TMP or TEMP names one.
-test("Chrome on Linux is told its profile as its temporary folder where its socket has room there, else the run's temporary folder, else the folder it starts in, and elsewhere the run's, or a short one", { skip }, () => {
+test("Chrome on Linux is told its profile as its temporary folder, by its path where its socket has room there and else as the folder it starts in, and elsewhere the run's, or a short one", { skip }, () => {
   const { chromeTemp } = require(CHROME_JS);
   const { statSync } = fs;
   const saved = process.env.TMPDIR;
@@ -136,15 +136,14 @@ test("Chrome on Linux is told its profile as its temporary folder where its sock
   try {
     for (const bytes of [54, 55]) assert.equal(Buffer.byteLength(of(bytes)), bytes);
     assert.equal(told("/t", of(54)), of(54));
-    assert.equal(told("/t", of(55)), "/t");
-    assert.equal(told(of(54), of(83)), of(54));
-    assert.equal(told(of(55), of(84)), ".");
+    // Never the run's own temporary folder, whatever room is there: see the Chrome that is killed in render-runs.test.js.
+    assert.equal(told("/t", of(55)), ".");
+    assert.equal(told(of(54), of(83)), ".");
     assert.equal(told(`/${"x".repeat(59)}`, "/unread", "darwin"), `/${"x".repeat(59)}`);
     assert.equal(told(`/${"x".repeat(60)}`, "/unread", "darwin"), "/tmp");
     // Never one where others may give the folder it makes there another name: "/t", as one others may write in.
     fs.statSync = (at, ...rest) => (at === "/t" ? { uid: process.getuid(), mode: 0o40777 } : statSync(at, ...rest));
     assert.equal(told("/t", of(54)), of(54));
-    assert.equal(told("/t", of(55)), ".");
     assert.equal(told("/t", "/unread", "darwin"), "/tmp");
   } finally {
     fs.statSync = statSync;
@@ -271,6 +270,45 @@ test("the README names the three holds where it speaks of the browser, says what
 test("Chrome is started with WebRTC kept to the proxy, which sends no UDP of its own", { skip }, async () => {
   const { args } = await started("webrtc-chrome");
   assert.deepEqual(args.filter((a) => a.startsWith("--webrtc-")), ["--webrtc-ip-handling-policy=disable_non_proxied_udp"]);
+});
+
+test("Chrome draws letters with no color at their edges, whatever this desktop asks of its programs", { skip }, async () => {
+  const { args } = await started("letters-chrome");
+  for (const flag of ["--force-color-profile=srgb", "--font-render-hinting=none", "--disable-lcd-text"]) assert.ok(args.includes(flag), flag);
+});
+
+// A picture comes over the pipe as one message in pieces of 64 KB. All that had come was copied for each piece, some
+// gigabytes for a message of 10 MB, so what is copied is counted here.
+test("Chrome's messages are read by their zero bytes however they are cut, and a large one is put together once", () => {
+  const { pipeReader } = require(CHROME_JS);
+  const read = (bytes, sizes) => {
+    const got = [];
+    const take = pipeReader((message) => got.push(message.toString("utf8")));
+    for (let at = 0, i = 0; at < bytes.length; i++) take(bytes.subarray(at, (at += sizes[i % sizes.length])));
+    return got;
+  };
+  const messages = ['{"id":1}', '{"text":"é\u2028日本"}', "x".repeat(300), "{}"];
+  const bytes = Buffer.from(messages.map((message) => `${message}\0`).join(""));
+  for (const sizes of [[1], [2, 3], [7], [100], [bytes.length]]) assert.deepEqual(read(bytes, sizes), messages, String(sizes));
+  // One that has no end yet is not given.
+  assert.deepEqual(read(Buffer.concat([bytes, Buffer.from("{")]), [5]), messages);
+  const { concat } = Buffer;
+  const large = Buffer.alloc(10 * 1024 * 1024, 0x61);
+  large[large.length - 1] = 0;
+  let copied = 0;
+  Buffer.concat = (...args) => {
+    const whole = concat.apply(Buffer, args);
+    copied += whole.length;
+    return whole;
+  };
+  let got;
+  try {
+    got = read(large, [65536]);
+  } finally {
+    Buffer.concat = concat;
+  }
+  assert.deepEqual(got.map((message) => message.length), [large.length - 1]);
+  assert.ok(copied <= large.length, `${copied} bytes were copied for a message of ${large.length}`);
 });
 
 // A disk that gives every folder the same mode, as an NTFS one on Linux, gives

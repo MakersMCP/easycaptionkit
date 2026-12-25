@@ -9,7 +9,7 @@ const test = require("node:test");
 const { buildCues, layout, states, readingSpeed, badBreak } = require("../skills/easycaptionkit/scripts/lib/cues");
 const { srt, vtt, ass, assColor, assTag } = require("../skills/easycaptionkit/scripts/lib/subtitles");
 const { readWords } = require("../skills/easycaptionkit/scripts/lib/words");
-const { width, join, spaced } = require("../skills/easycaptionkit/scripts/lib/text");
+const { width, join, spaced, endsSentence, endsClause } = require("../skills/easycaptionkit/scripts/lib/text");
 const { captionLayout } = require("../skills/easycaptionkit/scripts/lib/places");
 const { write } = require("./helpers");
 
@@ -59,6 +59,18 @@ test("cues end where sentences end and where the speaker pauses, within the limi
   // The cue after the pause starts after it.
   const after = cues.find((c) => c.first === 9);
   assert.ok(after, "a cue starts after the pause");
+});
+
+test("a period that belongs to its word ends no sentence, and the marks of other scripts end one", () => {
+  for (const word of ["U.S.", "p.m.", "(a.m.)", "Inc.", "Prof.", "Mr.", "z.B.", "3.", "31.", "J."]) assert.equal(endsSentence(word), false, word);
+  // The danda of Hindi, the question mark of Arabic, the full stops of Urdu, Ethiopic, Burmese and Khmer.
+  for (const word of ["done.", "2026.", "today!\"", "好。", "네.", "है।", "है॥", "ذلك؟", "ہے۔", "ነው።", "တယ်။", "ហើយ។"]) assert.equal(endsSentence(word), true, word);
+  assert.equal(endsClause("ذلك؛"), true);
+  // A caption ends where the sentence does, and not behind a day of the month.
+  const cut = (text) => buildCues(spoken(text), { lines: 1, maxChars: 24 }).map((c) => c.text);
+  assert.deepEqual(cut("Es war am 3. Oktober in der alten Halle."), ["Es war am 3. Oktober", "in der alten Halle."]);
+  assert.deepEqual(cut("यह सही है। हम आज यहीं हैं"), ["यह सही है।", "हम आज यहीं हैं"]);
+  assert.deepEqual(cut("هل هذا صحيح؟ نعم هذا صحيح جدا"), ["هل هذا صحيح؟", "نعم هذا صحيح جدا"]);
 });
 
 test("timing: back to back across short gaps, held for reading when there is room, never past the next cue or the video", () => {

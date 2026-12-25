@@ -199,15 +199,16 @@ const notMade = (err) => (err.code ? err.message : `${err.message}; set ${TEMP_N
 // The temporary folder Chrome is told, by TMPDIR: it makes a folder of its
 // own there for the socket of its lock, whose path can be 107 bytes long on
 // Linux and 103 on macOS, and does not start where the socket's is longer.
-// On Linux it is the profile where the socket has room there, so that all
-// Chrome leaves there goes with the profile, else the run's temporary
-// folder where it has room there, and else ".", the folder Chrome starts
-// in, which is its profile again and leaves room however long the path is.
-// The room is that of a folder's name of up to 36 letters, where Chromium's
-// own, org.chromium.Chromium.XXXXXX, has 28. Elsewhere it is the run's
-// temporary folder, and a short one where that is long. It is never one where
-// others may give the folder Chrome makes there another name, as the run
-// removes that folder by its name (temp.js othersRename()).
+// On Linux it is the profile, so that all Chrome leaves there goes with the
+// profile, a file of memory it shares too, which one that was killed had no
+// time to remove: by its path where the socket has room there, and else ".",
+// the folder Chrome starts in, which is the profile again and leaves room
+// however long the path is. The room is that of a folder's name of up to 36
+// letters, where Chromium's own, org.chromium.Chromium.XXXXXX, has 28.
+// Elsewhere it is the run's temporary folder, and a short one where that is
+// long. It is never one where others may give the folder Chrome makes there
+// another name, as the run removes that folder by its name (temp.js
+// othersRename()).
 //
 // Chrome ends as it starts where the folder it makes there is open to
 // others, as on a disk that gives every folder the same mode, whatever it
@@ -222,9 +223,8 @@ function chromeTemp(profile, { platform = process.platform } = {}) {
   if (platform === "win32") return tmp;
   const made = fs.statSync(profile, { throwIfNoEntry: false });
   const open = Boolean(made) && (made.mode & 0o777) !== 0o700;
-  const shared = othersRename(tmp);
-  if (!open && platform === "linux") return fits(profile) ? profile : fits(tmp) && !shared ? tmp : ".";
-  if (!open && tmp.length <= 60 && !shared) return tmp;
+  if (!open && platform === "linux") return fits(profile) ? profile : ".";
+  if (!open && tmp.length <= 60 && !othersRename(tmp)) return tmp;
   for (const dir of SHORT) {
     try {
       fs.accessSync(dir, fs.constants.W_OK);
@@ -438,6 +438,23 @@ function whyStopped(stderr, temp) {
   return text;
 }
 
+// Hands on each message Chrome sends, which ends with a zero byte, from the
+// pieces it comes in: a large one, as a picture is, in hundreds of 64 KB,
+// which are put together once, when its end is there.
+function pipeReader(take) {
+  let parts = [];
+  return (chunk) => {
+    let at = 0;
+    for (let end; (end = chunk.indexOf(0, at)) >= 0; at = end + 1) {
+      const last = chunk.subarray(at, end);
+      const whole = parts.length ? Buffer.concat([...parts, last]) : last;
+      parts = [];
+      take(whole);
+    }
+    if (at < chunk.length) parts.push(chunk.subarray(at));
+  };
+}
+
 // Starts the Chrome a run checked before any work (see chromeReady()),
 // asking it first where it was not. A start the system refuses says what
 // the system said, never its code alone.
@@ -515,7 +532,11 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     // has no feature by this name, unless a Chrome policy sets DNS over
     // HTTPS, which outranks the file; the rule below holds either way.
     "--disable-features=Translate,MediaRouter,OptimizationHints,AutofillServerCommunication,DnsOverHttpsUpgrade",
-    "--use-mock-keychain", "--password-store=basic", "--force-color-profile=srgb", "--font-render-hinting=none",
+    "--use-mock-keychain", "--password-store=basic",
+    // The same colors and the same letters on every computer: sRGB, no
+    // hinting, and none of the red and blue edges a desktop's own setting can
+    // give to letters.
+    "--force-color-profile=srgb", "--font-render-hinting=none", "--disable-lcd-text",
     // Chrome's sandbox does not start as root; anyone else keeps it.
     ...(process.getuid && process.getuid() === 0 ? ["--no-sandbox"] : []),
     ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
@@ -574,7 +595,6 @@ async function launch({ width = 1920, height = 1080 } = {}) {
   const pending = new Map();
   const listeners = new Set();
   let id = 0;
-  let buffer = Buffer.alloc(0);
   let dead = null;
   // Fails with Chrome's own error once Chrome is gone, so that a wait for
   // something Chrome would have sent, as a page's load, ends with it: once
@@ -614,20 +634,15 @@ async function launch({ width = 1920, height = 1080 } = {}) {
     pending.clear();
     fall(dead);
   });
-  child.stdio[4].on("data", (chunk) => {
-    buffer = Buffer.concat([buffer, chunk]);
-    let end;
-    while ((end = buffer.indexOf(0)) >= 0) {
-      const message = JSON.parse(buffer.subarray(0, end).toString("utf8"));
-      buffer = buffer.subarray(end + 1);
-      if (message.id && pending.has(message.id)) {
-        const waiting = pending.get(message.id);
-        pending.delete(message.id);
-        if (message.error) waiting.reject(failed(message.error.message));
-        else waiting.resolve(message.result || {});
-      } else for (const listener of listeners) listener(message);
-    }
-  });
+  child.stdio[4].on("data", pipeReader((bytes) => {
+    const message = JSON.parse(bytes.toString("utf8"));
+    if (message.id && pending.has(message.id)) {
+      const waiting = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) waiting.reject(failed(message.error.message));
+      else waiting.resolve(message.result || {});
+    } else for (const listener of listeners) listener(message);
+  }));
   child.stdio[3].on("error", () => {});
   // A call with no answer in `wait` ms, 60 s unless the call says, is an
   // error, not a hang.
@@ -762,4 +777,4 @@ async function openPage(browser, html, { width, height, transparent = false, fil
   return page;
 }
 
-module.exports = { CHROME, findChrome, chromeReady, chromeProblem, tempProblem, launch, evaluate, openPage, whyStopped, chromeTemp, socketFolder, removeProfile, clearOldProfiles };
+module.exports = { CHROME, findChrome, chromeReady, chromeProblem, tempProblem, launch, evaluate, openPage, whyStopped, chromeTemp, pipeReader, socketFolder, removeProfile, clearOldProfiles };

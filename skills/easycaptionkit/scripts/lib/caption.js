@@ -23,7 +23,7 @@ const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
-const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart } = require("./report");
+const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart, fromSteps } = require("./report");
 const { ofFile, keepGiven, forgetGiven, homeOf } = require("./given");
 const { stillGiven, asGiven, jsonShape, jsonProblem, decodeText } = require("./files");
 const { stopAll, inside, isFolder, hold, letGo, lostOn, lostWords, wayTo, byNames, makeFolderIn, makeOwnFolder, writeFileIn, rename, removeHeld } = require("./running");
@@ -1071,6 +1071,30 @@ function fitWords(read, duration, givenBy = "") {
   return { words, notes };
 }
 
+// The style and the letter size a run draws in, { style, size, notes }: the
+// ones asked for, but where the words were spoken and their file times whole
+// lines alone, there line by line with no word lit. A word's own time is then
+// a guess by its length: on three recorded talks, 10, 23 and 37 of 100 words
+// would have lit up over half a second before or after they were said, some
+// by seconds, and spread over the parts of a line that are not silent still
+// 6, 16 and 27, so neither is good enough to light one. A demo's steps have
+// no speaker to be early for.
+function drawnAs(options, read, first, origin) {
+  const { style, size } = options;
+  const spread = read.words.filter((w) => !w.timed && !w.placed).length;
+  if (style === "line" || !spread || fromSteps({ format: read.format, firstFormat: first, origin })) return { style, size, notes: [] };
+  const come = spread === read.words.length ? "The words come with times for whole lines and none for each word" : `${spread} of the ${read.words.length} words ${spread === 1 ? "comes with the time of its" : "come with the time of their"} whole line and none of ${spread === 1 ? "its" : "their"} own`;
+  // One word in ten at most: the style stays, and what is a guess in it is told.
+  if (!read.byLine) return { style, size, notes: [`${come}, so the moment ${spread === 1 ? "it" : "each of them"} ${style === "word" ? "shows" : "lights up"} is a guess, which can be off by seconds. A speech-to-text JSON with a time for every word fixes that.`] };
+  const how = style === "word" ? "whole, line by line, and not one word at a time" : "whole, and no word is lit";
+  return {
+    style: "line",
+    // The size a run of the word style has where none was given is for one word alone.
+    size: style === "word" && size === 9.5 && !options.sizeGiven ? 6.5 : size,
+    notes: [`${come}, so each caption shows ${how}: a word's time would be a guess, which can be off by seconds. For captions that follow the spoken word, give a speech-to-text JSON with word times, as WhisperX writes it and whisper.cpp does with -ojf.`],
+  };
+}
+
 function cueLayout(options, width, height, places) {
   const style = options.style;
   const lines = style === "word" ? 1 : options.lines;
@@ -1229,7 +1253,7 @@ function leftText(look, left) {
 // The options of a run as the runs its report gives take them again (see
 // report's captionParams and subtitlesParams): its files, `files`, and every
 // option, with the program it was started with.
-const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
+const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, sizeGiven: options.sizeGiven, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
 
 // What fontconfig gives for a letter the font of captions.ass lacks, for
 // a look: bold as it is, in the language of its words, asked through a
@@ -1289,12 +1313,14 @@ async function captionVideo(videoFile, options) {
   if (!useLibass && !caps.overlay) throw new Error("This ffmpeg has no overlay filter, so it cannot lay the captions over the video");
   const read = await asGiven(() => loadWords(options.words));
   const first = firstFormat(read, origin);
-  const look = await asGiven(() => lookOf({ ...options, ...scriptsOf(read.words) }));
+  const { style, size, notes: styleNotes } = drawnAs(options, read, first, origin);
+  const look = await asGiven(() => lookOf({ ...options, style, ...scriptsOf(read.words) }));
   if (folder.note) notes.push(folder.note);
   notes.push(...read.notes, ...look.notes, ...video.notes);
   const { width, height } = video.out;
   const places = options.places && options.places.length ? options.places : defaultPlaces(width, height);
-  const { place, lines, maxChars } = cueLayout(options, width, height, places);
+  notes.push(...styleNotes);
+  const { place, lines, maxChars } = cueLayout({ ...options, style, size }, width, height, places);
   notes.push(...place.notes);
   const fitted = fitWords(read, video.duration);
   notes.push(...fitted.notes);
@@ -1302,7 +1328,7 @@ async function captionVideo(videoFile, options) {
   const words = fitted.words;
   log(`Read ${count(words.length, "word", "words")} from ${shown(path.basename(options.words))} (${read.about})`);
   const cues = buildCues(words, { lines, maxChars, hard: read.hard, duration: video.duration });
-  const states = makeStates(cues, words, options.style);
+  const states = makeStates(cues, words, style);
   log(`Cut ${words.length === 1 ? "it" : "them"} into ${count(cues.length, "caption", "captions")}`);
   notes.push(...specialNote(cues));
   if (video.rotation) notes.push(`The video is stored turned ${video.rotation} degrees; it was captioned upright, as players show it, and written upright.`);
@@ -1354,9 +1380,9 @@ async function captionVideo(videoFile, options) {
     let boxes = useLibass ? letters.missing : [];
     // captions.ass names the video's own matrix and range for players; the
     // file libass burns can name others, and give other colors (assColors).
-    const assFile = (scales, { level = 1, matrix = color.header, tint = null } = {}) => ass(cues, words, { states, style: options.style, look: { ...look, tool: TOOL }, place, title: titled, level, scales, font, matrix, tint });
+    const assFile = (scales, { level = 1, matrix = color.header, tint = null } = {}) => ass(cues, words, { states, style, look: { ...look, tool: TOOL }, place, title: titled, level, scales, font, matrix, tint });
     const progress = (share) => log(encodingLine(share));
-    const unit = options.style === "word" ? ["word", "words"] : ["caption", "captions"];
+    const unit = style === "word" ? ["word", "words"] : ["caption", "captions"];
     if (useLibass) {
       // Where captions.ass sets a letter in the font of fonts.css, a file
       // fonts.css gives for the weight and style it sets letters in that
@@ -1376,7 +1402,7 @@ async function captionVideo(videoFile, options) {
       log(`Drawing ${count(states.length, "caption state", "caption states")} with libass`);
       // libass measures nothing it is given: a line that by the estimate is
       // wider than the safe space is drawn smaller.
-      const scales = estimatedScales(cues, words, { style: options.style, place, font });
+      const scales = estimatedScales(cues, words, { style, place, font });
       writeFileIn(path.join(run.work, "captions.ass"), assFile(scales));
       // libass draws from a copy whose colors are at the reference white for
       // graphics on HDR, as Chrome's are, and that names the matrix and range
@@ -1393,7 +1419,7 @@ async function captionVideo(videoFile, options) {
       const made = await ffmpeg.burn({ bins, caps, video, output: out, ass: burnAss, assMatrix: draw.matrix, assFull: draw.full, fontsDir: fonts.dir, fill, onProgress: progress });
       // A lit color such a filter cannot give as the video's matrix codes it
       // comes out as the nearest it can draw.
-      const reach = draw.tint && level >= 1 && options.style !== "line" ? ffmpeg.as601(look.highlight, color.matrix).shown : "";
+      const reach = draw.tint && level >= 1 && style !== "line" ? ffmpeg.as601(look.highlight, color.matrix).shown : "";
       if (reach && rgbOf(reach).some((c, i) => Math.abs(c - rgbOf(look.highlight)[i]) > 3)) notes.push(`This ffmpeg's ass filter converts every color as BT.601 does, so libass cannot draw ${look.highlight} as the video's ${MATRICES[color.matrix]} holds it: the lit word shows as ${reach}, the nearest it can draw. Leave out --libass to have Chrome draw it.`);
       notes.push(...made.notes);
       sound = made.tracks;
@@ -1409,7 +1435,7 @@ async function captionVideo(videoFile, options) {
     } else {
       log(`Drawing ${count(states.length, "caption state", "caption states")} in Chrome`);
       try {
-        drawn = await renderStates({ cues, words, states, style: options.style, look, place, duration: video.duration, dir: run.work, log, boxed: (all, fonts) => chromeBoxes(all, fonts, { kit: kitLetters(look) }) });
+        drawn = await renderStates({ cues, words, states, style, look, place, duration: video.duration, dir: run.work, log, boxed: (all, fonts) => chromeBoxes(all, fonts, { kit: kitLetters(look) }) });
       } catch (err) {
         // A Chrome that cannot start here (no usable sandbox, as in a
         // container) stops the run before the encode; libass needs none,
@@ -1490,7 +1516,7 @@ async function captionVideo(videoFile, options) {
       // Each sound track as it was written: copied, or made AAC from the codec it had.
       output: { file: "captioned.mp4", ...withSound(describe(result, rate, times.length), sound), encoder: caps.encoder.name },
       source: { file: path.basename(options.words), from: fromFolder(run.dir, options.words), format: read.format, about: read.about, ...(first !== read.format ? { firstFormat: first } : {}), count: words.length, byWord: read.byWord, ...(origin ? { origin } : {}) },
-      style: options.style,
+      style,
       drawnWith: useLibass ? "libass" : "chrome",
       look,
       places: place.zones,
@@ -1669,7 +1695,8 @@ async function makeSubtitles(wordsFile, options) {
   const bins = options.video ? await ffmpeg.readyProbe() : null;
   const read = await asGiven(() => loadWords(wordsFile));
   const first = firstFormat(read, origin);
-  const look = await asGiven(() => lookOf({ ...options, ...scriptsOf(read.words) }));
+  const { style, size, notes: styleNotes } = drawnAs(options, read, first, origin);
+  const look = await asGiven(() => lookOf({ ...options, style, ...scriptsOf(read.words) }));
   if (folder.note) notes.push(folder.note);
   notes.push(...read.notes, ...look.notes);
   let video = null;
@@ -1681,7 +1708,8 @@ async function makeSubtitles(wordsFile, options) {
   const { width, height } = video ? video.out : frameFor(options.places);
   const places = options.places && options.places.length ? options.places : defaultPlaces(width, height);
   const maxChars = options.maxChars || 42;
-  const { place, lines } = cueLayout({ ...options, maxChars }, width, height, places);
+  notes.push(...styleNotes);
+  const { place, lines } = cueLayout({ ...options, style, size, maxChars }, width, height, places);
   notes.push(...place.notes);
   // No caption runs past the video's end: the video's, or with no video
   // the one steps.json gives the demo's video, as words.json keeps it.
@@ -1690,7 +1718,7 @@ async function makeSubtitles(wordsFile, options) {
   notes.push(...fitted.notes);
   const words = fitted.words;
   log(`Read ${count(words.length, "word", "words")} from ${shown(path.basename(wordsFile))} (${read.about})`);
-  const shape = { lines: options.style === "word" ? 1 : lines, hard: read.hard, duration: end };
+  const shape = { lines: style === "word" ? 1 : lines, hard: read.hard, duration: end };
   const cues = buildCues(words, { ...shape, maxChars });
   // Words said after the picture ends, while the sound runs on, are heard.
   if (video && video.soundPast && cues.some((cue) => cue.end > video.picture.end + 0.05)) notes.push(`The video's picture ends at ${video.picture.end.toFixed(2)} s, and its sound runs on to ${video.duration.toFixed(2)} s. The captions go on to the end of the sound, over the last frame, which players hold.`);
@@ -1702,7 +1730,7 @@ async function makeSubtitles(wordsFile, options) {
   const assChars = Math.min(maxChars, fit);
   const narrow = assChars < maxChars ? buildCues(words, { ...shape, maxChars: assChars }) : cues;
   const assCues = narrow.length === cues.length && narrow.every((cue, i) => cue.lines.join("\n") === cues[i].lines.join("\n")) ? cues : narrow;
-  const assStates = makeStates(assCues, words, options.style);
+  const assStates = makeStates(assCues, words, style);
   // The run begins before fontconfig is asked which fonts captions.ass
   // names, as it is asked through a file in the run's work folder (see
   // look's fcMatch).
@@ -1712,17 +1740,17 @@ async function makeSubtitles(wordsFile, options) {
     // A font asked for by name is what this machine gives for it.
     const libassFont = look.from === "fonts.css" ? null : machineFont(look.family || "Arial", look.weight, { folder: run.work });
     const font = assFont(look, libassFont, { fallback: givenFor(look, run.work) });
-    const assScales = estimatedScales(assCues, words, { style: options.style, place, font });
+    const assScales = estimatedScales(assCues, words, { style, place, font });
     const letters = assLetters(assCues, font);
     if (assCues !== cues) notes.push(`At ${place.fontPx} px, ${assChars} characters fit across the ${Math.round(place.textWidth)} px of safe space on the ${width}x${height} frame, so captions.ass cuts the words into ${count(assCues.length, "caption", "captions")} of up to ${assChars} characters a line; captions.srt and captions.vtt take ${maxChars}.`);
     const small = shrunkOf(assScales);
-    if (small.count) notes.push(`${small.count} ${options.style === "word" ? (small.count === 1 ? "word" : "words") : small.count === 1 ? "caption" : "captions"} of captions.ass ${small.count === 1 ? "has" : "have"} a line longer than the safe space takes at ${place.fontPx} px, by an estimate of the letters' width, so captions.ass draws ${small.count === 1 ? "it" : "them"} smaller, ${small.count === 1 ? "at" : "the smallest at"} ${percentOf(small.smallest)}% of the size.`);
+    if (small.count) notes.push(`${small.count} ${style === "word" ? (small.count === 1 ? "word" : "words") : small.count === 1 ? "caption" : "captions"} of captions.ass ${small.count === 1 ? "has" : "have"} a line longer than the safe space takes at ${place.fontPx} px, by an estimate of the letters' width, so captions.ass draws ${small.count === 1 ? "it" : "them"} smaller, ${small.count === 1 ? "at" : "the smallest at"} ${percentOf(small.smallest)}% of the size.`);
     notes.push(...specialNote(cues));
     await heard();
     writeFileIn(path.join(run.work, "captions.srt"), srt(cues));
     writeFileIn(path.join(run.work, "captions.vtt"), vtt(cues, { note: `${TOOL}, from ${path.basename(wordsFile)}` }));
     // With a video, captions.ass names its matrix and range, which players convert the colors with.
-    writeFileIn(path.join(run.work, "captions.ass"), ass(assCues, words, { states: assStates, style: options.style, look: { ...look, tool: TOOL }, place, title: path.basename(options.video || wordsFile), scales: assScales, font, matrix: video ? ffmpeg.colorOf(video).header : "" }));
+    writeFileIn(path.join(run.work, "captions.ass"), ass(assCues, words, { states: assStates, style, look: { ...look, tool: TOOL }, place, title: path.basename(options.video || wordsFile), scales: assScales, font, matrix: video ? ffmpeg.colorOf(video).header : "" }));
     const facts = {
       tool: TOOL,
       out: dir,
@@ -1730,7 +1758,7 @@ async function makeSubtitles(wordsFile, options) {
       video: video ? { file: path.basename(options.video), from: fromFolder(run.dir, options.video), ...describe(video) } : null,
       frame: { width, height },
       source: { file: path.basename(wordsFile), from: fromFolder(run.dir, wordsFile), format: read.format, about: read.about, ...(first !== read.format ? { firstFormat: first } : {}), count: words.length, byWord: read.byWord, ...(origin ? { origin } : {}) },
-      style: options.style,
+      style,
       look,
       places: place.zones,
       layout: { ...place, zones: undefined, maxChars, lines, assMaxChars: assChars, assCues: assCues.length },

@@ -1858,7 +1858,7 @@ test("a captioning run started in a folder and given every file by its whole pat
     const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
     const object = { video: `${F}/clip.mp4`, words: `${O}/words.json`, style: "line", ...(libass ? { libass: true } : {}), brand: `${F}/brand`, fonts: `${F}/fonts`, out: O };
     assert.ok(md.includes(`edit its text there and make the video again from it: ${paramsCode(object)}. ${runsLine(NPX)}\n`), `${p.label}: ${md}`);
-    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.4.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
+    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.4.4 --params-once <that file>\` from the folder this run was started in.\n`), md);
     assert.equal(md.split(runsLine(NPX)).length, 2, md);
     assert.ok(r.stdout.startsWith(`Captioned clip.mp4 in ${O}\n`), r.stdout);
     assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md, then look at sheet.png and safe-zones.png.`), r.stdout);
@@ -2633,7 +2633,7 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // from there, as the file says once; where the run says nothing of how it was started, with npx and this version.
   const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.ok(md.includes(`make the video again from it: ${paramsCode({ words: "./my out/words.json", out: "./my out" })}. ${runsLine(NPX)}\n`), md);
-  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.4.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
+  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.4.4 --params-once <that file>\` from the folder this run was started in.\n`), md);
   assert.equal(md.split(runsLine(NPX)).length, 2, md);
   // libass, by name: it cannot say what drew.
   const byName = section(captionsMarkdown(facts({ drawnWith: "libass", look: { ...look, family: "Geist", from: "machine" }, fontsDrawn: [], reach: null })), "## Look", "## Where");
@@ -2775,8 +2775,8 @@ test("the words section says what times for whole lines change in the style the 
     reading: { median: 10, fastest: 10, comfort: 17, limit: 20, fast: [] }, notes: [],
   });
   const words = (style) => captionsMarkdown(facts(style)).split("## The words")[1].split("\n\n")[1];
-  assert.equal(words("line"), "45 words from captions.srt (an SRT file), with times for whole lines only, spread over their words by length, so where a line too long for one caption is cut, the cut can come a little early or late. A speech-to-text JSON with word times fixes that.");
-  for (const style of ["karaoke", "word"]) assert.match(words(style), /spread over their words by length, so a lit word can come a little early or late\. A speech-to-text JSON/);
+  assert.equal(words("line"), "45 words from captions.srt (an SRT file), with times for whole lines only, spread over their words by length, so no word is lit, and where a line too long for one caption is cut, the cut can come early or late. A speech-to-text JSON with word times fixes that.");
+  for (const style of ["karaoke", "word"]) assert.match(words(style), /spread over their words by length, so a lit word can come early or late\. A speech-to-text JSON/);
   // A silent demo's steps have no speech to take times from.
   const steps = (style) => captionsMarkdown({ ...facts(style), source: { file: "steps.json", format: "steps", about: "easyscreenshotkit's steps.json", count: 31, byWord: false } }).split("## The words")[1].split("\n\n")[1];
   for (const style of ["karaoke", "line", "word"]) assert.equal(steps(style), "31 words from steps.json (easyscreenshotkit's steps.json), each step's words shown while the step plays, spread over that time by their length.");
@@ -2807,6 +2807,59 @@ test("the words section says what times for whole lines change in the style the 
   assert.match(fixSpoken, /^words\.json has them as read\. To fix a misheard word, edit/);
 });
 
+// Spread over its line by length, a word lit up seconds before it was said.
+test("spoken words with times for whole lines alone are drawn line by line whatever style was asked, with a note that says why and what lights them, and words with times of their own and a demo's steps in the style asked", () => {
+  const work = path.join(dir, "by-line");
+  fs.mkdirSync(work, { recursive: true });
+  const put = (name, data) => fs.writeFileSync(path.join(work, name), typeof data === "string" ? data : JSON.stringify(data));
+  const line = "It was a long time ago, and nobody was there.";
+  put("talk.srt", `1\n00:00:00,500 --> 00:00:04,500\n${line}\n`);
+  put("segments.json", { task: "transcribe", text: line, segments: [{ start: 0.5, end: 4.5, text: ` ${line}` }] });
+  put("words.json", { words: line.split(" ").map((word, i) => ({ word, start: 0.5 + i * 0.4, end: 0.8 + i * 0.4 })) });
+  put("steps.json", { kind: "demo", version: 1, steps: [{ action: "click", start: 0.5, end: 4.5, note: line }], video: { file: "demo.mp4", duration: 6 } });
+  // 20 words in two segments, `spread` of them in one that gives no times for its words.
+  const some = (spread) => ({ segments: [{ start: 0, end: 9, text: "x", words: Array.from({ length: 20 - spread }, (_, i) => ({ word: `w${i}`, start: i * 0.4, end: i * 0.4 + 0.3 })) }, { start: 9, end: 10, text: Array(spread).fill("y").join(" "), words: [] }] });
+  put("two-in-20.json", some(2));
+  put("three-in-20.json", some(3));
+  put("brand.json", { version: 1, name: "Example", generator: "easybrandkit 0.4.0", colors: [{ hex: "#101010", role: "button" }, { hex: "#0a0a0a", role: "link" }] });
+  let notes = [];
+  const made = (words, style, out = `${words}-${style}`, more = []) => {
+    const r = run(["subtitles", words, "--style", style, "--for", "tiktok", "--out", out, ...more], { cwd: work });
+    assert.equal(r.status, 0, r.stderr);
+    ({ notes } = JSON.parse(fs.readFileSync(path.join(work, out, "captions.json"), "utf8")));
+    const json = JSON.parse(fs.readFileSync(path.join(work, out, "captions.json"), "utf8"));
+    const shown = fs.readFileSync(path.join(work, out, "captions.ass"), "utf8").match(/^Dialogue: /gm).length;
+    return { style: json.style, fontPx: json.layout.fontPx, lit: shown > Math.max(json.cues.length, json.layout.ass.cues), note: json.notes.find((n) => n.includes("no word is lit") || n.includes("line by line")) || "" };
+  };
+  const plain = made("talk.srt", "line");
+  assert.deepEqual([plain.style, plain.lit, plain.note], ["line", false, ""]);
+  const why = (how, come = "The words come with times for whole lines and none for each word") => `${come}, so each caption shows ${how}: a word's time would be a guess, which can be off by seconds. For captions that follow the spoken word, give a speech-to-text JSON with word times, as WhisperX writes it and whisper.cpp does with -ojf.`;
+  for (const words of ["talk.srt", "segments.json", "talk.srt-karaoke/words.json"]) {
+    assert.deepEqual(made(words, "karaoke"), { ...plain, note: why("whole, and no word is lit") }, words);
+  }
+  const few = made("three-in-20.json", "karaoke");
+  assert.deepEqual([few.style, few.lit, few.note], ["line", false, why("whole, and no word is lit", "3 of the 20 words come with the time of their whole line and none of their own")]);
+  // At the size of the line style, not the word style's for one word alone.
+  assert.deepEqual(made("talk.srt", "word"), { ...plain, note: why("whole, line by line, and not one word at a time") });
+  // A size the user gave stays, the word style's own default too, and the run CAPTIONS.md gives again has it.
+  const sized = made("talk.srt", "word", "sized", ["--size", "9.5"]);
+  assert.ok(sized.fontPx > made("talk.srt", "word", "smaller", ["--size", "9.4"]).fontPx, String(sized.fontPx));
+  assert.equal(objectAfter(fs.readFileSync(path.join(work, "sized", "CAPTIONS.md"), "utf8"), "make the subtitles again from it: ").size, 9.5);
+  // A demo's steps have no speaker, so the texts that name the rule say whose words it is for.
+  for (const text of [run(["--help"]).stdout, fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8")]) assert.match(text.replace(/\s+/g, " "), /\(default: karaoke\)\. Spoken words whose file times whole lines only, as an SRT does, are drawn as line /);
+  // Where no word is lit, nothing is said of the color that lights one.
+  const dark = (words, style) => (made(words, style, "dark", ["--brand", "brand.json"]), notes.some((n) => n.includes("bright enough to light a word")));
+  assert.deepEqual([dark("words.json", "karaoke"), dark("talk.srt", "karaoke"), dark("words.json", "line")], [true, false, false]);
+  for (const words of ["words.json", "steps.json", "steps.json-karaoke/words.json", "two-in-20.json"]) {
+    for (const style of ["karaoke", "word"]) {
+      const got = made(words, style);
+      assert.deepEqual([got.style, got.lit, got.note], [style, true, ""], `${words} ${style}`);
+      // One word in ten at most has its line's time alone: still lit, by a guess that is told.
+      assert.deepEqual(notes.filter((n) => n.includes("a guess")), words === "two-in-20.json" ? [`2 of the 20 words come with the time of their whole line and none of their own, so the moment each of them ${style === "word" ? "shows" : "lights up"} is a guess, which can be off by seconds. A speech-to-text JSON with a time for every word fixes that.`] : []);
+    }
+  }
+});
+
 test("words with times of their own but for a few the file gives none, as WhisperX gives a numeral none, are said to be so, where they were said to have times for whole lines only that a speech-to-text JSON fixes", () => {
   const { captionsMarkdown } = require("../skills/easycaptionkit/scripts/lib/report");
   const place = require("../skills/easycaptionkit/scripts/lib/places").captionLayout(1920, 1080, ["youtube"], { style: "karaoke", size: 6.5, lines: 2 });
@@ -2822,8 +2875,12 @@ test("words with times of their own but for a few the file gives none, as Whispe
   assert.equal(said(words(33, 5), false), "38 words from talk.json (WhisperX or faster-whisper JSON), 33 with their own time and 5 with none of their own, placed between the words around them.");
   assert.equal(said(words(37, 1), true), "38 words from talk.json (WhisperX or faster-whisper JSON), 37 with their own time and 1 with none of its own, placed between the words around it.");
   assert.equal(said(words(38, 0), true), "38 words from talk.json (WhisperX or faster-whisper JSON), each with its own time.");
-  // Words spread over their lines, with or without some placed, and words of which none has a time, are as before.
-  for (const list of [words(3, 5, 30), words(0, 38), words(1, 0, 37)]) assert.match(said(list, false), /, with times for whole lines only, spread over their words by length, so a lit word can come a little early or late\. A speech-to-text JSON with word times fixes that\.$/);
+  // Words spread over their lines beside words with times of their own, which were said to have times for whole lines only, or each its own.
+  const guess = "so a lit word can come early or late. A speech-to-text JSON with a time for every word fixes that.";
+  assert.equal(said(words(3, 5, 30), false), `38 words from talk.json (WhisperX or faster-whisper JSON), 3 with their own time, 5 with none, placed between the words around them, and 30 with the time of their whole line alone, spread over it by length, ${guess}`);
+  assert.equal(said(words(37, 0, 1), true), `38 words from talk.json (WhisperX or faster-whisper JSON), 37 with their own time and 1 with the time of its whole line alone, spread over it by length, ${guess}`);
+  // Words of which none has a time of its own are as before.
+  for (const list of [words(0, 38), words(0, 0, 38)]) assert.match(said(list, false), /, with times for whole lines only, spread over their words by length, so a lit word can come early or late\. A speech-to-text JSON with word times fixes that\.$/);
   // Run: a WhisperX segment whose numerals have no times, as WhisperX writes them, and the command CAPTIONS.md gives.
   const work = path.join(dir, "numerals");
   fs.mkdirSync(work, { recursive: true });

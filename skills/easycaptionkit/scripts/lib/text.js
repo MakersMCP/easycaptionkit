@@ -64,15 +64,25 @@ function join(words) {
   return out;
 }
 
-// A sentence ends with the word: . ! ? … or their CJK forms, before any
+// A sentence ends with the word: . ! ? …, their CJK forms, the danda of
+// Hindi and its neighbors, the question mark of Arabic, Persian and Urdu,
+// Urdu's full stop, and those of Ethiopic, Burmese and Khmer, before any
 // closing quotes or brackets.
-const SENTENCE = /[.!?…。！？‼⁇]["'”’»)\]）」』]*$/u;
+const SENTENCE = /[.!?…。！？‼⁇।॥؟۔።။។]["'”’»)\]）」』]*$/u;
 // A clause ends with it: a comma, a semicolon, a colon or a dash.
-const CLAUSE = /[,;:，、；：—–]["'”’»)\]）」』]*$/u;
+const CLAUSE = /[,;:，、；：—–،؛]["'”’»)\]）」』]*$/u;
+// A word whose period is its own: a title or another short form, in
+// English, German and Turkish, letters with a period each (U.S., p.m., z.B.),
+// one letter, and a number of one or two digits, as a day (3.) or an item
+// of a list; a longer one is more often a year at a sentence's end. A
+// letter is one of a script that has large and small ones, as a syllable of
+// Korean is a word.
+const SHORT_FORMS = ["mr", "mrs", "ms", "dr", "prof", "st", "vs", "etc", "e\\.g", "i\\.e", "no", "inc", "ltd", "co", "jr", "sr", "vb", "örn", "bzw", "ca", "nr", "u\\.a", "d\\.h"];
+const LETTER = "[\\p{Lu}\\p{Ll}]";
+const SHORT = new RegExp(`^["'“‘«([]*(?:${SHORT_FORMS.join("|")}|(?:${LETTER}\\.)*${LETTER}|\\d{1,2})\\.["'”’»)\\]]*$`, "iu");
 
 function endsSentence(word) {
-  // "Mr." and "e.g." end no sentence; a number like "3.5" has no end mark.
-  return SENTENCE.test(word) && !/^(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|no)\.$/i.test(word);
+  return SENTENCE.test(word) && !SHORT.test(word);
 }
 
 function endsClause(word) {

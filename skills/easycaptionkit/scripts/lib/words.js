@@ -87,7 +87,7 @@ function withinLimits(words) {
 // soon as it passes one, across a whole file: words and their characters,
 // the lines of a subtitle file's cues and the entries of a JSON file's
 // lists.
-const tally = () => ({ words: 0, text: 0, lines: 0, items: 0 });
+const tally = () => ({ words: 0, text: 0, lines: 0, items: 0, before: 0 });
 
 // A cue of a subtitle file loses at most its first three lines, as the
 // repeats of rolling captions, and each line it keeps holds a word: one
@@ -167,16 +167,18 @@ function fewestWords(line) {
 // ─── times ────────────────────────────────────────────────────────────────
 
 // Seconds from 12.5, "12.5", "12.5s" (Google), "00:00:12,500" or
-// "00:12.500" (SRT, VTT, whisper.cpp) and "1:02:03.25" (ASS).
+// "00:12.500" (SRT, VTT, whisper.cpp) and "1:02:03.25" (ASS), below zero
+// too, as Teams writes a line that began before the recording did.
 function seconds(value) {
   if (typeof value === "number") return Number.isFinite(value) ? value : NaN;
   if (typeof value !== "string") return NaN;
   const text = value.trim();
   let m;
   if ((m = /^(-?\d+(?:\.\d+)?)s?$/.exec(text))) return Number(m[1]);
-  if ((m = /^(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/.exec(text))) {
-    const fraction = m[4] ? Number(m[4]) / 10 ** m[4].length : 0;
-    return (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + fraction;
+  if ((m = /^(-?)(?:(\d+):)?(\d{1,2}):(\d{1,2})(?:[.,](\d{1,3}))?$/.exec(text))) {
+    const fraction = m[5] ? Number(m[5]) / 10 ** m[5].length : 0;
+    const time = (m[2] ? Number(m[2]) * 3600 : 0) + Number(m[3]) * 60 + Number(m[4]) + fraction;
+    return m[1] ? -time : time;
   }
   return NaN;
 }
@@ -276,13 +278,23 @@ function spread(words, start, end) {
   return words;
 }
 
+// Whether a line was over before the video began, so it is in no picture.
+// Teams gives times below zero to what was said before the recording was.
+const overBefore = (start, end) => start < 0 && end <= 0;
+
 // A line's text as words, with its time spread over them. A line of one
-// word gives that word its own time. `read` counts the words of the file
-// so far.
+// word gives that word its own time. One that began before the video did
+// has its words from 0 on, and one that was over by then has none. `read`
+// counts the words of the file so far, and the lines that were over.
 function lineWords(text, start, end, seg, read = tally()) {
+  if (overBefore(start, end)) {
+    read.before++;
+    return [];
+  }
   const texts = splitWords(text, read);
   const words = texts.map((t) => ({ text: t, seg, timed: texts.length === 1 }));
-  return spread(words, start, end);
+  const from = Math.max(0, start);
+  return spread(words, from, Math.max(from, end));
 }
 
 // The cues of a subtitle file, each with its lines as text, as words. A
@@ -367,6 +379,9 @@ function cueWords(cues, read = tally()) {
   });
   return { words, left };
 }
+
+// A note for the lines that were over before the video began.
+const beforeNote = (before) => (before ? [`${before} ${before === 1 ? "line was" : "lines were"} over before the video begins, by ${before === 1 ? "its times" : "their times"}, and ${before === 1 ? "was" : "were"} left out.`] : []);
 
 // A note for the repeated lines a file of rolling captions had.
 const rollingNote = (left) => (left ? [`The file repeats the line before at the top of its cues, as YouTube's automatic captions do, so ${left === 1 ? "1 repeated line was" : `${left} repeated lines were`} left out.`] : []);
@@ -453,7 +468,7 @@ function stripTags(text) {
   return text.replace(/\{\\[^{}]*\}/g, "").replace(/<[^<>]*>/g, "");
 }
 
-const ARROW = /^\s*((?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)\s*-->\s*((?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)/;
+const ARROW = /^\s*(-?(?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)\s*-->\s*(-?(?:\d+:)?\d{1,2}:\d{1,2}(?:[.,]\d{1,3})?)/;
 
 // SRT. Every timing line starts a cue, so a file that leaves out the empty
 // line between two cues still reads right: the bare number just above a
@@ -502,7 +517,7 @@ function readSrt(content) {
   }
   if (cues.length > MOST_WORDS) throw tooMany();
   const { words, left } = cueWords(cues, read);
-  return { words, hard: true, notes: rollingNote(left) };
+  return { words, hard: true, notes: rollingNote(left), before: read.before };
 }
 
 // A line of a cue as plain text.
@@ -549,15 +564,19 @@ function readVtt(content) {
     if (cues.length > MOST_WORDS) throw tooMany();
   }
   const INLINE = /<((?:\d+:)?\d{1,2}:\d{1,2}[.,]\d{1,3})>/;
-  const karaoke = cues.some((cue) => cue.lines.some((line) => INLINE.test(line)));
+  const karaoke = cues.some((cue) => !overBefore(cue.start, cue.end) && cue.lines.some((line) => INLINE.test(line)));
   if (!karaoke) {
     const { words, left } = cueWords(cues.map((cue) => ({ start: cue.start, end: cue.end, lines: cue.lines.map((line) => (fewestWords(line), lineText(line))) })), read);
-    return { words, hard: true, notes: rollingNote(left) };
+    return { words, hard: true, notes: rollingNote(left), before: read.before };
   }
   const words = [];
   let seg = 0;
   for (const cue of cues) {
     if (!(cue.end >= cue.start)) continue;
+    if (overBefore(cue.start, cue.end)) {
+      read.before++;
+      continue;
+    }
     for (const line of cue.lines) {
       if (!INLINE.test(line)) continue;
       // Pieces between the times, each taken as it comes, so a line of
@@ -581,7 +600,7 @@ function readVtt(content) {
       seg++;
     }
   }
-  return { words, hard: false };
+  return { words, hard: false, before: read.before };
 }
 
 // ─── JSON shapes ──────────────────────────────────────────────────────────
@@ -646,8 +665,8 @@ function wordsFromTokens(tokens, seg) {
 // empty, as a speech-to-text's answer for a clip with no speech is, has
 // none of. Each list is counted before it is read (listed).
 function detectJson(data) {
-  const shape = (found, list) => ({ ...found, entries: Array.isArray(list) ? list.length : 0 });
   const read = tally();
+  const shape = (found, list) => ({ ...found, entries: Array.isArray(list) ? list.length : 0, before: read.before });
   if (data && typeof data === "object" && !Array.isArray(data)) {
     if (typeof data.tool === "string" && /^easycaptionkit\b/.test(data.tool) && Array.isArray(data.words)) {
       // A word the first run spread over its line keeps saying so, and so
@@ -666,7 +685,7 @@ function detectJson(data) {
       const demo = Number.isFinite(length) && length > 0 ? { duration: length, file: "" } : null;
       return shape({ format: "easycaptionkit", words, hard: Boolean(data.hard), fixed: handFixed(data), ...(first ? { first } : {}), ...(demo ? { video: demo } : {}) }, data.words);
     }
-    if (data.kind === "demo" && Array.isArray(data.steps)) return shape({ format: "steps", ...readSteps(data, listed(data.steps, read)) }, data.steps);
+    if (data.kind === "demo" && Array.isArray(data.steps)) return shape({ format: "steps", ...readSteps(data, listed(data.steps, read), read) }, data.steps);
     if (Array.isArray(data.transcription)) return shape({ format: "whispercpp", words: readWhisperCpp(listed(data.transcription, read), read) }, data.transcription);
     const alternative = data.results && Array.isArray(data.results.channels) && data.results.channels[0] && (data.results.channels[0].alternatives || [])[0];
     if (alternative && Array.isArray(alternative.words)) return shape({ format: "deepgram", words: timedItems(listed(alternative.words, read), { text: ["punctuated_word", "word"] }) }, alternative.words);
@@ -677,7 +696,7 @@ function detectJson(data) {
       listed(data.sentences, read);
       return shape({ format: "parakeet", words: data.sentences.flatMap((s, i) => (entry(s) && Array.isArray(s.tokens) ? wordsFromTokens(listed(s.tokens, read).filter(entry).map((t) => ({ text: t.text, start: seconds(t.start), end: seconds(t.end) })), i) : [])) }, data.sentences);
     }
-    if (Array.isArray(data.chunks) && data.chunks.some((c) => c && Array.isArray(c.timestamp))) return shape({ format: "transformers", ...readChunks(listed(data.chunks, read)) }, data.chunks);
+    if (Array.isArray(data.chunks) && data.chunks.some((c) => c && Array.isArray(c.timestamp))) return shape({ format: "transformers", ...readChunks(listed(data.chunks, read), read) }, data.chunks);
     if (Array.isArray(data.words) && data.words.some((w) => w && w.type !== undefined && w.text !== undefined)) {
       // ElevenLabs: spacing entries between words, and sound tags.
       const spoken = listed(data.words, read).filter((w) => w && w.type !== "spacing");
@@ -938,7 +957,7 @@ function readGoogle(results, read = tally()) {
   return words;
 }
 
-function readChunks(chunks) {
+function readChunks(chunks, read = tally()) {
   const items = chunks.filter(entry).map((c) => ({ text: c.text, start: Array.isArray(c.timestamp) ? c.timestamp[0] : NaN, end: Array.isArray(c.timestamp) ? c.timestamp[1] : NaN }));
   // The last chunk of a pipeline that ran out of audio can end with null.
   items.forEach((item, i) => {
@@ -946,14 +965,13 @@ function readChunks(chunks) {
   });
   const timed = timedItems(items);
   const lines = timed.filter((w) => /\s/.test(w.text)).length > timed.length / 2;
-  const read = tally();
   return lines ? { words: timed.flatMap((w, i) => lineWords(w.text, w.start, w.end, i, read)), hard: false } : { words: timed };
 }
 
 // easyscreenshotkit's steps: each step's note, or its label when no step
 // has a note, shown while the step plays. A wait step without a note says
 // nothing worth reading, so it shows nothing.
-function readSteps(data, list = data.steps) {
+function readSteps(data, list = data.steps, read = tally()) {
   const steps = list.filter((s) => s && Number.isFinite(numberOf(s.start))).sort((a, b) => numberOf(a.start) - numberOf(b.start));
   const noted = steps.some((s) => cleanText(s.note));
   const notes = [];
@@ -961,7 +979,6 @@ function readSteps(data, list = data.steps) {
   if (!noted && shown.length) notes.push("steps.json has no step notes, so the step labels are shown. A note on each step (what to say about it) makes better captions.");
   const video = entry(data.video) && numberOf(data.video.duration) > 0 ? { duration: numberOf(data.video.duration), file: textOf(data.video.file) } : null;
   const words = [];
-  const read = tally();
   shown.forEach((step, i) => {
     const start = numberOf(step.start);
     // What a step's note says holds while the steps after it play, until
@@ -985,7 +1002,7 @@ const MAX_SIZE = 64 * 1024 * 1024;
 function readContent(content, ext, file, unknown) {
   // The shape of an SRT is looked for within lines: a pattern that runs on
   // across line breaks would scan a file of blank lines again from each.
-  if (ext === ".srt" || (ext !== ".json" && ext !== ".vtt" && /^\s*\d+[ \t]*\r?\n[ \t]*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->/.test(content))) return { format: "srt", ...readSrt(content) };
+  if (ext === ".srt" || (ext !== ".json" && ext !== ".vtt" && /^\s*\d+[ \t]*\r?\n[ \t]*-?\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->/.test(content))) return { format: "srt", ...readSrt(content) };
   if (ext === ".vtt" || /^WEBVTT/.test(content)) {
     try {
       return { format: "vtt", ...readVtt(content) };
@@ -1008,7 +1025,7 @@ function readContent(content, ext, file, unknown) {
     data = JSON.parse(content);
   } catch (err) {
     const json = /^\s*[{[]/.test(content);
-    if (!json && /^[ \t]*\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->/m.test(content)) return { format: "srt", ...readSrt(content) };
+    if (!json && /^[ \t]*-?\d{1,2}:\d{2}:\d{2}[,.]\d{1,3}[ \t]*-->/m.test(content)) return { format: "srt", ...readSrt(content) };
     // A JSON file says where it breaks, as a quote typed by hand can make it.
     if (json || ext === ".json") throw new Error(`Cannot read ${file}: it is not valid JSON${jsonProblem(err, content)}`);
     throw new Error(`Cannot read ${file}: it is not JSON, SRT or WebVTT. Give the words with their times: a speech-to-text JSON, an SRT or VTT file, or easyscreenshotkit's steps.json`);
@@ -1078,13 +1095,14 @@ function readWords(file, given = null) {
   }
   const { words, untimed } = settle(found.words || [], { bySegment: Boolean(found.hard) });
   if (!words.length) {
+    if (found.before) throw new Error(`${file} holds no words to caption: every line in it is over before the video begins, by its times`);
     const spoken = found.json && !["easycaptionkit", "steps"].includes(found.format);
     if (spoken && found.entries > 0) throw unknown();
     // A list of a speech-to-text's shape with nothing in it, as one writes
     // for a clip with no speech.
     throw new Error(`${file} holds no words to caption${spoken && !found.bare ? ", as a speech-to-text model gives for a clip with no speech" : ""}`);
   }
-  const notes = [...(found.notes || [])];
+  const notes = [...(found.notes || []), ...beforeNote(found.before)];
   if (untimed && ["openai", "whisperx", "deepgram", "elevenlabs", "assemblyai", "nemo", "parakeet", "aws", "google", "words", "transformers", "easycaptionkit"].includes(found.format)) {
     notes.push(`${untimed} ${untimed === 1 ? "word had" : "words had"} no time of ${untimed === 1 ? "its" : "their"} own and ${untimed === 1 ? "was" : "were"} placed between the words around ${untimed === 1 ? "it" : "them"}.`);
   }
@@ -1099,6 +1117,8 @@ function readWords(file, given = null) {
     // Segments never joined: an SRT's cues, a demo's steps.
     hard: Boolean(found.hard),
     byWord: timedOwn >= words.length * 0.9,
+    // More than a word in ten has a time that was spread over its line.
+    byLine: words.filter((w) => !w.timed && !w.placed).length > words.length * 0.1,
     // Words a person fixed in a words.json of this kit, which the
     // words.json a run writes from them keeps saying.
     fixed: Boolean(found.fixed),

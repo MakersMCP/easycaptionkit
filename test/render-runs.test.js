@@ -574,6 +574,33 @@ test("closing Chrome, or stopping the run, ends every process that holds its pro
   assert.deepEqual(fs.readdirSync(tmp).filter((n) => n.startsWith("easycaptionkit-chrome-")), []);
 });
 
+// Chrome hides each piece of memory it shares in its temporary folder for a moment (.com.google.Chrome.XXXXXX), and one
+// killed right then left it there, on GitHub's Ubuntu 24.04, once in six runs of another kit. All it makes is in its
+// profile now, which goes with it.
+test("Chrome makes nothing in the temporary folder but its profile, and one that is killed leaves nothing there", { skip: (skip || (process.platform !== "linux" && "needs Linux's /proc")) }, async () => {
+  const { launch } = require("../skills/easycaptionkit/scripts/lib/chrome");
+  const tmp = path.join(h.dir, "k");
+  fs.mkdirSync(tmp, { mode: 0o700 });
+  const before = process.env.TMPDIR;
+  process.env.TMPDIR = tmp;
+  try {
+    const browser = await launch({ width: 320, height: 240 });
+    try {
+      await (await browser.page()).call("Page.navigate", { url: "about:blank" });
+      assert.deepEqual(fs.readdirSync(tmp).map((name) => name.replace(/\w{6}$/, "")), ["easycaptionkit-chrome-"]);
+      process.kill(chromesUnder(tmp).find((p) => p.parent === process.pid).pid, "SIGKILL");
+      await assert.rejects(browser.lost, /^Error: Chrome was stopped by SIGKILL/);
+    } finally {
+      await browser.close();
+    }
+  } finally {
+    if (before === undefined) delete process.env.TMPDIR;
+    else process.env.TMPDIR = before;
+  }
+  assert.deepEqual(chromesUnder(tmp), []);
+  assert.deepEqual(fs.readdirSync(tmp), []);
+});
+
 // CHROME_PATH can name a script that starts Chrome and leaves another program running, which then holds the other ends
 // of Chrome's pipes. A run waited for that program each time: as Chrome was asked its version, and after its files were
 // in place and its summary printed, before its process ended.

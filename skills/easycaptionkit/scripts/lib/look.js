@@ -743,9 +743,9 @@ function licenseOf(kit, family) {
 }
 
 // options: { fonts (path to fonts.css), brand (path), font (family name),
-// highlight (color), box, lang (of CJK words, from cjkLanguage), arabic
-// (whether the words hold Arabic letters), scripts (the scripts of
-// SCRIPT_FAMILIES they hold letters of, from scriptsIn) }
+// highlight (color), style (line lights no word), box, lang (of CJK words,
+// from cjkLanguage), arabic (whether the words hold Arabic letters), scripts
+// (the scripts of SCRIPT_FAMILIES they hold letters of, from scriptsIn) }
 function chooseLook(options = {}) {
   const notes = [];
   if (options.font && !fontName(options.font)) throw new Error("--font takes a font family name, like Inter");
@@ -788,7 +788,7 @@ function chooseLook(options = {}) {
     if (picked) {
       highlight = picked.hex;
       highlightFrom = `the brand's ${picked.role || "color"} color`;
-    } else if (brand.colors.length) notes.push("None of the brand's colors is bright enough to light a word, so the default yellow is used. Give --highlight to pick one.");
+    } else if (brand.colors.length && options.style !== "line") notes.push("None of the brand's colors is bright enough to light a word, so the default yellow is used. Give --highlight to pick one.");
   }
   const lit = highlightMode(highlight, { box: Boolean(options.box) });
   return {

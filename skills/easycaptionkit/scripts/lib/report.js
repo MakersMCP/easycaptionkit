@@ -334,7 +334,7 @@ const makeWith = (program) => `write it to a new file and run ${runWith(program)
 // that version, so the run is the one this release was made for (kit
 // lessons 9.2). The version is said here alone; SKILL.md and the README
 // give the same and no other, as a test holds.
-const LAUNCH_FILM = "launch-film@0.4.3";
+const LAUNCH_FILM = "launch-film@0.4.4";
 const checkLine = (film) => `launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: fromStart(film) })} to a new file and run ${code(`npx -y ${LAUNCH_FILM} --params-once <that file>`)} from the folder this run was started in.`;
 
 // The options of a run as its parameters, with `more` in their place: the
@@ -350,7 +350,7 @@ function optionsParams(o, { subtitles = false } = {}) {
   if (o.style && o.style !== "karaoke") p.style = o.style;
   if (o.lines !== undefined && o.lines !== 2) p.lines = o.lines;
   if (o.maxChars !== undefined && !(subtitles && o.maxChars === 42)) p["max-chars"] = o.maxChars;
-  if (o.size !== undefined && o.size !== (o.style === "word" ? 9.5 : 6.5)) p.size = o.size;
+  if (o.size !== undefined && (o.sizeGiven || o.size !== (o.style === "word" ? 9.5 : 6.5))) p.size = o.size;
   if (o.position && o.position !== "bottom") p.position = o.position;
   if (o.box) p.box = true;
   if (!subtitles && o.libass) p.libass = true;
@@ -703,9 +703,10 @@ function readingSection(f) {
 function wordsSection(f) {
   const w = f.source;
   const lines = ["## The words", ""];
-  // The line style lights no word: there the estimate moves only the cut
-  // of a line too long for one caption.
-  const off = f.style === "line" ? "where a line too long for one caption is cut, the cut can come a little early or late" : "a lit word can come a little early or late";
+  // Such words are drawn in the line style, which lights none (caption.js
+  // drawnAs()): there the estimate moves only the cut of a line too long for
+  // one caption.
+  const off = f.style === "line" ? "no word is lit, and where a line too long for one caption is cut, the cut can come early or late" : "a lit word can come early or late";
   const steps = fromSteps(w);
   // Words with times of their own but for a few the file gives none, as
   // WhisperX gives a numeral none, which were placed between the words
@@ -715,7 +716,11 @@ function wordsSection(f) {
   const own = given.filter((x) => x.timed).length;
   const placed = given.filter((x) => x.placed).length;
   const some = own > 0 && placed > 0 && own + placed === given.length;
-  const how = some ? `${own} with ${own === 1 ? "its" : "their"} own time and ${placed} with none of ${placed === 1 ? "its" : "their"} own, placed between the words around ${placed === 1 ? "it" : "them"}` : w.byWord ? "each with its own time" : steps ? "each step's words shown while the step plays, spread over that time by their length" : `with times for whole lines only, spread over their words by length, so ${off}. A speech-to-text JSON with word times fixes that`;
+  // Some words with their own time and some with their line's alone, as where
+  // a segment of a speech-to-text JSON holds no words of its own.
+  const spread = given.length - own - placed;
+  const mixed = own > 0 && spread > 0 && !steps;
+  const how = mixed ? `${own} with ${own === 1 ? "its" : "their"} own time${placed ? `, ${placed} with none, placed between the words around ${placed === 1 ? "it" : "them"},` : ""} and ${spread} with the time of ${spread === 1 ? "its" : "their"} whole line alone, spread over it by length, so ${off}. A speech-to-text JSON with a time for every word fixes that` : some ? `${own} with ${own === 1 ? "its" : "their"} own time and ${placed} with none of ${placed === 1 ? "its" : "their"} own, placed between the words around ${placed === 1 ? "it" : "them"}` : w.byWord ? "each with its own time" : steps ? "each step's words shown while the step plays, spread over that time by their length" : `with times for whole lines only, spread over their words by length, so ${off}. A speech-to-text JSON with word times fixes that`;
   // Where the words first came from: the file the folder's first run read,
   // unless that was a words.json of this kit too, as one taken from another
   // folder is, which names no source; then the format its words first came
@@ -894,4 +899,4 @@ function captionsJson(f) {
   };
 }
 
-module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, paramsJson, paramsCode, runWith, runsLine, makeWith, checkLine, LAUNCH_FILM, subtitlesParams, captionParams, programOf, NPX, shown, toJson, terminal, soundText };
+module.exports = { captionsMarkdown, subtitlesMarkdown, captionsJson, marginsText, drewWith, setsAny, setsNone, boxedIn, machineHas, captionsOf, lettersOf, boxesText, installText, arg, quote, code, clock, realOf, fromStart, namedFromStart, paramsJson, paramsCode, runWith, runsLine, makeWith, checkLine, LAUNCH_FILM, subtitlesParams, captionParams, programOf, NPX, fromSteps, shown, toJson, terminal, soundText };

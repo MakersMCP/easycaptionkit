@@ -27,7 +27,8 @@ Options:
                       AssemblyAI, NeMo, Parakeet and others), an SRT or VTT
                       file, or easyscreenshotkit's steps.json
   --style <name>      karaoke (the spoken word lit), line or word
-                      (default: karaoke)
+                      (default: karaoke). Spoken words whose file times
+                      whole lines only, as an SRT does, are drawn as line
   --for <places>      tiktok, reels, shorts, youtube, x, linkedin or square,
                       several with commas; the captions keep clear of the
                       buttons of all of them (default: from the video's shape)
@@ -283,6 +284,7 @@ function build(r) {
   options.size = options.style === "word" ? 9.5 : 6.5;
   if (raw.size !== undefined) {
     options.size = Number(raw.size);
+    options.sizeGiven = true;
     if (!(options.size >= 2 && options.size <= 20)) throw new Error("--size takes 2 to 20, a percent of the phone's width or the frame's short side");
   }
   if (raw.highlight !== undefined) {
@@ -410,12 +412,12 @@ function dryRun(options) {
 
 function stylesText(json) {
   const styles = {
-    karaoke: "Each caption whole, one or more lines, with the word being spoken lit in the highlight color. The usual look on TikTok, Reels and Shorts.",
+    karaoke: "Each caption whole, one or more lines, with the word being spoken lit in the highlight color. The usual look on TikTok, Reels and Shorts. It takes a time for each word.",
     line: "Each caption whole, in one color. For YouTube, LinkedIn and anything people watch with the sound off for longer.",
-    word: "One word at a time, bigger, lit in the highlight color. For short, quick clips; --position middle puts it in the middle of the safe space.",
+    word: "One word at a time, bigger, lit in the highlight color. For short, quick clips; --position middle puts it in the middle of the safe space. It takes a time for each word.",
   };
   const fields = {
-    "--style": "karaoke, line or word",
+    "--style": "karaoke, line or word; spoken words whose file times whole lines only, as an SRT does, are drawn as line",
     "--for": `${PLACE_NAMES.join(", ")}: the apps whose buttons the captions keep clear of`,
     "--position": "bottom, middle or top of the space every place leaves free",
     "--lines": "1 to 3 lines a caption (karaoke and line)",

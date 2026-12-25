@@ -18,6 +18,7 @@ test("times in seconds, milliseconds, SRT, VTT and Google's forms", () => {
   assert.equal(seconds("00:00:01,500"), 1.5);
   assert.equal(seconds("00:01.250"), 1.25);
   assert.equal(seconds("1:02:03.25"), 3723.25);
+  assert.equal(seconds("-00:00:01.500"), -1.5);
   assert.ok(Number.isNaN(seconds("soon")));
 });
 
@@ -310,6 +311,56 @@ test("WebVTT, plain and with YouTube's inline word times", () => {
   assert.equal(youtube.words[1].start, 0.4);
   assert.equal(youtube.words[5].start, 2.5);
   assert.equal(youtube.byWord, true);
+});
+
+// Teams writes one where the transcript was started in a talk that was going on.
+test("a line that began before the video did begins at 0, and one that was over by then is left out and counted", () => {
+  const read = (name, content) => readWords(write(name, content));
+  const teams = read("teams.vtt", "WEBVTT\n\n-00:00:01.500 --> 00:00:02.000\n<v Ada>We tried it.</v>\n\n00:00:03.000 --> 00:00:04.000\nNobody.\n");
+  assert.deepEqual(texts(teams), ["We", "tried", "it.", "Nobody."]);
+  assert.equal(teams.words[0].start, 0);
+  assert.ok(teams.words[1].start > 0.3, "its words are spread from 0 on, not piled up there");
+  assert.equal(teams.words[2].end, 2);
+  assert.deepEqual(teams.notes, []);
+  const early = "1\n-00:00:03,000 --> -00:00:01,000\nEarly.\n\n2\n-00:00:01,000 --> 00:00:01,000\nFirst.\n\n3\n00:00:01,000 --> 00:00:02,000\nLate.\n";
+  for (const name of ["early.srt", "early.txt"]) {
+    const srt = read(name, early);
+    assert.deepEqual(texts(srt), ["First.", "Late."]);
+    assert.deepEqual([srt.words[0].start, srt.words[0].end], [0, 1]);
+    assert.deepEqual(srt.notes, ["1 line was over before the video begins, by its times, and was left out."]);
+  }
+  // Lines of a JSON file, with the times as numbers and as whisper.cpp writes them.
+  for (const lines of [[{ start: -1, end: 1, text: "one two" }, { start: 1, end: 2, text: "three four" }], { transcription: [{ timestamps: { from: "-00:00:01,000", to: "00:00:01,000" }, text: " one two" }] }]) {
+    const { words } = read("early.json", JSON.stringify(lines));
+    assert.deepEqual([words[0].start, words[1].end], [0, 1]);
+    assert.ok(words[1].start > 0.4, String(words[1].start));
+  }
+  // The words of lines that were over were piled up at 0, in the first caption.
+  const spoken = [[-5, -3, "gone gone"], [-3, 0, "gone too"], [-1, 1, "one two"], [1, 2, "three four"]];
+  const stamp = (t) => `${t < 0 ? "-" : ""}00:00:0${Math.abs(t)},000`;
+  for (const lines of [
+    spoken.map(([start, end, text]) => ({ start, end, text })),
+    { task: "transcribe", segments: spoken.map(([start, end, text]) => ({ start, end, text })) },
+    { chunks: spoken.map(([start, end, text]) => ({ timestamp: [start, end], text })) },
+    { transcription: spoken.map(([from, to, text]) => ({ timestamps: { from: stamp(from), to: stamp(to) }, text: ` ${text}` })) },
+  ]) {
+    const early = read("over.json", JSON.stringify(lines));
+    assert.deepEqual([texts(early), early.notes], [["one", "two", "three", "four"], ["2 lines were over before the video begins, by their times, and were left out."]]);
+  }
+  for (const [name, content] of [["gone.json", JSON.stringify([{ start: -5, end: -3, text: "gone gone" }])], ["gone.srt", "1\n-00:00:03,000 --> -00:00:01,000\nGone.\n"]]) {
+    assert.throws(() => read(name, content), /holds no words to caption: every line in it is over before the video begins, by its times$/);
+  }
+});
+
+test("of two cues that both began before the video did, the first was over as the second came on, so their words are in no caption together", () => {
+  const cues = [["-00:00:02.000", "00:00:01.000", "first speaker talks"], ["-00:00:00.500", "00:00:03.000", "second speaker answers"]];
+  for (const [name, content] of [
+    ["two.vtt", `WEBVTT\n\n${cues.map(([from, to, text]) => `${from} --> ${to}\n${text}\n`).join("\n")}`],
+    ["two.srt", cues.map(([from, to, text], i) => `${i + 1}\n${from} --> ${to}\n${text}\n`).join("\n").replace(/\./g, ",")],
+  ]) {
+    const two = readWords(write(name, content));
+    assert.deepEqual([texts(two).join(" "), two.words[0].start, two.words[2].end, two.notes], ["second speaker answers", 0, 3, ["1 line was over before the video begins, by its times, and was left out."]]);
+  }
 });
 
 test("easyscreenshotkit's steps.json: notes when steps have them, labels without waits when none do", () => {
