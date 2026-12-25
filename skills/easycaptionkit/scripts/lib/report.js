@@ -334,7 +334,7 @@ const makeWith = (program) => `write it to a new file and run ${runWith(program)
 // that version, so the run is the one this release was made for (kit
 // lessons 9.2). The version is said here alone; SKILL.md and the README
 // give the same and no other, as a test holds.
-const LAUNCH_FILM = "launch-film@0.4.4";
+const LAUNCH_FILM = "launch-film@0.4.5";
 const checkLine = (film) => `launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: fromStart(film) })} to a new file and run ${code(`npx -y ${LAUNCH_FILM} --params-once <that file>`)} from the folder this run was started in.`;
 
 // The options of a run as its parameters, with `more` in their place: the
