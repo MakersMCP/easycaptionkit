@@ -551,10 +551,19 @@ const WORK = /^\.easycaptionkit-work-\d+-[0-9a-f]{8}$/;
 const inWork = (hidden) => ["new", "fonts", ".before", ".replaced"].map((name) => path.join(hidden, name));
 const removeWork = (hidden) => removeHeld(hidden, inWork(hidden), path.join(hidden, "owner.json"));
 const DAY = 24 * 3600 * 1000;
-// The signals that stop a run, with the code it ends with: Ctrl+Break
-// sends SIGBREAK on Windows.
-const signalsOf = (platform) => ({ SIGINT: 130, SIGTERM: 143, SIGHUP: 129, ...(platform === "win32" ? { SIGBREAK: 149 } : {}) });
+// The signals that stop a run, with the code it ends with, 128 and the
+// signal's number: those that end a process and can be caught, as Ctrl-C,
+// Ctrl-\, a hang-up, and what a supervisor, a timer or a limit on processor
+// time sends. SIGUSR2 has another number on macOS. Ctrl+Break sends
+// SIGBREAK on Windows, which has none of the last four.
+const signalsOf = (platform) => ({
+  SIGINT: 130, SIGTERM: 143, SIGHUP: 129,
+  ...(platform === "win32" ? { SIGBREAK: 149 } : { SIGQUIT: 131, SIGUSR2: platform === "darwin" ? 159 : 140, SIGALRM: 142, SIGXCPU: 152 }),
+});
 const SIGNALS = signalsOf(process.platform);
+// Raised again, these would write the whole process to a core file: the run
+// ends with their code instead.
+const CORE = new Set(["SIGQUIT", "SIGXCPU"]);
 
 // What a work folder's owner.json holds, or null: read only as a file of its
 // own of the few bytes a run writes there. A folder that came from someone
@@ -741,7 +750,7 @@ function say(fd, text) {
 // It says so, on stdout too as JSON with --json, and ends by that signal,
 // so a shell running the kit in a loop stops the loop too: bash goes on
 // unless its program died by SIGINT. Windows has no such signals; there
-// the code says it.
+// the code says it, as it does for those of CORE.
 function stopBySignal(signal, { json = false } = {}) {
   if (stopping) return;
   stopping = true;
@@ -752,7 +761,7 @@ function stopBySignal(signal, { json = false } = {}) {
   if (message) say(2, `easycaptionkit: ${terminal(message)}\n`);
   for (const [name, listener] of watching) process.removeListener(name, listener);
   watching.clear();
-  if (process.platform !== "win32" && process.listenerCount(signal) === 0) {
+  if (process.platform !== "win32" && !CORE.has(signal) && process.listenerCount(signal) === 0) {
     process.kill(process.pid, signal);
     // Only reached when the signal does not end the process.
     setTimeout(() => process.exit(SIGNALS[signal] || 143), 500);

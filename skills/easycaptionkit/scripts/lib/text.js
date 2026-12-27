@@ -89,20 +89,39 @@ function endsClause(word) {
   return CLAUSE.test(word);
 }
 
-// Characters only Traditional Chinese writes, and their Simplified forms.
-const TRADITIONAL = /[這個們來時會為國說學對開關從東動發經過還進樣點實麼現間長書車門見話讓頭]/gu;
-const SIMPLIFIED = /[这个们来时会为国说学对开关从东动发经过还进样点实么现间长书车门见话让头]/gu;
+// The signs of an old encoding of two bytes: the first byte runs from `row`
+// to 0xf9, the second one from `column` to 0xfe. A Node.js without the tables
+// of such encodings gives none.
+function signsOf(encoding, row, column) {
+  const bytes = [];
+  for (let first = row; first <= 0xf9; first++) for (let second = column; second <= 0xfe; second++) bytes.push(first, second);
+  try {
+    return new Set(new TextDecoder(encoding).decode(Uint8Array.from(bytes)));
+  } catch {
+    return new Set();
+  }
+}
+
+// Whether Chinese words are in Traditional signs: more of them are only in
+// Big5, the encoding of Taiwan, than only in GB 2312, the mainland's first
+// one, which has the simplified signs. After easybrandkit's lib/stand.js.
+let signs = null;
+function traditional(text) {
+  signs ||= { big5: signsOf("big5", 0xa4, 0x40), gb2312: signsOf("gb18030", 0xb0, 0xa1) };
+  const only = (one, other) => text.match(/\p{Script=Han}/gu).filter((sign) => one.has(sign) && !other.has(sign)).length;
+  return only(signs.big5, signs.gb2312) > only(signs.gb2312, signs.big5);
+}
 
 // The language of CJK words, from their letters: Japanese where there is
 // kana, Korean where there is Hangul, else Chinese for Han, Traditional
-// where its own characters outnumber the Simplified ones. "ja", "ko",
+// where its own signs outnumber the Simplified ones. "ja", "ko",
 // "zh-Hans", "zh-Hant", or "" for words with none of them.
 function cjkLanguage(texts) {
   const text = texts.join(" ");
   if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return "ja";
   if (/\p{Script=Hangul}/u.test(text)) return "ko";
   if (!/\p{Script=Han}/u.test(text)) return "";
-  return (text.match(TRADITIONAL) || []).length > (text.match(SIMPLIFIED) || []).length ? "zh-Hant" : "zh-Hans";
+  return traditional(text) ? "zh-Hant" : "zh-Hans";
 }
 
 // A letter of the Arabic script, which Arabic, Persian and Urdu are

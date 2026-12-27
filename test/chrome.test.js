@@ -234,23 +234,72 @@ test("in a temporary folder where others may give what is there another name, Ch
   }
 });
 
-test("a run stopped as Chrome is asked its version leaves no folder of the asking in the temporary folder", { skip: skip || (!h.hasFfmpeg && "needs ffmpeg") }, async () => {
+// Ctrl-\, SIGUSR2, SIGALRM and SIGXCPU ended a run where it was, with its folders left behind. After Ctrl-\ and SIGXCPU,
+// which would write the process to a core file, the run ends with a code.
+test("a run stopped as Chrome is asked its version, by any signal that ends a process and can be caught, says so and leaves no folder of the asking in the temporary folder", { skip: skip || (!h.hasFfmpeg && "needs ffmpeg") }, async () => {
   const { spawn } = require("node:child_process");
   const video = h.video({ width: 320, height: 240, seconds: 1, sound: "none" });
   const words = h.write("stopped-asking.json", { words: h.evenWords("one two", { start: 0.1, each: 0.2, gap: 0.05 }) });
-  await Promise.all(["SIGINT", "SIGTERM", "SIGHUP"].map(async (signal) => {
+  const byCode = { SIGQUIT: 131, SIGXCPU: 152 };
+  await Promise.all(["SIGINT", "SIGTERM", "SIGHUP", "SIGUSR2", "SIGALRM", ...Object.keys(byCode)].map(async (signal) => {
     const { folder, chrome, tmp } = standIn(`stopped-asking-${signal}`);
     const asked = path.join(folder, "asked");
     fs.writeFileSync(chrome, `#!/bin/sh\necho asked > ${h.sq(asked)}\nexec sleep 60\n`, { mode: 0o755 });
-    const child = spawn(process.execPath, [h.CLI, video, "--words", words, "--out", path.join(folder, "out")], { env: { ...process.env, TMPDIR: tmp, CHROME_PATH: chrome }, stdio: "ignore" });
-    const ended = new Promise((resolve) => child.once("exit", (code, by) => resolve(by)));
+    const child = spawn(process.execPath, [h.CLI, video, "--words", words, "--out", path.join(folder, "out")], { env: { ...process.env, TMPDIR: tmp, CHROME_PATH: chrome }, stdio: ["ignore", "ignore", "pipe"] });
+    let said = "";
+    child.stderr.on("data", (d) => (said += d));
+    const ended = new Promise((resolve) => child.once("close", (code, by) => resolve([code, by])));
     for (let waited = 0; waited < 30_000 && !fs.existsSync(asked); waited += 50) await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(fs.readdirSync(tmp).length, 1, "Chrome is asked in a folder of its own");
     child.kill(signal);
-    assert.equal(await ended, signal);
+    assert.deepEqual(await ended, byCode[signal] ? [byCode[signal], null] : [null, signal]);
+    assert.match(said, /(?:^|\n)easycaptionkit: stopped\n$/, signal);
     assert.deepEqual(fs.readdirSync(tmp), [], signal);
     assert.equal(fs.existsSync(path.join(folder, "out")), false);
   }));
+});
+
+// Chrome's helpers have a process open files for them, the broker, whose command line names its type alone. After
+// Ctrl-\, which reaches it too, it went on for 5 s once Chrome and its helpers were gone.
+test("a broker, which names no profile, goes with its Chrome once its helper has ended, and one whose helper runs, or in another process group, stays", { skip: process.platform !== "linux" && "a Chrome's helpers are told so on Linux alone" }, async (t) => {
+  const { folder, chrome, tmp } = standIn("broker-chrome");
+  const { TMPDIR, CHROME_PATH } = process.env;
+  const pids = {};
+  // A process that is gone, or that only waits to be taken up, has no command line.
+  const runs = (pid) => {
+    try {
+      return fs.readFileSync(`/proc/${pid}/cmdline`, "utf8") !== "";
+    } catch {
+      return false;
+    }
+  };
+  t.after(() => {
+    for (const pid of Object.values(pids)) if (runs(pid)) process.kill(pid, "SIGKILL");
+    for (const [key, value] of Object.entries({ TMPDIR, CHROME_PATH })) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const written = async (file) => {
+    for (let waited = 0; waited < 10_000 && !(fs.existsSync(file) && fs.readFileSync(file, "utf8")); waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    return Number(fs.readFileSync(file, "utf8"));
+  };
+  const broker = ["-e", "setTimeout(() => {}, 30000)", "--", "--type=broker"];
+  const kept = path.join(folder, "kept.pid");
+  const helper = `const { pid } = require("child_process").spawn(process.execPath, ${JSON.stringify(broker)}, { stdio: "ignore" }); require("fs").writeFileSync(${JSON.stringify(kept)}, String(pid)); setTimeout(() => {}, 30000)`;
+  pids["another Chrome's helper"] = spawn(process.execPath, ["-e", helper, "--", "--type=gpu-process"], { stdio: "ignore" }).pid;
+  pids["a broker of another process group"] = spawn(process.execPath, broker, { stdio: "ignore", detached: true }).pid;
+  pids["the broker of a helper that runs"] = await written(kept);
+  // A Chrome that ends at once and leaves its broker, as one that Ctrl-\ ended does.
+  const left = path.join(folder, "left.pid");
+  fs.writeFileSync(chrome, `#!/bin/sh\n[ "$1" = --version ] && { echo 'Chromium 140.0.0.0, a stand-in'; exit 0; }\n${h.sq(process.execPath)} -e 'setTimeout(() => {}, 30000)' -- --type=broker 2>/dev/null 3>&- 4>&- &\necho $! > ${h.sq(left)}\nexit 1\n`, { mode: 0o755 });
+  Object.assign(process.env, { TMPDIR: tmp, CHROME_PATH: chrome });
+  await assert.rejects(require(CHROME_JS).launch(), /^Error: Chrome stopped/);
+  const its = "the Chrome's own broker";
+  pids[its] = await written(left);
+  assert.equal(runs(pids[its]), false, its);
+  delete pids[its];
+  for (const [name, pid] of Object.entries(pids)) assert.ok(runs(pid), name);
 });
 
 test("Chrome starts with a resolver rule that fails every name and address it would reach, 127.0.0.1 too, where a proxy that a Chrome policy names may listen, and its requests still go to the kit's proxy", { skip }, async () => {

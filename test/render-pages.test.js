@@ -119,6 +119,31 @@ test("Chrome names the fonts of a text every time it is asked, the first font of
   }
 });
 
+// Liberation Sans, Arial and Noto Sans have a < and the stroke, and no place for the stroke: it stood beside the <.
+test("a sign with a stroke through it that the first font has in two pieces alone is drawn in one, out of a font of this machine that has it so, and no other letter moves to that font", { skip }, async () => {
+  const { renderStates } = require("../skills/easycaptionkit/scripts/lib/render");
+  const { buildCues, states } = require("../skills/easycaptionkit/scripts/lib/cues");
+  const { chooseLook } = require("../skills/easycaptionkit/scripts/lib/look");
+  const { captionLayout } = require("../skills/easycaptionkit/scripts/lib/places");
+  const place = captionLayout(1080, 1920, ["tiktok"], { style: "karaoke", size: 6.5, lines: 2 });
+  const drawn = async (name, text, font) => {
+    const read = readWords(h.write(`${name}.srt`, `1\n00:00:00,500 --> 00:00:02,500\n${text}\n`));
+    const cues = buildCues(read.words, { lines: 2, maxChars: 14, hard: read.hard, duration: 3 });
+    const dir = out(name);
+    fs.mkdirSync(dir, { recursive: true });
+    return renderStates({ cues, words: read.words, states: states(cues, read.words, "karaoke"), style: "karaoke", look: chooseLook({ font }), place, duration: 3, dir });
+  };
+  // The kit's own list begins with Helvetica Neue on macOS, which puts the stroke in its place, in two shapes: the kit
+  // leaves such a sign as it is. So Arial is asked for by name, and Noto Sans too but on macOS, which does not have it.
+  for (const [name, font] of [["stroke", "Arial"], ...(process.platform === "darwin" ? [] : [["stroke-noto", "Noto Sans"]])]) {
+    const { first, fonts } = await drawn(name, "a \u226e b \u226f c \u2260 d", font);
+    // Seven letters, each one shape: the words' font draws the four that are no signs, and its own ≠ where it has one.
+    assert.equal(fonts.reduce((sum, one) => sum + one.glyphs, 0), 7, JSON.stringify(fonts));
+    const own = fonts.find((one) => one.family === first);
+    assert.ok(own && own.glyphs >= 4, JSON.stringify(fonts));
+  }
+});
+
 test("a letter no font on this machine has, which Chrome draws as a box and says the first font of the list drew, is named with its caption in the notes and CAPTIONS.md with what to do, and the fonts they name drew the others; libass says the same of its boxes, and neither takes a no-break hyphen for one", { skip: skip || (!h.hasFontconfig && "needs fontconfig") }, function () {
   // A letter of the last private use plane, which no font has, between
   // words any font has. A no-break hyphen, which Liberation Sans 2.1

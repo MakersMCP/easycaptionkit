@@ -349,6 +349,9 @@ test("a fonts.css or _brand.yml of long runs is read in moments: no pattern scan
 test("CJK captions take the CJK families of their language, before Noto Sans, so Chrome draws their bold, and the page says the language", () => {
   const { cjkLanguage } = require("../skills/easycaptionkit/scripts/lib/text");
   assert.deepEqual([["今日は", "新しい"], ["오늘은"], ["今天", "我们", "说"], ["這個", "我們", "說"], ["Hello", "world"], ["中文"], ["東京"]].map(cjkLanguage), ["ja", "ko", "zh-Hans", "zh-Hant", "", "zh-Hans", "zh-Hant"]);
+  // Every sign that Big5 alone or GB 2312 alone has tells: a list of 35 signs took the first three for Simplified.
+  assert.deepEqual([["臺灣", "旅遊"], ["歡迎", "光臨"], ["麵包", "剛", "出爐"]].map(cjkLanguage), ["zh-Hant", "zh-Hant", "zh-Hant"]);
+  assert.deepEqual([["东京", "欢迎", "您"], ["热", "面包"]].map(cjkLanguage), ["zh-Hans", "zh-Hans"]);
   const stack = (lang) => chooseLook({ lang }).stack.split(", ");
   const ja = stack("ja");
   assert.ok(ja.indexOf('"Noto Sans CJK JP"') > ja.indexOf('"Noto Color Emoji"') && ja.indexOf('"Noto Sans CJK JP"') < ja.indexOf('"Noto Sans"'), ja.join(", "));

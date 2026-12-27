@@ -184,6 +184,27 @@ window.__fit = () => {
   cap.style.translate = "0 " + shift + "px";
   return { scales, top: top + shift, bottom: bottom + shift, shift };
 };
+// How far the ink of a sign with a stroke reaches out of the room it takes,
+// or past the plain sign's ink on the right more than on the left, in shares
+// of the letters' height: a stroke in its place gives next to nothing.
+window.__strokeOut = (sign) => {
+  pen.font = D.weight + " 100px " + D.stack;
+  const [struck, plain] = [sign, sign.normalize("NFD")[0]].map((text) => pen.measureText(text));
+  const further = struck.actualBoundingBoxRight - plain.actualBoundingBoxRight - (struck.actualBoundingBoxLeft - plain.actualBoundingBoxLeft);
+  return Math.max(further, struck.actualBoundingBoxRight - struck.width) / 100;
+};
+// Has a font of this machine, by its PostScript name, draw these signs alone,
+// before the fonts of the list; false where it is not here.
+const SIGNS = "easycaptionkit signs";
+window.__signsFrom = async (font, range) => {
+  const face = new FontFace(SIGNS, 'local("' + font + '")', { weight: String(D.weight), unicodeRange: range });
+  if (!(await face.load().then(() => true, () => false))) return false;
+  document.fonts.add(face);
+  const first = JSON.stringify(SIGNS) + ", ";
+  if (!D.stack.startsWith(first)) D.stack = first + D.stack;
+  for (const id of ["cap", "probe"]) document.getElementById(id).style.fontFamily = D.stack;
+  return true;
+};
 window.__show = (c, lit, solo) => {
   const scale = c < 0 ? 1 : D.style === "word" ? D.scales[c][solo] : D.scales[c];
   build(c, lit, solo, scale);
@@ -198,6 +219,39 @@ function pageHtml(look, place, style, data) {
 <body><div id="cap"></div><div id="probe"></div>
 <script>window.__data = ${JSON.stringify(data).replace(/</g, "\\u003c")};</script>
 <script>${SCRIPT}</script></body></html>`;
+}
+
+// The signs of a text with a stroke through them, such as ≠ and ≯, each once.
+// Unicode writes one as the plain sign and the stroke U+0338 too, and a font
+// that has these two alone, as Noto Sans, or Liberation Sans for ≯, sets the
+// stroke beside the sign.
+const struckIn = (text) => [...new Set(text)].filter((sign) => sign.normalize("NFD").indexOf("\u0338") > 0);
+// Fonts that have such signs in one piece, by their PostScript names, on
+// macOS, Linux and Windows: those with a bold face first, for bold captions
+// that face, then the ones with a regular face alone.
+const signFonts = (weight) => [
+  ...(weight >= 600
+    ? ["Menlo-Bold", "DejaVuSans-Bold", "NotoSansCJKjp-Bold", "NotoSansCJKkr-Bold", "NotoSansCJKsc-Bold", "NotoSansCJKtc-Bold"]
+    : ["Menlo-Regular", "DejaVuSans", "NotoSansCJKjp-Regular", "NotoSansCJKkr-Regular", "NotoSansCJKsc-Regular", "NotoSansCJKtc-Regular"]),
+  "NotoSansMath-Regular", "AppleSymbols", "SegoeUISymbol",
+];
+// Those signs that are the mirror image of one another, two by two: between
+// words from right to left Chrome draws the other one, of a font that has it.
+const MIRRORED = "∉∌∤⫮≮≯≰≱≴≵≸≹⊀⊁⊄⊅⊈⊉⋠⋡⋢⋣⋪⋫⋬⋭";
+const rangeOf = (sign) => [sign, MIRRORED.includes(sign) ? MIRRORED[MIRRORED.indexOf(sign) ^ 1] : ""].filter(Boolean).map((one) => `U+${one.codePointAt(0).toString(16)}`).join();
+
+// Has each sign with a stroke that the fonts of the look set the stroke
+// beside come in one piece, out of the first font of this machine that has it
+// so, which is seen once it draws it. One that no font here has so stays as it
+// is, and so does one that comes well out of the look's own fonts.
+async function wholeSigns(page, text, weight) {
+  const pieces = async (sign) => (await fontsOf(page, sign)).reduce((sum, font) => sum + font.glyphs, 0);
+  for (const sign of struckIn(text)) {
+    if ((await pieces(sign)) < 2 || (await evaluate(page, `__strokeOut(${JSON.stringify(sign)})`)) < 0.1) continue;
+    for (const font of signFonts(weight)) {
+      if ((await evaluate(page, `__signsFrom(${JSON.stringify(font)}, ${JSON.stringify(rangeOf(sign))})`)) && (await pieces(sign)) === 1) break;
+    }
+  }
 }
 
 // Draws every state of the timeline to PNGs in `dir` and puts them in one
@@ -254,6 +308,7 @@ async function renderStates({ cues, words, states, style, look, place, duration,
       })()`,
       60_000,
     );
+    await wholeSigns(page, letters, look.weight);
     const named = await fontsOf(page, probeText);
     // A letter no font Chrome found has is a box, which Chrome says the
     // first font of the list drew. Those letters are left out when it is

@@ -590,9 +590,9 @@ async function main() {
     }
   }
   const log = options.json ? () => {} : (line) => process.stderr.write(`${terminal(line)}\n`);
-  // The kit's own listeners for SIGINT, SIGTERM and SIGHUP come once the
-  // parameters are taken, as takeParams() holds those signals across the
-  // removal of a --params-once file.
+  // The kit's own listeners for signals come once the parameters are taken,
+  // as takeParams() holds SIGINT, SIGTERM and SIGHUP across the removal of a
+  // --params-once file.
   const { captionVideo, makeSubtitles, stopOnSignals, stopped, began } = require("./lib/caption");
   stopOnSignals({ json: options.json });
   try {

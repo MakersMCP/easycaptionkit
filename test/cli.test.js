@@ -1858,7 +1858,7 @@ test("a captioning run started in a folder and given every file by its whole pat
     const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
     const object = { video: `${F}/clip.mp4`, words: `${O}/words.json`, style: "line", ...(libass ? { libass: true } : {}), brand: `${F}/brand`, fonts: `${F}/fonts`, out: O };
     assert.ok(md.includes(`edit its text there and make the video again from it: ${paramsCode(object)}. ${runsLine(NPX)}\n`), `${p.label}: ${md}`);
-    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.4.5 --params-once <that file>\` from the folder this run was started in.\n`), md);
+    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.5.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
     assert.equal(md.split(runsLine(NPX)).length, 2, md);
     assert.ok(r.stdout.startsWith(`Captioned clip.mp4 in ${O}\n`), r.stdout);
     assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md, then look at sheet.png and safe-zones.png.`), r.stdout);
@@ -2040,10 +2040,13 @@ test("a link or a file named like a work folder is no run's: nothing is taken fr
   assert.equal(fs.existsSync(work), false, "the work folder itself goes");
 });
 
-test("Ctrl+Break, which sends SIGBREAK on Windows, stops a run there as Ctrl+C does", () => {
+test("Ctrl+Break, which sends SIGBREAK on Windows, stops a run there as Ctrl+C does, and elsewhere so does every signal that ends a process and can be caught", () => {
   const { signalsOf } = require("../skills/easycaptionkit/scripts/lib/caption");
   assert.deepEqual(signalsOf("win32"), { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 });
-  assert.deepEqual(signalsOf("linux"), { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 });
+  assert.deepEqual(signalsOf("linux"), { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGQUIT: 131, SIGUSR2: 140, SIGALRM: 142, SIGXCPU: 152 });
+  // The code of each on this system, 128 and its number.
+  const { signals } = require("node:os").constants;
+  for (const [signal, code] of Object.entries(signalsOf(process.platform))) assert.equal(code, 128 + signals[signal], signal);
 });
 
 test("a signal that comes while a subtitles run works without a pause, cutting a large words file into captions or writing them, stops it, where the run went on to its end and the signal went unheard", { skip: process.platform === "win32" && "needs POSIX signals" }, async () => {
@@ -2666,7 +2669,7 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // from there, as the file says once; where the run says nothing of how it was started, with npx and this version.
   const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.ok(md.includes(`make the video again from it: ${paramsCode({ words: "./my out/words.json", out: "./my out" })}. ${runsLine(NPX)}\n`), md);
-  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.4.5 --params-once <that file>\` from the folder this run was started in.\n`), md);
+  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.5.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
   assert.equal(md.split(runsLine(NPX)).length, 2, md);
   // libass, by name: it cannot say what drew.
   const byName = section(captionsMarkdown(facts({ drawnWith: "libass", look: { ...look, family: "Geist", from: "machine" }, fontsDrawn: [], reach: null })), "## Look", "## Where");
