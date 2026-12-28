@@ -183,26 +183,30 @@ test("the words.json of a whole talk, fixed once by hand, captions a part of it,
   assert.equal(jsonOf(out("demo-part"), "words.json").demo.duration, 12);
 });
 
+// The notes a part of a demo has, each with its times there: [text, start, end].
+// Its words follow one another.
+const demoOf = (name, duration, ...steps) => write(`talk/${name}.json`, { kind: "demo", video: { file: "demo.mp4", duration }, steps: steps.map(([start, end, note]) => ({ start, end, note })) });
+const seen = (file, from, lasts) => {
+  const { words } = readWords(file, null, { from, lasts });
+  assert.ok(words.every((w, i) => w.end > w.start && (!i || w.start >= words[i - 1].end - 1e-6)), JSON.stringify(words));
+  return [...new Set(words.map((w) => w.seg))].map((seg) => words.filter((w) => w.seg === seg)).map((of) => [texts(of).join(" "), of[0].start, of.at(-1).end]);
+};
+
 test("a demo's note that is up where the clip begins or ends keeps all its words over the time it has left, and one with too little of it left is left out", () => {
-  const steps = write("talk/long-steps.json", { kind: "demo", video: { file: "demo.mp4", duration: 20 }, steps: [{ start: 0, end: 8.5, note: "Open the pricing page and pick a plan" }, { start: 8.5, end: 14, note: "Pay for it with the card you like" }, { start: 14, end: 20, note: "Done" }] });
-  const seen = (file, from, lasts) => {
-    const { words } = readWords(file, null, { from, lasts });
-    assert.ok(words.every((w, i) => w.end > w.start && (!i || w.start >= words[i - 1].end - 1e-6)), JSON.stringify(words));
-    return [...new Set(words.map((w) => w.seg))].map((seg) => words.filter((w) => w.seg === seg)).map((of) => [textOf(of.map((w) => ({ word: w.text }))), of[0].start, of.at(-1).end]);
-  };
+  const steps = demoOf("long-steps", 20, [0, 8.5, "Open the pricing page and pick a plan"], [8.5, 14, "Pay for it with the card you like"], [14, 20, "Done"]);
   assert.deepEqual(seen(steps, 5, 7), [["Open the pricing page and pick a plan", 0, 3.5], ["Pay for it with the card you like", 3.5, 7]]);
   assert.deepEqual(seen(steps, 7.6, 8), [["Pay for it with the card you like", 0.9, 6.4], ["Done", 6.4, 8]]);
   assert.deepEqual(seen(steps, 2, 7.4), [["Open the pricing page and pick a plan", 0, 6.5]]);
   assert.deepEqual(seen(steps, 2, 3), [["Open the pricing page and pick a plan", 0, 3]]);
 
   // A note of 0.8 s with 0.7 or 0.3 of them left.
-  const quick = write("talk/quick-steps.json", { kind: "demo", video: { file: "demo.mp4", duration: 9 }, steps: [{ start: 2, end: 2.8, note: "Open it now" }, { start: 2.8, end: 9, note: "Pay" }] });
+  const quick = demoOf("quick-steps", 9, [2, 2.8, "Open it now"], [2.8, 9, "Pay"]);
   assert.deepEqual(seen(quick, 2.1, 5), [["Open it now", 0, 0.7], ["Pay", 0.7, 5]]);
   assert.deepEqual(seen(quick, 2.5, 5), [["Pay", 0.3, 5]]);
 
   // 4.4 and the 23.3 s left of 27.7 make 27.699999999999996: the last note
   // is whole there, and each word stays at its own time.
-  const dusty = write("talk/dusty-steps.json", { kind: "demo", video: { file: "demo.mp4", duration: 27.7 }, steps: [{ start: 0, end: 20, note: "Open it" }, { start: 20, end: 27.7, note: "Pay for it here" }] });
+  const dusty = demoOf("dusty-steps", 27.7, [0, 20, "Open it"], [20, 27.7, "Pay for it here"]);
   const starts = (part) => readWords(dusty, null, part).words.slice(-4).map((w) => w.start);
   starts({ from: 4.4 }).forEach((t, i) => assert.ok(Math.abs(t - (starts({})[i] - 4.4)) < 1e-5, `${starts({ from: 4.4 })} | ${starts({})}`));
 
@@ -212,6 +216,50 @@ test("a demo's note that is up where the clip begins or ends keeps all its words
   const part = caption(["subtitles", steps, "--words-from", "5", "--out", out("demo-cut")]);
   assert.equal(part.cues.map((c) => c.text.replace(/\n/g, " ")).join(" "), "Open the pricing page and pick a plan Pay for it with the card you like Done");
   assert.equal(part.cues[0].start, 0);
+});
+
+test("a long note of a demo that ends with the clip is read to its last word, and a note with a blink of time there is left out", () => {
+  const long = "Type the address of the person you want to have on your team, press the button under it, and then wait for the mail to come in";
+  const steps = demoOf("tight-steps", 9, [0, 3.5, "Open the page"], [3.5, 5, long], [5, 9, "Done"]);
+  assert.deepEqual(seen(steps, 1, 4), [["Open the page", 0, 2.5], [long, 2.5, 4]]);
+  // Ended a hair before the clip does, and with 0.04 to 0.15 s of the next note in the clip.
+  assert.deepEqual(seen(steps, 1, 4.03), [["Open the page", 0, 2.5], [long, 2.5, 4]]);
+  for (const more of [0.04, 0.08, 0.15]) assert.deepEqual(seen(steps, 1, 2.5 + more), [["Open the page", 0, 2.5]], `${more}`);
+  // One as short as a blink itself is not made to last by its half.
+  const blink = demoOf("blink-steps", 9, [0, 4, "Open the page"], [4, 4.3, "Yes"], [4.3, 9, "Pay for it"]);
+  assert.deepEqual(seen(blink, 1, 3.18), [["Open the page", 0, 3]]);
+  assert.deepEqual(seen(blink, 1, 3.25), [["Open the page", 0, 3], ["Yes", 3, 3.25]]);
+});
+
+test("steps of a demo that begin together are shown together in a part of it too", () => {
+  const steps = write("talk/together-steps.json", { kind: "demo", video: { file: "demo.mp4", duration: 9 }, steps: [{ start: 0, end: 4, action: "visit", label: "Open the page" }, { start: 5.012, end: 5.012, action: "visit", label: "Open /tel.html" }, { start: 5.012, end: 6.298, action: "click", label: "Click #next" }] });
+  const cues = (...part) => caption(["subtitles", steps, ...part, "--out", out(`together-${part[1] || "whole"}`)]).cues.map((c) => [c.text.replace(/\n/g, " "), c.start]);
+  assert.deepEqual(cues(), [["Open the page", 0], ["Open /tel.html Click #next", 5.012]]);
+  assert.deepEqual(cues("--words-from", "5"), [["Open /tel.html Click #next", 0.012]]);
+  assert.deepEqual(cues("--words-from", "5.1"), [["Open /tel.html Click #next", 0]]);
+  assert.deepEqual(cues("--words-from", "5.3"), [["Open /tel.html Click #next", 0]]);
+});
+
+test("a part of a demo with no note to read says so, with the time of the next note, and not that the notes are over", () => {
+  const steps = demoOf("quiet-steps", 60, [0, 3, "Open the pricing page and pick a plan"], [45, 60, "Send the form"]);
+  const refused = (from, lasts, file = steps) => {
+    try {
+      readWords(file, null, { from, lasts });
+    } catch (err) {
+      return err.message.replace(/^(.*?)\/\S*\/(\S+\.json)/, "$1$2");
+    }
+    return "nothing refused";
+  };
+  // The first note is up to 10 s, the second one from 45 s to 55 s.
+  assert.match(refused(20, 12), /^No word in quiet-steps\.json is said in this video, which --words-from makes the part from 0:20 to 0:32: the next one starts at 0:45, and the last one ends at 0:55\. A part nobody speaks in has no captions;/);
+  assert.match(refused(56, 4), /^No word in quiet-steps\.json is said after 0:56, .* the last one ends at 0:55\./);
+  // Less than a second of a note is in the part, at its beginning, at its end or at both.
+  const little = (part) => new RegExp(`^Every note of quiet-steps\\.json that is up in this video, which --words-from makes the part from ${part}, has less than a second there, too little to read it\\. A part with no note to read has no captions; where there should be one, --words-from is another time$`);
+  assert.match(refused(9.2, 12), little("0:09\\.2 to 0:21\\.2"));
+  assert.match(refused(20, 25.5), little("0:20 to 0:45\\.5"));
+  assert.match(refused(54.4), little("0:54\\.4 to 1:00"));
+  const endless = write("talk/endless-steps.json", { kind: "demo", steps: [{ start: 0, end: 9, note: "Open it" }] });
+  assert.match(refused(8.5, undefined, endless), /^Every note of endless-steps\.json that is up in this video, which --words-from makes the part from 0:08\.5 on, has less than a second there/);
 });
 
 test("a run over another font keeps words-from only where it reads the run's own words file", () => {
@@ -322,9 +370,10 @@ test("--help, the README and SKILL.md say when words-from is given and when it i
   assert.ok(flat(run(["--help"]).stdout).includes("the words are those of a longer video, as a whole talk's, and this one begins at that time of it, e.g. 12:30, 1:02:05.5 or 750: the --from a reframekit clip was cut with. Not for words made from this video itself"));
   assert.ok(file("README.md").includes("with `--words-from 12:30`, the transcript of a whole talk captions the clip that begins at 12:30 of it."));
   assert.ok(file("README.md").includes("Words made from the clip itself take no `--words-from`."));
-  assert.ok(file("README.md").includes("a note that is up when the part begins or ends keeps all its words, over the time it has left there."));
+  assert.ok(file("README.md").includes("a note that is up when the part begins or ends keeps all its words, over the time it has left there, or is left out where that is too short to read it."));
   const skill = file("skills", "easycaptionkit", "SKILL.md");
   assert.ok(skill.includes('`"words-from": "12:30"` says that the words are those of a longer video and that this one begins at 12:30 of it'));
+  assert.ok(skill.includes("a note that is up when the part begins or ends keeps all its words, or is left out where too little time is left to read it."));
   assert.ok(skill.includes("Leave it out when the words were made from this video itself"));
   assert.ok(skill.includes("Where you do not know the time the clip was cut at, ask the user for it."));
   assert.ok(skill.includes("Where the message names two times in place of a run, the words fixed there are those of another part of the longer video"));

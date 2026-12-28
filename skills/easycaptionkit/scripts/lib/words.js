@@ -1033,24 +1033,27 @@ const startedBy = (words, duration) => words.filter((w) => w.start < duration - 
 // stand where its rest was cut off. So a note that is up at `from` or at
 // `until` keeps all its words, over the time it has between the two. With
 // less than a second of it nobody could read them, and the note is left out,
-// but for a short one that has half of its time there or more.
-const LEAST_NOTE = 1;
+// but for a short one that has half of its time there or more. Steps that
+// begin together are one note here, as buildCues shows them.
+const [LEAST_NOTE, LEAST_CUT] = [1, 0.2];
 function notesIn(words, from, until) {
-  const notes = new Map();
+  const notes = [];
   for (const w of words) {
-    if (notes.has(w.seg)) notes.get(w.seg).push(w);
-    else notes.set(w.seg, [w]);
+    const note = notes[notes.length - 1];
+    if (note && (w.seg === note[note.length - 1].seg || w.start <= note[0].start)) note.push(w);
+    else notes.push([w]);
   }
-  return [...notes.values()].flatMap((note) => {
-    const [begins, ends] = [note[0].start, note[note.length - 1].end];
-    // By more than the dust of a subtraction.
-    const [early, late] = [from - begins > 0.001, ends - until > 0.001];
-    if (!early && !late) return note;
-    const [start, end] = [early ? from : begins, late ? until : ends];
-    if (end - start < Math.min(LEAST_NOTE, (ends - begins) / 2)) return [];
+  return notes.flatMap((note) => {
+    const [begins, ends] = [note[0].start, note.reduce((end, w) => Math.max(end, w.end), 0)];
     // Its last word begins a tenth of a second before the video ends at the
-    // latest, so it is still read there (see startedBy).
-    const cut = spread(note.map((w) => ({ ...w })), start, late ? end - 0.1 : end);
+    // latest, so it is still read there (see startedBy), also where the note
+    // ends with the video. A thousandth is the dust of a subtraction.
+    const early = from - begins > 0.001;
+    const late = ends - until > 0.001 || (begins < until && note[note.length - 1].start > until - 0.1);
+    if (!early && !late) return note;
+    const [start, end] = [early ? from : begins, Math.min(ends, until)];
+    if (end - start < Math.max(LEAST_CUT, Math.min(LEAST_NOTE, (ends - begins) / 2))) return [];
+    const cut = spread(note.map((w) => ({ ...w, seg: note[0].seg })), start, late ? until - 0.1 : end);
     cut[cut.length - 1].end = end;
     return cut;
   });
@@ -1066,13 +1069,16 @@ function notesIn(words, from, until) {
 function saidIn(all, { from, lasts, demo }, file) {
   // Seconds without the dust a subtraction leaves: 72.4 less 72.1 is 0.3.
   const less = (t) => Math.round((t - from) * 1e6) / 1e6;
+  const onward = (words) => words.filter((w) => less((w.start + w.end) / 2) >= 0).map((w) => ({ ...w, start: Math.max(0, less(w.start)), end: less(w.end) }));
+  const said = startedBy(onward(demo ? notesIn(all, from, from + lasts) : all), lasts);
+  if (said.length) return said;
+  const part = `this video, which --words-from makes the part from ${clockTime(from)} ${lasts < Infinity ? `to ${clockTime(from + lasts)}` : "on"}`;
+  // A note that is up in it was left out by notesIn.
+  if (demo && all.some((w) => less(w.end) > 0.001 && less(w.start) < lasts)) throw new Error(`Every note of ${file} that is up in ${part}, has less than a second there, too little to read it. A part with no note to read has no captions; where there should be one, --words-from is another time`);
+  const after = onward(all);
   const last = clockTime(all.reduce((end, w) => Math.max(end, w.end), 0));
-  const words = demo ? notesIn(all, from, from + lasts) : all;
-  const after = words.filter((w) => less((w.start + w.end) / 2) >= 0).map((w) => ({ ...w, start: Math.max(0, less(w.start)), end: less(w.end) }));
   if (!after.length) throw new Error(`No word in ${file} is said after ${clockTime(from)}, where --words-from says this video begins: the last one ends at ${last}. --words-from is the time at which this video begins in a longer one, and goes with the words of that longer one alone`);
-  const said = startedBy(after, lasts);
-  if (!said.length) throw new Error(`No word in ${file} is said in this video, which --words-from makes the part from ${clockTime(from)} to ${clockTime(from + lasts)}: the next one starts at ${clockTime(from + after.reduce((start, w) => Math.min(start, w.start), Infinity))}, and the last one ends at ${last}. A part nobody speaks in has no captions; where somebody does, --words-from is another time`);
-  return said;
+  throw new Error(`No word in ${file} is said in ${part}: the next one starts at ${clockTime(from + after.reduce((start, w) => Math.min(start, w.start), Infinity))}, and the last one ends at ${last}. A part nobody speaks in has no captions; where somebody does, --words-from is another time`);
 }
 
 // ─── the entry point ──────────────────────────────────────────────────────
