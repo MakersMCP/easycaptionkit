@@ -697,6 +697,28 @@ test("an --out that holds what the run reads, or files by the kit's names it did
   refused([path.join(dir, "link-folder", "captioned.mp4"), "--words", words, "--out", real], /captioned\.mp4 is the captioned\.mp4 this run would write/);
   fs.linkSync(path.join(real, "captioned.mp4"), path.join(dir, "hard-link.mp4"));
   refused([path.join(dir, "hard-link.mp4"), "--words", words, "--out", real], /hard-link\.mp4 is the captioned\.mp4 this run would write/);
+  // By a link to the file itself, also as Node 22.12 to 22.16, 24.0 and 24.1 look
+  // at files on Windows 11: by its own name a file has no disk there, by a link one.
+  fs.symlinkSync(path.join(real, "captioned.mp4"), path.join(dir, "soft-link.mp4"));
+  const none = path.join(dir, "no-disk-by-name.js");
+  fs.writeFileSync(none, `"use strict";
+const fs = require("node:fs");
+const { lstatSync } = fs;
+for (const name of ["statSync", "lstatSync"]) {
+  const look = fs[name];
+  fs[name] = Object.assign(function (at, ...rest) {
+    const s = look.call(this, at, ...rest);
+    if (s && !lstatSync(at).isSymbolicLink()) s.dev = typeof s.dev === "bigint" ? 0n : 0;
+    return s;
+  }, look);
+}
+`);
+  const { spawnSync } = require("node:child_process");
+  for (const as of [[], ["--require", none]]) {
+    const r = spawnSync(process.execPath, [...as, CLI, path.join(dir, "soft-link.mp4"), "--words", words, "--out", real], { encoding: "utf8", ...noChrome });
+    assert.equal(r.status, 1, `${as}: ${r.stderr}`);
+    assert.match(r.stderr, /soft-link\.mp4 is the captioned\.mp4 this run would write/);
+  }
   // Files by the kit's names with no captions.json of an earlier run.
   const loose = path.join(dir, "loose-folder");
   fs.mkdirSync(loose, { recursive: true });

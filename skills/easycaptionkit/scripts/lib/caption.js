@@ -463,8 +463,9 @@ function changedSince(view, dir, name) {
 // the number there, which holds for a link and for another letter case on
 // a disk that does not tell cases apart; by the whole path when the disk
 // gives its files no numbers, as some network shares and FUSE drives do.
+// A look that gives no disk is held to the number alone (lib/params.js).
 function oneFile(x, a, y, b) {
-  if (x.ino !== 0n && y.ino !== 0n) return x.dev === y.dev && x.ino === y.ino;
+  if (x.ino !== 0n && y.ino !== 0n) return require("./params").oneFile(x, y);
   return realOf(a) === realOf(b);
 }
 
