@@ -9,7 +9,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const { loadWords, handFixed, wordsSha256, FORMATS, MOST_OPENED, DEEPEST } = require("./words");
+const { loadWords, clockTime, startedBy, handFixed, wordsSha256, FORMATS, MOST_OPENED, DEEPEST } = require("./words");
 const { cjkLanguage, arabicIn, scriptsIn } = require("./text");
 const { UNSHOWN } = require("./unseen");
 const { buildCues, states: makeStates, readingSpeed } = require("./cues");
@@ -358,6 +358,9 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
         const own = readOwn(at("words.json"));
         if (own.problem) throw new Error(`Cannot read ${shown(file)}: it is not valid JSON${own.problem}. Fix it there and run again`);
         if (own.data) {
+          // The run would write them over with their times moved, and moved
+          // once more by the run after it.
+          if (options.wordsFrom) throw new Error(`${shown(fromStart(file))} is the words.json this run would write over, and its times count from the beginning of the video its captions are for. To make those captions again, leave out --words-from. For a part of that video, pick another --out`);
           readsOwnWords = true;
           continue;
         }
@@ -383,6 +386,11 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
   // The SHA-256 is read only of a file whose size is the one written.
   const made = (o) => o.stat.isFile() && (said.get(o.name) || []).some((f) => f.size === Number(o.stat.size) && f.sha256 === sumOf(o));
   const fixedHere = Boolean(own["words.json"]) && handFixed(own["words.json"].data);
+  // Words fixed there that are those of another part of a longer video than
+  // this run's have that part's times, and a run that reads them would write
+  // its captions once more.
+  const began = beganAt(own["captions.json"] && own["captions.json"].data);
+  const otherPart = began !== null && began !== (options.wordsFrom || 0);
   // A subtitles run goes into no folder of what an earlier run captioned,
   // whatever its words: that comes first, and says how to make subtitles
   // of the words fixed there. The two refusals that give a run give it as
@@ -398,7 +406,7 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
       const here = namedFromStart(dir);
       // The step in words, then the run, as CAPTIONS.md gives it, so it
       // still reads as a call where the kit's flags are a tool's parameters.
-      const keep = fixedHere ? `. To make them from the words fixed by hand there, in a folder of their own, make the run ${paramsCode(subtitlesParams(options, words, elsewhere))}: ${makeWith(options.program)}` : "";
+      const keep = fixedHere && !otherPart ? `. To make them from the words fixed by hand there, in a folder of their own, make the run ${paramsCode(subtitlesParams(options, words, elsewhere))}: ${makeWith(options.program)}` : "";
       if (captioned.includes("captioned.mp4")) throw new Error(`${here} holds the captioned video of an earlier run, and new subtitle files next to it would not match its captions. Pick another --out${keep}`);
       throw new Error(`${here} holds the ${list(captioned)} of an earlier captioning run, and new subtitle files next to ${captioned.length === 1 ? "it" : "them"} would not match its captions. Pick another --out${keep}`);
     }
@@ -410,8 +418,13 @@ function guard(dir, inputs, { subtitles = false, options = {} } = {}) {
   if (fixedHere && !readsOwnWords) {
     const fixed = at("words.json");
     const base = shown(path.basename(inputs.words));
+    const lost = `${code(fromStart(fixed))} holds words fixed by hand, and this run would replace them with the words of ${base}.`;
+    if (otherPart) {
+      const from = (t) => (t ? `from ${clockTime(t)} on` : "from their beginning");
+      throw new Error(`${lost} Those are the words ${from(began)}, and this run takes them ${from(options.wordsFrom)}, so it cannot keep the fixes. Move ${code(fromStart(fixed))} away or pick another --out, and fix the words again after the run`);
+    }
     const again = paramsCode(subtitles ? subtitlesParams(options, fixed, dir) : captionParams({ ...options, video: inputs.video }, fixed, dir));
-    throw new Error(`${code(fromStart(fixed))} holds words fixed by hand, and this run would replace them with the words of ${base}. To start again from ${base}, move ${code(fromStart(fixed))} away. To keep the fixes, make the run ${again}, which reads them: ${makeWith(options.program)}`);
+    throw new Error(`${lost} To start again from ${base}, move ${code(fromStart(fixed))} away. To keep the fixes, make the run ${again}, which reads them: ${makeWith(options.program)}`);
   }
   for (const o of touched) {
     if (o.name === "captions.json" || o.name === "words.json" || made(o)) continue;
@@ -469,19 +482,31 @@ const fromFolder = (dir, file) => path.relative(realOf(dir), realOf(file)) || ".
 
 // What a run made its files from: the video, or for subtitles with no
 // video the words file, where the words first came from when the run read
-// the folder's own words.json. { kind, file } with the file's whole path,
-// or null when an earlier run's captions.json does not say.
+// the folder's own words.json, and the time of them it began at (`from`, 0
+// for the words' own beginning), as each part of a talk has captions of its
+// own. { kind, file, from } with the file's whole path, or null when an
+// earlier run's captions.json does not say.
 function sourceOf(json, dir) {
   const of = (part) => (part && typeof part.from === "string" ? path.resolve(realOf(dir), part.from) : null);
   if (json.video) return of(json.video) ? { kind: "video", file: of(json.video) } : null;
   const words = json.words && json.words.origin && typeof json.words.origin.from === "string" ? json.words.origin : json.words;
-  return of(words) ? { kind: "words", file: of(words) } : null;
+  return of(words) ? { kind: "words", file: of(words), from: beganAt(json) } : null;
+}
+
+// The second of a longer video at which the words of an earlier run began,
+// by its captions.json: 0 for their own beginning, null where it says
+// nothing of its words.
+function beganAt(json) {
+  const words = json && json.words && typeof json.words === "object" ? json.words : null;
+  if (!words) return null;
+  const first = words.origin && typeof words.origin === "object" ? words.origin : words;
+  return Number.isFinite(first.wordsFrom) ? first.wordsFrom : 0;
 }
 
 // Where the words of a run first came from, when it reads the folder's own
 // words.json, fixed by hand: what the earlier run's captions.json says, so
-// the folder keeps saying it. { file, from, format }, from the folder, or
-// null.
+// the folder keeps saying it. { file, from, format, wordsFrom }, `from` the
+// folder, or null.
 function originOf(dir, wordsFile) {
   if (!sameFile(wordsFile, path.join(dir, "words.json"))) return null;
   const earlier = readOwn(path.join(dir, "captions.json")).data;
@@ -489,7 +514,7 @@ function originOf(dir, wordsFile) {
   if (!words) return null;
   const first = words.origin && typeof words.origin === "object" ? words.origin : words;
   if (typeof first.file !== "string" || typeof first.from !== "string" || first.from === "words.json") return null;
-  return { file: first.file, from: first.from, ...(typeof first.format === "string" ? { format: first.format } : {}) };
+  return { file: first.file, from: first.from, ...(typeof first.format === "string" ? { format: first.format } : {}), ...(Number.isFinite(first.wordsFrom) ? { wordsFrom: first.wordsFrom } : {}) };
 }
 
 // The format the words of a run first came in, by its name in FORMATS:
@@ -513,16 +538,18 @@ function sameSource(dir, source, wordsFile) {
   if (source.kind === "words" && sameFile(wordsFile, path.join(dir, "words.json"))) return { same: true };
   const before = sourceOf(earlier, dir);
   if (!before) return { same: true };
-  return { same: before.kind === source.kind && sameFile(before.file, source.file), before };
+  const one = before.kind === source.kind && sameFile(before.file, source.file);
+  return { same: one && (before.from || 0) === (source.from || 0), part: one, before };
 }
 
 // The folder a run goes to when no --out is given: easycaptionkit-<name>,
 // or, when that holds the captions of another file by the same name,
-// easycaptionkit-<name>-2, -3 and on, so no run replaces another video's.
+// easycaptionkit-<name>-2, -3 and on, so no run replaces another video's, nor
+// the subtitles of another part of the same words.
 function defaultFolder(base, source, wordsFile) {
   for (let n = 1; n < 100; n++) {
     const dir = n === 1 ? base : `${base}-${n}`;
-    if (sameSource(dir, source, wordsFile).same) return { dir, note: n > 1 ? `${base} holds the captions of another ${shown(path.basename(source.file))}, so these are in ${dir}.` : "" };
+    if (sameSource(dir, source, wordsFile).same) return { dir, note: n > 1 ? `${base} holds the captions of another ${sameSource(base, source, wordsFile).part ? "part of " : ""}${shown(path.basename(source.file))}, so these are in ${dir}.` : "" };
   }
   return { dir: base, note: "" };
 }
@@ -536,7 +563,7 @@ function outFolder(options, base, source, wordsFile) {
   const { same, before } = sameSource(options.out, source, wordsFile);
   const here = namedFromStart(options.out);
   const where = here === "this folder" ? "This folder" : here;
-  return { dir: options.out, note: same ? "" : `${where} held the files an earlier run made from ${shown(fromStart(before.file))}, and this run replaced them.` };
+  return { dir: options.out, note: same ? "" : `${where} held the files an earlier run made from ${shown(fromStart(before.file))}${before.from ? ` from ${clockTime(before.from)} on` : ""}, and this run replaced them.` };
 }
 
 // ─── the work folder ──────────────────────────────────────────────────────
@@ -1080,13 +1107,13 @@ function notStill(video, name) {
 function fitWords(read, duration, givenBy = "") {
   const notes = [];
   if (!Number.isFinite(duration)) return { words: read.words, notes };
-  const words = read.words.filter((w) => w.start < duration - 0.05).map((w) => ({ ...w, end: Math.min(w.end, duration) }));
+  const words = startedBy(read.words, duration).map((w) => ({ ...w, end: Math.min(w.end, duration) }));
   const dropped = read.words.length - words.length;
   // `givenBy`: the file that gives the length where no video was given,
   // which says nothing of whether its own words belong to its video.
   const end = `${duration.toFixed(2)} s${givenBy ? `, as ${givenBy} gives its length` : ""}`;
-  if (dropped) notes.push(`${dropped} ${dropped === 1 ? "word starts" : "words start"} after the video ends (${end}) and ${dropped === 1 ? "was" : "were"} left out.${givenBy ? "" : " Check that the words belong to this video."}`);
-  if (!words.length) throw new Error(`Every word starts after the video ends (${end}). ${givenBy ? "The times in that file or the length it gives are wrong" : "The words file belongs to another video, or its times are in another unit"}`);
+  if (dropped) notes.push(`${dropped} ${dropped === 1 ? "word starts" : "words start"} after the video ends (${end}) and ${dropped === 1 ? "was" : "were"} left out.${givenBy ? "" : " Check that the words belong to this video, or give --words-from where they are those of a longer one it was cut out of."}`);
+  if (!words.length) throw new Error(`Every word starts after the video ends (${end}). ${givenBy ? "The times in that file or the length it gives are wrong" : "The words are those of a longer video this one was cut out of, which --words-from is for, or of another video, or their times are in another unit"}`);
   const last = words[words.length - 1].end;
   if (!givenBy && last < duration * 0.5 && duration > 20) notes.push(`The words end at ${last.toFixed(1)} s, before half of the video (${duration.toFixed(1)} s). Check that they belong to this video.`);
   return { words, notes };
@@ -1274,7 +1301,7 @@ function leftText(look, left) {
 // The options of a run as the runs its report gives take them again (see
 // report's captionParams and subtitlesParams): its files, `files`, and every
 // option, with the program it was started with.
-const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, sizeGiven: options.sizeGiven, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
+const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, sizeGiven: options.sizeGiven, wordsFrom: options.wordsFrom, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
 
 // What fontconfig gives for a letter the font of captions.ass lacks, for
 // a look: bold as it is, in the language of its words, asked through a
@@ -1289,8 +1316,18 @@ const scriptsOf = (words) => {
   return { lang: cjkLanguage(texts), arabic: arabicIn(texts), scripts: scriptsIn(texts) };
 };
 
-// caption_video. options: { words, style, places, brand, fonts, font,
-// highlight, position, lines, maxChars, size, box, libass, out, log }
+// What captions.json says of where a run's words came from: the words file,
+// from the folder, what it is, and, where its words are those of a longer
+// video, the second of it this one begins at (`wordsFrom`).
+function wordsOrigin(file, dir, { read, first, words, origin, wordsFrom }) {
+  return { file: path.basename(file), from: fromFolder(dir, file), format: read.format, about: read.about, ...(first !== read.format ? { firstFormat: first } : {}), ...(wordsFrom ? { wordsFrom } : {}), count: words.length, byWord: read.byWord, ...(origin ? { origin } : {}) };
+}
+
+// What the log says of the words a run read.
+const readLine = (words, file, { about }, wordsFrom) => `Read ${count(words.length, "word", "words")} from ${shown(path.basename(file))}${wordsFrom ? `, from ${clockTime(wordsFrom)} on` : ""} (${about})`;
+
+// caption_video. options: { words, wordsFrom, style, places, brand, fonts,
+// font, highlight, position, lines, maxChars, size, box, libass, out, log }
 async function captionVideo(videoFile, options) {
   const log = options.log || (() => {});
   notAddresses({ video: videoFile, words: options.words, brand: options.brand, fonts: options.fonts });
@@ -1332,7 +1369,7 @@ async function captionVideo(videoFile, options) {
   // cannot use: a run can come to --libass because Chrome does not start.
   if (useLibass && !caps.libass) throw new Error("This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. Where Chrome starts here, leave out --libass to have Chrome draw the captions");
   if (!useLibass && !caps.overlay) throw new Error("This ffmpeg has no overlay filter, so it cannot lay the captions over the video");
-  const read = await asGiven(() => loadWords(options.words));
+  const read = await asGiven(() => loadWords(options.words, { from: options.wordsFrom, lasts: video.duration }));
   const first = firstFormat(read, origin);
   const { style, size, notes: styleNotes } = drawnAs(options, read, first, origin);
   const look = await asGiven(() => lookOf({ ...options, style, ...scriptsOf(read.words) }));
@@ -1345,9 +1382,12 @@ async function captionVideo(videoFile, options) {
   notes.push(...place.notes);
   const fitted = fitWords(read, video.duration);
   notes.push(...fitted.notes);
-  if (read.format === "steps" && read.video && Math.abs(read.video.duration - video.duration) > 0.5) notes.push(`steps.json is for a video ${read.video.duration.toFixed(1)} s long, and this one is ${video.duration.toFixed(1)} s. The captions follow the steps' times.`);
+  // A part of the demo's video is shorter than what is left of it from there.
+  const { wordsFrom } = options;
+  const off = read.format === "steps" && read.video ? video.duration - read.video.duration : 0;
+  if (wordsFrom ? off > 0.5 : Math.abs(off) > 0.5) notes.push(`steps.json is for a video ${wordsFrom ? `that goes on for ${read.video.duration.toFixed(1)} s from ${clockTime(wordsFrom)}` : `${read.video.duration.toFixed(1)} s long`}, and this one is ${video.duration.toFixed(1)} s. The captions follow the steps' times.`);
   const words = fitted.words;
-  log(`Read ${count(words.length, "word", "words")} from ${shown(path.basename(options.words))} (${read.about})`);
+  log(readLine(words, options.words, read, wordsFrom));
   const cues = buildCues(words, { lines, maxChars, hard: read.hard, duration: video.duration });
   const states = makeStates(cues, words, style);
   log(`Cut ${words.length === 1 ? "it" : "them"} into ${count(cues.length, "caption", "captions")}`);
@@ -1536,7 +1576,7 @@ async function captionVideo(videoFile, options) {
       video: { file: path.basename(videoFile), from: fromFolder(run.dir, videoFile), ...describe(video) },
       // Each sound track as it was written: copied, or made AAC from the codec it had.
       output: { file: "captioned.mp4", ...withSound(describe(result, rate, times.length), sound), encoder: caps.encoder.name },
-      source: { file: path.basename(options.words), from: fromFolder(run.dir, options.words), format: read.format, about: read.about, ...(first !== read.format ? { firstFormat: first } : {}), count: words.length, byWord: read.byWord, ...(origin ? { origin } : {}) },
+      source: wordsOrigin(options.words, run.dir, { read, first, words, origin, wordsFrom }),
       style,
       drawnWith: useLibass ? "libass" : "chrome",
       look,
@@ -1694,7 +1734,7 @@ function frameFor(places = []) {
 }
 
 // make_subtitles: the subtitle files from the words alone, no video
-// changed. options: { video, places, style, lines, maxChars, size,
+// changed. options: { video, wordsFrom, places, style, lines, maxChars, size,
 // position, brand, fonts, font, highlight, box, out, log }
 async function makeSubtitles(wordsFile, options) {
   const log = options.log || (() => {});
@@ -1704,7 +1744,8 @@ async function makeSubtitles(wordsFile, options) {
   if (options.brand) mustExist(options.brand, "file or folder");
   if (options.fonts) mustExist(options.fonts, "file or folder");
   keepFiles({ video: options.video, words: wordsFile, brand: options.brand, fonts: options.fonts });
-  const source = options.video ? { kind: "video", file: options.video } : { kind: "words", file: wordsFile };
+  const { wordsFrom } = options;
+  const source = options.video ? { kind: "video", file: options.video } : { kind: "words", file: wordsFile, from: wordsFrom };
   const folder = outFolder(options, `easycaptionkit-subtitles-${slug(options.video || wordsFile)}`, source, wordsFile);
   const dir = folder.dir;
   const origin = originOf(dir, wordsFile);
@@ -1714,18 +1755,16 @@ async function makeSubtitles(wordsFile, options) {
   // The video is read with ffprobe alone, which is asked its version first;
   // no ffmpeg is started, so nothing at ffmpeg's path stops the run.
   const bins = options.video ? await ffmpeg.readyProbe() : null;
-  const read = await asGiven(() => loadWords(wordsFile));
+  // Before the words, as its length says which words of a longer video it has.
+  const video = options.video ? await ffmpeg.readVideo(options.video, bins) : null;
+  if (video) notStill(video, options.video);
+  const read = await asGiven(() => loadWords(wordsFile, { from: wordsFrom, ...(video ? { lasts: video.duration } : {}) }));
   const first = firstFormat(read, origin);
   const { style, size, notes: styleNotes } = drawnAs(options, read, first, origin);
   const look = await asGiven(() => lookOf({ ...options, style, ...scriptsOf(read.words) }));
   if (folder.note) notes.push(folder.note);
   notes.push(...read.notes, ...look.notes);
-  let video = null;
-  if (options.video) {
-    video = await ffmpeg.readVideo(options.video, bins);
-    notStill(video, options.video);
-    notes.push(...video.notes);
-  }
+  if (video) notes.push(...video.notes);
   const { width, height } = video ? video.out : frameFor(options.places);
   const places = options.places && options.places.length ? options.places : defaultPlaces(width, height);
   const maxChars = options.maxChars || 42;
@@ -1738,7 +1777,7 @@ async function makeSubtitles(wordsFile, options) {
   const fitted = fitWords(read, end, video ? "" : shown(path.basename(wordsFile)));
   notes.push(...fitted.notes);
   const words = fitted.words;
-  log(`Read ${count(words.length, "word", "words")} from ${shown(path.basename(wordsFile))} (${read.about})`);
+  log(readLine(words, wordsFile, read, wordsFrom));
   const shape = { lines: style === "word" ? 1 : lines, hard: read.hard, duration: end };
   const cues = buildCues(words, { ...shape, maxChars });
   // Words said after the picture ends, while the sound runs on, are heard.
@@ -1778,7 +1817,7 @@ async function makeSubtitles(wordsFile, options) {
       subtitlesOnly: true,
       video: video ? { file: path.basename(options.video), from: fromFolder(run.dir, options.video), ...describe(video) } : null,
       frame: { width, height },
-      source: { file: path.basename(wordsFile), from: fromFolder(run.dir, wordsFile), format: read.format, about: read.about, ...(first !== read.format ? { firstFormat: first } : {}), count: words.length, byWord: read.byWord, ...(origin ? { origin } : {}) },
+      source: wordsOrigin(wordsFile, run.dir, { read, first, words, origin, wordsFrom }),
       style,
       look,
       places: place.zones,

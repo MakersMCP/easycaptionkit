@@ -18,6 +18,7 @@ const crypto = require("node:crypto");
 const { width, SPACELESS } = require("./text");
 const { UNSHOWN, withoutHidden } = require("./unseen");
 const { homeOf } = require("./given");
+const { cut } = require("./params");
 const { readAtMost, readAtMostLater, jsonShape, jsonProblem, sizeText } = require("./files");
 
 // The SHA-256 of the words of a words.json, as JSON: a words.json says
@@ -181,6 +182,37 @@ function seconds(value) {
     return m[1] ? -time : time;
   }
   return NaN;
+}
+
+// The furthest into a longer video --words-from can point: the hours of
+// speech a run takes words for, as MOST_WORDS has it.
+const MOST_HOURS = 10;
+
+// The seconds of a time a person gives, to the millisecond: 750, 30.5s,
+// 12:30 or 1:02:05.5, as reframekit reads its --from. The seconds after a
+// colon, and the minutes between two, are under 60, as 1:99 is a time
+// mistyped. A number of the parameters comes as JavaScript writes it, a very
+// small one as 1e-7.
+function timeGiven(name, value) {
+  const text = String(value).trim();
+  const under60 = (field) => (Number(field) < 60 ? Number(field) : NaN);
+  let t = NaN;
+  let m;
+  if ((m = /^(\d+(?:\.\d+)?(?:e-\d+)?)s?$/i.exec(text))) t = Number(m[1]);
+  else if ((m = /^(\d+):(\d{1,2}(?:\.\d+)?)$/.exec(text))) t = Number(m[1]) * 60 + under60(m[2]);
+  else if ((m = /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/.exec(text))) t = Number(m[1]) * 3600 + under60(m[2]) * 60 + under60(m[3]);
+  if (Number.isNaN(t)) throw new Error(`${name} takes a time such as 750, 12:30 or 1:02:05.5, not ${cut(value)}`);
+  if (t > MOST_HOURS * 3600) throw new Error(`${name} takes a time within the ${MOST_HOURS} hours of speech a run takes words for, not ${cut(value)}`);
+  return Math.round(t * 1000) / 1000;
+}
+
+// A time as a player shows it, to the millisecond: 0:20, 12:30, 1:02:05.5.
+function clockTime(t) {
+  const thousandths = Math.max(0, Math.round(t * 1000));
+  const [hours, minutes] = [Math.floor(thousandths / 3_600_000), Math.floor(thousandths / 60_000) % 60];
+  const [whole, rest] = String((thousandths % 60_000) / 1000).split(".");
+  const two = (n) => String(n).padStart(2, "0");
+  return `${hours ? `${hours}:${two(minutes)}` : minutes}:${two(whole)}${rest ? `.${rest}` : ""}`;
 }
 
 const first = (object, keys) => {
@@ -991,6 +1023,58 @@ function readSteps(data, list = data.steps, read = tally()) {
   return { words, hard: true, notes, video };
 }
 
+// ─── the words of a longer video ──────────────────────────────────────────
+
+// The words that start before a video of `duration` seconds is over. One
+// that starts in its last twentieth of a second could not be read.
+const startedBy = (words, duration) => words.filter((w) => w.start < duration - 0.05);
+
+// What a demo's steps say is read, not heard, and half a sentence would
+// stand where its rest was cut off. So a note that is up at `from` or at
+// `until` keeps all its words, over the time it has between the two. With
+// less than a second of it nobody could read them, and the note is left out,
+// but for a short one that has half of its time there or more.
+const LEAST_NOTE = 1;
+function notesIn(words, from, until) {
+  const notes = new Map();
+  for (const w of words) {
+    if (notes.has(w.seg)) notes.get(w.seg).push(w);
+    else notes.set(w.seg, [w]);
+  }
+  return [...notes.values()].flatMap((note) => {
+    const [begins, ends] = [note[0].start, note[note.length - 1].end];
+    // By more than the dust of a subtraction.
+    const [early, late] = [from - begins > 0.001, ends - until > 0.001];
+    if (!early && !late) return note;
+    const [start, end] = [early ? from : begins, late ? until : ends];
+    if (end - start < Math.min(LEAST_NOTE, (ends - begins) / 2)) return [];
+    // Its last word begins a tenth of a second before the video ends at the
+    // latest, so it is still read there (see startedBy).
+    const cut = spread(note.map((w) => ({ ...w })), start, late ? end - 0.1 : end);
+    cut[cut.length - 1].end = end;
+    return cut;
+  });
+}
+
+// The words of a longer video that are said in this one, which begins at
+// `from` of it and lasts `lasts` seconds: each time less `from`, so from
+// here on everything is on this video's own clock. A word whose middle lies
+// before `from` is left out, and one that is cut by it begins at 0. The
+// words behind this video are left out too, and no note counts them, as a
+// talk goes on after its clip. `demo`: the words are the notes of a demo's
+// steps, which nobody says (see notesIn).
+function saidIn(all, { from, lasts, demo }, file) {
+  // Seconds without the dust a subtraction leaves: 72.4 less 72.1 is 0.3.
+  const less = (t) => Math.round((t - from) * 1e6) / 1e6;
+  const last = clockTime(all.reduce((end, w) => Math.max(end, w.end), 0));
+  const words = demo ? notesIn(all, from, from + lasts) : all;
+  const after = words.filter((w) => less((w.start + w.end) / 2) >= 0).map((w) => ({ ...w, start: Math.max(0, less(w.start)), end: less(w.end) }));
+  if (!after.length) throw new Error(`No word in ${file} is said after ${clockTime(from)}, where --words-from says this video begins: the last one ends at ${last}. --words-from is the time at which this video begins in a longer one, and goes with the words of that longer one alone`);
+  const said = startedBy(after, lasts);
+  if (!said.length) throw new Error(`No word in ${file} is said in this video, which --words-from makes the part from ${clockTime(from)} to ${clockTime(from + lasts)}: the next one starts at ${clockTime(from + after.reduce((start, w) => Math.min(start, w.start), Infinity))}, and the last one ends at ${last}. A part nobody speaks in has no captions; where somebody does, --words-from is another time`);
+  return said;
+}
+
 // ─── the entry point ──────────────────────────────────────────────────────
 
 // The words of an hour of speech take about a megabyte; a file far bigger
@@ -1049,25 +1133,27 @@ function unread(err, file) {
 // come yet: reading one at once would wait in the system, where no signal
 // gets through. What the run knows as a file (given.js) is read as one, also
 // where a pipe came to its name since.
-async function loadWords(file) {
+async function loadWords(file, part) {
   let stat = null;
   try {
     stat = fs.statSync(file);
   } catch {
     // Not there, which readWords says.
   }
-  if (homeOf(file) || !stat || stat.isFile() || stat.isDirectory()) return readWords(file);
+  if (homeOf(file) || !stat || stat.isFile() || stat.isDirectory()) return readWords(file, null, part);
   let content;
   try {
     content = await readAtMostLater(file, MAX_SIZE);
   } catch (err) {
     throw unread(err, file);
   }
-  return readWords(file, content);
+  return readWords(file, content, part);
 }
 
 // The words of a file, from the text `given` when it was read already.
-function readWords(file, given = null) {
+// `from`: where the words are those of a longer video, the second of it this
+// one begins at, else 0; `lasts`: how long this one is, where that is known.
+function readWords(file, given = null, { from = 0, lasts } = {}) {
   let content = given;
   if (content === null) {
     try {
@@ -1093,8 +1179,8 @@ function readWords(file, given = null) {
     if (err.code === "EWORDS") throw new Error(`Cannot read ${file}: ${err.message}`);
     throw err;
   }
-  const { words, untimed } = settle(found.words || [], { bySegment: Boolean(found.hard) });
-  if (!words.length) {
+  const { words: all, untimed } = settle(found.words || [], { bySegment: Boolean(found.hard) });
+  if (!all.length) {
     if (found.before) throw new Error(`${file} holds no words to caption: every line in it is over before the video begins, by its times`);
     const spoken = found.json && !["easycaptionkit", "steps"].includes(found.format);
     if (spoken && found.entries > 0) throw unknown();
@@ -1102,9 +1188,15 @@ function readWords(file, given = null) {
     // for a clip with no speech.
     throw new Error(`${file} holds no words to caption${spoken && !found.bare ? ", as a speech-to-text model gives for a clip with no speech" : ""}`);
   }
-  const notes = [...(found.notes || []), ...beforeNote(found.before)];
-  if (untimed && ["openai", "whisperx", "deepgram", "elevenlabs", "assemblyai", "nemo", "parakeet", "aws", "google", "words", "transformers", "easycaptionkit"].includes(found.format)) {
-    notes.push(`${untimed} ${untimed === 1 ? "word had" : "words had"} no time of ${untimed === 1 ? "its" : "their"} own and ${untimed === 1 ? "was" : "were"} placed between the words around ${untimed === 1 ? "it" : "them"}.`);
+  // The demo's video as steps.json gives it: what is left of it from `from`.
+  const video = found.video ? { ...found.video, duration: from ? Math.max(0, found.video.duration - from) : found.video.duration } : null;
+  const demo = found.format === "steps" || found.first === "steps";
+  const words = from ? saidIn(all, { from, lasts: lasts ?? (video ? video.duration : Infinity), demo }, file) : all;
+  // What the notes say of the words is said of the ones this video has.
+  const placed = from && untimed ? words.filter((w) => w.placed).length : untimed;
+  const notes = [...(found.notes || []), ...(from ? [] : beforeNote(found.before))];
+  if (placed && ["openai", "whisperx", "deepgram", "elevenlabs", "assemblyai", "nemo", "parakeet", "aws", "google", "words", "transformers", "easycaptionkit"].includes(found.format)) {
+    notes.push(`${placed} ${placed === 1 ? "word had" : "words had"} no time of ${placed === 1 ? "its" : "their"} own and ${placed === 1 ? "was" : "were"} placed between the words around ${placed === 1 ? "it" : "them"}.`);
   }
   const timedOwn = words.filter((w) => w.timed).length;
   return {
@@ -1125,8 +1217,8 @@ function readWords(file, given = null) {
     notes,
     // The demo's video as steps.json gives it, { duration, file }, also
     // from a words.json made of steps, which keeps its length.
-    video: found.video || null,
+    video,
   };
 }
 
-module.exports = { readWords, loadWords, seconds, spread, splitWords, settle, wordsSha256, handFixed, FORMATS, MOST_WORDS, LONGEST_WORD, MOST_TEXT, MOST_OPENED, DEEPEST };
+module.exports = { readWords, loadWords, seconds, timeGiven, clockTime, startedBy, spread, splitWords, settle, wordsSha256, handFixed, FORMATS, MOST_WORDS, LONGEST_WORD, MOST_TEXT, MOST_OPENED, DEEPEST };

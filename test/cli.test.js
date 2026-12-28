@@ -577,7 +577,7 @@ test("a file that is not a video, a video with no picture and a still picture sa
   const late = write("late-words.json", { words: [{ word: "late", start: 50, end: 51 }] });
   const tooLate = run([video({ width: 320, height: 568, seconds: 2 }), "--words", late, "--out", path.join(dir, "cli-h"), "--libass"]);
   assert.equal(tooLate.status, 1);
-  assert.match(tooLate.stderr, /Every word starts after the video ends \(\d+\.\d\d s\)\. The words file belongs to another video, or its times are in another unit\n/);
+  assert.match(tooLate.stderr, /Every word starts after the video ends \(\d+\.\d\d s\)\. The words are those of a longer video this one was cut out of, which --words-from is for, or of another video, or their times are in another unit\n/);
   // A still picture given as the video, as a thumbnail or a poster frame, is said to be one, as musicfit says it, where
   // its length of a frame said the words belong to another video; for subtitles' --video too.
   const ffmpeg = require("./helpers").ffmpeg;
@@ -1858,7 +1858,7 @@ test("a captioning run started in a folder and given every file by its whole pat
     const md = fs.readFileSync(path.join(out, "CAPTIONS.md"), "utf8");
     const object = { video: `${F}/clip.mp4`, words: `${O}/words.json`, style: "line", ...(libass ? { libass: true } : {}), brand: `${F}/brand`, fonts: `${F}/fonts`, out: O };
     assert.ok(md.includes(`edit its text there and make the video again from it: ${paramsCode(object)}. ${runsLine(NPX)}\n`), `${p.label}: ${md}`);
-    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.5.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
+    assert.ok(md.includes(`- launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: `${O}/captioned.mp4` })} to a new file and run \`npx -y launch-film@0.6.0 --params-once <that file>\` from the folder this run was started in.\n`), md);
     assert.equal(md.split(runsLine(NPX)).length, 2, md);
     assert.ok(r.stdout.startsWith(`Captioned clip.mp4 in ${O}\n`), r.stdout);
     assert.ok(r.stdout.includes(`Read ${O}/CAPTIONS.md, then look at sheet.png and safe-zones.png.`), r.stdout);
@@ -2607,7 +2607,7 @@ test("the README and SKILL.md say that the runs CAPTIONS.md and a refusal give a
   const readme = fs.readFileSync(path.resolve(__dirname, "../README.md"), "utf8").replace(/\s+/g, " ");
   const skill = fs.readFileSync(path.resolve(__dirname, "../skills/easycaptionkit/SKILL.md"), "utf8").replace(/\s+/g, " ");
   assert.equal(runsLine("PROGRAM"), "Each run given here is written as its parameters, a JSON object: write it to a new file and run `PROGRAM --params-once <that file>` from the folder this run was started in, which reads that file and removes it once it takes the parameters, before any other work. The paths in it are given from that folder.");
-  assert.ok(readme.includes("Once a misheard word is fixed in words.json, CAPTIONS.md gives the run that makes the captions again from it, the whole run with the video and every option the run had, as its parameters: a JSON object to write to a new file and run with `--params-once`, which reads that file and removes it once it takes the parameters, before any other work."), "the README on the run to fix a word");
+  assert.ok(readme.includes("Once a misheard word is fixed in words.json, CAPTIONS.md gives the run that makes the captions again from it, the whole run with the video and every option the run had but `--words-from`, as the times in words.json are this video's own, as its parameters: a JSON object to write to a new file and run with `--params-once`, which reads that file and removes it once it takes the parameters, before any other work."), "the README on the run to fix a word");
   assert.ok(readme.includes("Their paths are from the folder the run was started in, each after `./`, or `../` where it leads out of that folder, so make them from there."), "where the README says the paths are from");
   assert.ok(readme.includes("CAPTIONS.md says once how a run is made, starting as you can start easycaptionkit on your own machine: on Linux and macOS, `easycaptionkit` for a global install and `npx easycaptionkit` for a project's copy that npx or an npm script ran, which on Windows, where npm's shims give node the script's path, give `npx easycaptionkit@<version>`; `node` and the script's path from that folder for the skill or a checkout; and `npx easycaptionkit@<version>`, with the version that wrote it, for any other copy under a node_modules folder, npx's own and the ones makersmcp and the hosted MakersMCP run among them."), "the program the README names");
   // No name an input, an output or a run's folder has stands in a command it gives; the program's own path can, the
@@ -2669,7 +2669,7 @@ test("CAPTIONS.md and the summary say what drew the letters when the font asked 
   // from there, as the file says once; where the run says nothing of how it was started, with npx and this version.
   const { NPX } = require("../skills/easycaptionkit/scripts/lib/report");
   assert.ok(md.includes(`make the video again from it: ${paramsCode({ words: "./my out/words.json", out: "./my out" })}. ${runsLine(NPX)}\n`), md);
-  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.5.3 --params-once <that file>\` from the folder this run was started in.\n`), md);
+  assert.ok(md.includes(`write ${paramsCode({ command: "check", film: "./my out/captioned.mp4" })} to a new file and run \`npx -y launch-film@0.6.0 --params-once <that file>\` from the folder this run was started in.\n`), md);
   assert.equal(md.split(runsLine(NPX)).length, 2, md);
   // libass, by name: it cannot say what drew.
   const byName = section(captionsMarkdown(facts({ drawnWith: "libass", look: { ...look, family: "Geist", from: "machine" }, fontsDrawn: [], reach: null })), "## Look", "## Where");

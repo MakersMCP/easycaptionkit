@@ -146,6 +146,7 @@ test("each option's bounds and refusals, the very cases of the flags' tests, giv
   for (const [params, flags] of [
     [{ video: "no.mp4", words: "w.json", lines: 3, "max-chars": 8, size: 2.5, for: ["TikTok", " reels"], style: "Line", "dry-run": true, json: true }, ["no.mp4", "--words", "w.json", "--lines", "3", "--max-chars", "8", "--size", "2.5", "--for", "TikTok, reels", "--style", "Line", "--dry-run", "--json"]],
     [{ command: "subtitles", words: "w.json", video: "v.mp4", "max-chars": "20", size: "1e1", highlight: " #FC0 ", font: '"Geist"', position: "top", box: true, "dry-run": true, json: true }, ["subtitles", "w.json", "--video", "v.mp4", "--max-chars", "20", "--size", "1e1", "--highlight", " #FC0 ", "--font", '"Geist"', "--position", "top", "--box", "--dry-run", "--json"]],
+    [{ video: "no.mp4", words: "w.json", "words-from": 72.4, "dry-run": true, json: true }, ["no.mp4", "--words", "w.json", "--words-from", "1:12.4", "--dry-run", "--json"]],
     [{ video: "no.mp4", words: "w.json", libass: false, box: false, "dry-run": true, json: true }, ["no.mp4", "--words", "w.json", "--dry-run", "--json"]],
   ]) {
     const p = runParams(params, { cwd: dir });
@@ -454,7 +455,7 @@ const HOSTILE = [
 // Every character that acts on a terminal or hides in text, but the line
 // feeds between the kit's own lines.
 const RAW = /[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u{061c}\u{200b}-\u{200f}\u{2028}-\u{202e}\u{2060}-\u{2069}\u{feff}\u{e0000}-\u{e007f}]/u;
-const MEMBERS = ["command", "video", "words", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out"];
+const MEMBERS = ["command", "video", "words", "words-from", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out"];
 // A value of printable ASCII with no quote and no backslash, and short,
 // reads in a dry run's JSON as in its text, so a JSON run of it tells no
 // more, but for the files and --out, whose JSON names what was taken.

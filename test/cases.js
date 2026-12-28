@@ -15,6 +15,10 @@ const REFUSALS = [
   [["a.mp4", "--words", "w.srt", "--lines", "x"], /--lines takes 1, 2 or 3/],
   [["a.mp4", "--words", "w.srt", "--max-chars", "7"], /--max-chars takes a whole number from 8 to 80/],
   [["a.mp4", "--words", "w.srt", "--max-chars", "81"], /--max-chars/],
+  [["a.mp4", "--words", "w.srt", "--words-from", "soon"], /--words-from takes a time such as 750, 12:30 or 1:02:05\.5, not soon/],
+  [["a.mp4", "--words", "w.srt", "--words-from", "-5"], /--words-from takes a time such as .*, not -5/],
+  [["a.mp4", "--words", "w.srt", "--words-from", "1:99"], /--words-from takes a time such as .*, not 1:99/],
+  [["a.mp4", "--words", "w.srt", "--words-from", "10:00:01"], /--words-from takes a time within the 10 hours of speech a run takes words for, not 10:00:01/],
   [["a.mp4", "--words", "w.srt", "--size", "1.9"], /--size takes 2 to 20/],
   [["a.mp4", "--words", "w.srt", "--size", "20.1"], /--size/],
   [["a.mp4", "--words", "w.srt", "--size", "40"], /--size takes 2 to 20, a percent of the phone's width or the frame's short side/],
@@ -36,6 +40,6 @@ const REFUSALS = [
 ];
 
 // [flag, value]: each bound itself, taken.
-const BOUNDS = [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--size", "2"], ["--size", "20"]];
+const BOUNDS = [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--words-from", "0"], ["--words-from", "10:00:00"], ["--size", "2"], ["--size", "20"]];
 
 module.exports = { REFUSALS, BOUNDS };

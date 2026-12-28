@@ -9,6 +9,7 @@ const { variableFace, sameName } = require("./lib/look");
 const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = require("./lib/params");
 const { BOUNDS, tooLong, givenRefusal, startRefusal, diskRefusal, defaultOut } = require("./lib/paths");
 const { UNSHOWN } = require("./lib/unseen");
+const { timeGiven, clockTime } = require("./lib/words");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -26,6 +27,10 @@ Options:
                       (OpenAI, whisper.cpp, WhisperX, ElevenLabs, Deepgram,
                       AssemblyAI, NeMo, Parakeet and others), an SRT or VTT
                       file, or easyscreenshotkit's steps.json
+  --words-from <time> the words are those of a longer video, as a whole
+                      talk's, and this one begins at that time of it, e.g.
+                      12:30, 1:02:05.5 or 750: the --from a reframekit clip
+                      was cut with. Not for words made from this video itself
   --style <name>      karaoke (the spoken word lit), line or word
                       (default: karaoke). Spoken words whose file times
                       whole lines only, as an SRT does, are drawn as line
@@ -66,6 +71,8 @@ lines cut to what fits across it. Without --out it goes to
 easycaptionkit-subtitles-<video name>, or <words name> with no video,
 with -2 and on in the same way. Its options:
   --video <file>      the video, for its size and length
+  --words-from <time> as above; without --video the subtitles go on from
+                      there to the last word
   --for, --style, --lines, --max-chars (default 42), --size, --position,
   --brand, --fonts, --font, --highlight, --box, --out, --dry-run, --json
 
@@ -82,10 +89,10 @@ Windows. Its members are command (caption, subtitles or
 styles; a caption when left out), video, words and each option by its
 flag's name without the two dashes, as {"video": "demo.mp4", "words":
 "transcript.json", "for": "tiktok,reels", "lines": 1, "box": true}: for
-takes its places as text or as a list, lines, max-chars and size a
-number or its text, and a switch true or false. On the command line --
-ends the options: every word after it is a file, also one whose name
-starts with a dash.
+takes its places as text or as a list, words-from, lines, max-chars and
+size a number or its text, and a switch true or false. On the command
+line -- ends the options: every word after it is a file, also one whose
+name starts with a dash.
 
 The captions are drawn by Chrome (or ffmpeg's libass with --libass) and
 laid over the video by ffmpeg in one encode; the sound is copied, or made
@@ -109,7 +116,7 @@ machine.`;
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js). video and words are a
 // file's name in one command and a flag's value in the other.
-const VALUED_NAMES = ["words", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out", "video"];
+const VALUED_NAMES = ["words", "words-from", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out", "video"];
 const SWITCH_NAMES = ["box", "libass", "dry-run", "json"];
 const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
 const SWITCHES = new Set(SWITCH_NAMES.map((n) => `--${n}`));
@@ -178,7 +185,7 @@ function readArgv(argv) {
 // of or a flag's value (video and words), a text, a number or a text of
 // one, the places as text or a list, or a switch. A Map, so __proto__,
 // constructor and toString are no members (kit lessons 3.5).
-const NUMBERS = new Set(["lines", "max-chars", "size"]);
+const NUMBERS = new Set(["words-from", "lines", "max-chars", "size"]);
 const MEMBERS = new Map([["command", "command"], ...VALUED_NAMES.map((n) => [n, n === "video" || n === "words" ? "file" : n === "for" ? "list" : NUMBERS.has(n) ? "number" : "text"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
 
 // A value of the parameters as a message shows it: as JSON writes it, a
@@ -216,9 +223,9 @@ function readObject(object) {
       r.inputs = [value];
     } else {
       if (value === "") throw new Error(`${label} needs a value`);
-      // --for takes its places as text or as a list; lines, max-chars and
-      // size a finite number as well; every other option text alone, as a
-      // highlight of 123456 would read as a color.
+      // --for takes its places as text or as a list; words-from, lines,
+      // max-chars and size a finite number as well; every other option text
+      // alone, as a highlight of 123456 would read as a color.
       const list = kind === "list" && Array.isArray(value) && value.every((v) => typeof v === "string");
       if (!(typeof value === "string" || list || (kind === "number" && typeof value === "number" && Number.isFinite(value)))) throw new Error(`${label} takes ${kind === "list" ? "a text or a list of texts" : kind === "number" ? "a text or a finite number" : "a text"}, not ${asGiven(value)}`);
       // A number as JavaScript writes it, as a flag's value is read.
@@ -247,6 +254,11 @@ function build(r) {
       const why = tooLong(command === "subtitles" ? "The words file" : "The video", input, BOUNDS.file);
       if (why) throw new Error(why);
     }
+  }
+  if (raw["words-from"] !== undefined) {
+    // 0 is where the words begin by themselves.
+    const from = timeGiven("--words-from", raw["words-from"]);
+    if (from > 0) options.wordsFrom = from;
   }
   if (raw.style !== undefined) {
     options.style = raw.style.toLowerCase();
@@ -377,6 +389,7 @@ function dryRun(options) {
     command: options.command,
     video: options.video || null,
     words: options.words,
+    ...(options.wordsFrom ? { wordsFrom: options.wordsFrom } : {}),
     style: options.style,
     places: places.keys,
     ...(places.frame ? { frame: places.frame } : {}),
@@ -396,9 +409,10 @@ function dryRun(options) {
   const lines = [];
   // The names given, each on the line it is said on.
   const where = shown(out);
-  const also = options.out ? "" : ` (or ${where}-2 and on, when that folder holds the captions of another file by that name)`;
+  const also = options.out ? "" : ` (or ${where}-2 and on, when that folder holds the captions of another file by that name${options.wordsFrom && !options.video ? ", or of another part of this one" : ""})`;
   if (options.command === "subtitles") lines.push(`Would write captions.srt, captions.vtt, captions.ass, words.json, captions.json and CAPTIONS.md from ${shown(options.words)} into ${where}${also}.`);
   else lines.push(`Would caption ${shown(options.video)} with the words in ${shown(options.words)} into ${where}/captioned.mp4${also}, with captions.srt, captions.vtt, captions.ass, words.json, captions.json, sheet.png, safe-zones.png and CAPTIONS.md.`);
+  if (options.wordsFrom) lines.push(`  Words     from ${clockTime(options.wordsFrom)} on, where ${options.video ? "this video begins" : "the subtitles begin"}`);
   const width = options.maxChars ? `of up to ${options.maxChars} characters` : "of what fits the safe space, up to 42 characters";
   lines.push(`  Style     ${options.style}${options.style === "word" ? ", one word at a time" : `, up to ${options.lines} ${options.lines === 1 ? "line" : "lines"} ${width}`}, ${options.size}% letters`);
   lines.push(`  Places    ${places.text}, at the ${options.position}`);
@@ -458,11 +472,12 @@ function summary({ dir, facts: f }) {
   const lines = [];
   const L = f.layout;
   if (f.subtitlesOnly) {
-    lines.push(`Wrote ${f.cues.length} ${f.cues.length === 1 ? "caption" : "captions"} from ${shown(f.source.file)} to ${namedFromStart(dir)}: captions.srt, captions.vtt, captions.ass, words.json, captions.json and CAPTIONS.md`);
+    lines.push(`Wrote ${f.cues.length} ${f.cues.length === 1 ? "caption" : "captions"} from ${shown(f.source.file)}${f.source.wordsFrom ? `, from ${clockTime(f.source.wordsFrom)} on,` : ""} to ${namedFromStart(dir)}: captions.srt, captions.vtt, captions.ass, words.json, captions.json and CAPTIONS.md`);
   } else {
     const o = f.output;
     lines.push(`Captioned ${shown(f.video.file)} in ${namedFromStart(dir)}`);
     lines.push(`  Captions  ${f.cues.length} in the ${f.style} style${f.style === "word" ? "" : `, up to ${L.lines} ${L.lines === 1 ? "line" : "lines"} of ${L.maxChars} characters`}, ${L.fontPx} px`);
+    if (f.source.wordsFrom) lines.push(`  Words     from ${shown(f.source.file)}, from ${clockTime(f.source.wordsFrom)} on, where this video begins`);
     lines.push(`  Places    ${list(f.places.map((z) => z.name))}, at the ${L.position}`);
     const drawn = (f.fontsDrawn || []).filter((x) => x.glyphs > 0);
     const libass = f.drawnWith === "libass";

@@ -9,7 +9,7 @@ const path = require("node:path");
 const { variableFace, sameName } = require("./look");
 const { onPath } = require("./ffmpeg");
 const { facesAt } = require("./subtitles");
-const { FORMATS } = require("./words");
+const { FORMATS, clockTime } = require("./words");
 const { shown } = require("./text");
 const { UNSHOWN, UNSEEN } = require("./unseen");
 const version = require("./version");
@@ -329,12 +329,12 @@ const runWith = (program) => code(`${program || NPX} --params-once <that file>`)
 const runsLine = (program) => `Each run given here is written as its parameters, a JSON object: write it to a new file and run ${runWith(program)} from the folder this run was started in, which reads that file and removes it once it takes the parameters, before any other work. The paths in it are given from that folder.`;
 const makeWith = (program) => `write it to a new file and run ${runWith(program)} from the folder this run was started in, as its paths are given from there`;
 
-// launch-film's check of the captioned video, as launch-film 0.5.3 takes
+// launch-film's check of the captioned video, as launch-film 0.6.0 takes
 // it: its parameters, which a reader writes to a new file, and npx with
 // that version, so the run is the one this release was made for (kit
 // lessons 9.2). The version is said here alone; SKILL.md and the README
 // give the same and no other, as a test holds.
-const LAUNCH_FILM = "launch-film@0.5.3";
+const LAUNCH_FILM = "launch-film@0.6.0";
 const checkLine = (film) => `launch-film's check measures the result, its size, frame rate, length, black and still stretches, loudness and peaks: write ${paramsCode({ command: "check", film: fromStart(film) })} to a new file and run ${code(`npx -y ${LAUNCH_FILM} --params-once <that file>`)} from the folder this run was started in.`;
 
 // The options of a run as its parameters, with `more` in their place: the
@@ -370,10 +370,11 @@ function subtitlesParams(options, words, out) {
 
 // The captioning run that makes the video again with the words of `words`
 // into `out`, with the run's video and options and `more` over them, as a
-// font in the place of the run's.
+// font in the place of the run's. The words are on the video's own clock, as
+// those of its words.json are, unless `more` has the run's wordsFrom.
 function captionParams(options, words, out, more = {}) {
   const o = { ...(options || {}), ...more };
-  return { ...(o.video ? { video: fromStart(o.video) } : {}), ...(words ? { words: fromStart(words) } : {}), ...optionsParams(o), out: fromStart(out) };
+  return { ...(o.video ? { video: fromStart(o.video) } : {}), ...(words ? { words: fromStart(words) } : {}), ...(more.wordsFrom ? { "words-from": more.wordsFrom } : {}), ...optionsParams(o), out: fromStart(out) };
 }
 
 // The font captions.ass names, for the subtitles report: { name, more },
@@ -666,7 +667,7 @@ function licenseSection(f) {
   if (l.from) lines.push(`- The file came from ${md(l.from)}`);
   if (l.status !== "open") {
     lines.push("", `Captions burned into a video carry the font's letters into every copy of it, and whether that use is allowed is up to ${md(l.family)}'s license and the license the site holds, not easycaptionkit.`);
-    if (l.free) lines.push(`easyfontkit found ${md(l.free.family)} (${md(l.free.from)}, ${md(l.free.license)}) as the closest free font. To burn it instead, install it on this machine and make the video again with it as the font: ${paramsCode(captionParams(f.rerun, (f.rerun || {}).words, f.out || ".", { font: l.free.family }))}.`);
+    if (l.free) lines.push(`easyfontkit found ${md(l.free.family)} (${md(l.free.from)}, ${md(l.free.license)}) as the closest free font. To burn it instead, install it on this machine and make the video again with it as the font: ${paramsCode(captionParams(f.rerun, (f.rerun || {}).words, f.out || ".", { font: l.free.family, wordsFrom: (f.rerun || {}).wordsFrom }))}.`);
   }
   return lines;
 }
@@ -727,7 +728,11 @@ function wordsSection(f) {
   // in, which that words.json keeps.
   const origin = w.origin && w.origin.format !== "easycaptionkit" ? w.origin : null;
   const first = origin ? `, first read from ${md(origin.file)}` : w.firstFormat ? `, first read from ${FORMATS[w.firstFormat] || md(w.firstFormat)}` : "";
-  lines.push(`${plural(w.count, "word", "words")} from ${md(w.file)} (${w.about}${first}), ${how}.`);
+  // The words of a longer video say so where its file is named, as the runs
+  // from words.json, whose times are this video's own, name no words-from.
+  const begins = (from) => (from ? `, whose ${clockTime(from)} is where ${f.video ? "this video begins" : "these subtitles begin"}` : "");
+  const part = Boolean(w.wordsFrom || (origin && origin.wordsFrom));
+  lines.push(`${plural(w.count, "word", "words")} from ${md(w.file)} (${w.about}${first}${origin ? begins(origin.wordsFrom) : ""})${begins(w.wordsFrom)}, ${how}.`);
   const out = f.out || ".";
   const words = path.join(out, "words.json");
   // The run that reads them is given whole, with the video and the options
@@ -736,7 +741,7 @@ function wordsSection(f) {
   // sentence's full stop is no part of what is copied, and its paths are
   // from the folder the run was started in, which is said once.
   const again = f.subtitlesOnly ? `make the subtitles again from it: ${paramsCode(subtitlesParams(f.rerun, words, out))}` : `make the video again from it: ${paramsCode(captionParams(f.rerun, words, out))}`;
-  lines.push("", `words.json has them as read. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}. ${runsLine(f.rerun && f.rerun.program)}`);
+  lines.push("", `words.json has them ${part ? `as read, with their times from ${f.video ? "this video's own" : "the subtitles' own"} beginning, so it is given without words-from` : "as read"}. ${steps ? "To change a word of a step" : "To fix a misheard word"}, edit its text there and ${again}. ${runsLine(f.rerun && f.rerun.program)}`);
   return lines;
 }
 
