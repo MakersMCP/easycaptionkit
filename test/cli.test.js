@@ -1132,6 +1132,47 @@ test("a file of the folder whose mode, attributes or links change while the run 
   assert.equal(fs.readFileSync(at("captions.vtt"), "utf8"), edited);
 });
 
+test("a Matroska file whose picture starts late is as long as it runs and not taken as cut short, by a DURATION tag that counts from the file's start, as ffmpeg writes it, or from the stream's first frame, as mkvmerge does", { skip: !hasFfmpeg && "needs ffmpeg" }, async () => {
+  const { spawnSync } = require("node:child_process");
+  const ffmpeg = (...args) => {
+    const r = spawnSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+  };
+  const words = write("late-start-words.json", { words: evenWords("one two three four five six", { start: 0.2, each: 0.4, gap: 0.1 }) });
+  const picture = path.join(dir, "late-start-picture.mkv");
+  ffmpeg("-f", "lavfi", "-i", "testsrc2=s=320x568:r=30:d=4", "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p", picture);
+  for (const [name, late, tone, length] of [["late-start-sound", 2, ["-f", "lavfi", "-i", "sine=r=48000:d=6"], 6], ["late-start-silent", 2, [], 4], ["late-start-soon", 0.3, [], 4]]) {
+    // The picture comes that long after the file's start and runs for 4 s.
+    const film = path.join(dir, `${name}.mkv`);
+    ffmpeg("-itsoffset", String(late), "-i", picture, ...tone, "-map", "0:v", ...(tone.length ? ["-map", "1:a"] : []), "-c:v", "copy", "-c:a", "pcm_s16le", film);
+    const bytes = fs.readFileSync(film);
+    const at = bytes.indexOf(`00:00:0${(late + 4).toFixed(1)}`);
+    assert.ok(at > 0, `${name}: ffmpeg says when the picture ends`);
+    const other = path.join(dir, `${name}-other.mkv`);
+    bytes.write("00:00:04.0", at);
+    fs.writeFileSync(other, bytes);
+    for (const file of [film, other]) {
+      const r = run(["subtitles", words, "--video", file, "--style", "line", "--out", path.join(dir, `${path.basename(file, ".mkv")}-out`), "--json"]);
+      assert.equal(r.status, 0, r.stderr);
+      const { video, notes } = JSON.parse(r.stdout);
+      assert.ok(Math.abs(video.duration - length) < 0.04, `${path.basename(file)}: ${video.duration}`);
+      assert.ok(!notes.some((n) => /cut short|frames end/.test(n)), `${path.basename(file)}: ${notes.join(" | ")}`);
+    }
+  }
+  // Under a sound that runs on for longer than the picture came late, the picture ends where its frames do.
+  const longer = path.join(dir, "late-start-longer.mkv");
+  ffmpeg("-itsoffset", "2", "-i", picture, "-f", "lavfi", "-i", "sine=r=48000:d=10", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "pcm_s16le", longer);
+  const { picture: shown } = await require("../skills/easycaptionkit/scripts/lib/ffmpeg").readVideo(longer, { ffmpeg: "ffmpeg", ffprobe: "ffprobe", places: {} });
+  assert.ok(Math.abs(shown.start - 2) < 0.04 && Math.abs(shown.end - 6) < 0.04, `${shown.start} to ${shown.end}`);
+  // A subtitle track that runs on past the picture is no last screen of the picture's.
+  const lines = write("late-start-lines.srt", "1\n00:00:03,000 --> 00:00:09,000\nA line that stays too long\n");
+  const film = path.join(dir, "late-start-lines.mkv");
+  ffmpeg("-i", picture, "-i", lines, "-map", "0:v", "-map", "1:s", "-c:v", "copy", "-c:s", "srt", film);
+  const r = run(["subtitles", words, "--video", film, "--style", "line", "--out", path.join(dir, "late-start-lines-out"), "--json"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(Math.abs(JSON.parse(r.stdout).video.duration - 4) < 0.04, r.stdout.slice(0, 300));
+});
+
 test("a video that states no length, as a browser's recording, is as long as its frames, one whose frames end before the length it states ends with them, and the packets of ten hours are read in little memory", { skip: !hasFfmpeg && "needs ffmpeg" }, () => {
   const { spawnSync } = require("node:child_process");
   const words = write("length-words.json", { words: evenWords("one two three four five six seven eight", { start: 0.2, each: 0.4, gap: 0.1 }) });

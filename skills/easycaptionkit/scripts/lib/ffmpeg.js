@@ -328,9 +328,12 @@ function ratio(text) {
   return d ? Number(m[1]) / d : NaN;
 }
 
-// Seconds from a Matroska DURATION tag, 00:00:06.000000000; 0 for none.
+// Seconds from a Matroska DURATION tag, 00:00:06.000000000; 0 for none. Of two
+// the one with no language behind its name: a clip ffmpeg cuts from a film takes
+// the film's DURATION-eng with it, as mkvmerge wrote it for years, and gets a
+// DURATION of its own.
 function tagSeconds(tags) {
-  const key = Object.keys(tags || {}).find((k) => /^DURATION(?:-\w+)?$/i.test(k));
+  const [key] = Object.keys(tags || {}).filter((k) => /^DURATION(?:-\w+)?$/i.test(k)).sort((a, b) => a.length - b.length);
   const m = key ? /^(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/.exec(String(tags[key]).trim()) : null;
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
 }
@@ -427,6 +430,15 @@ async function probe(file, bins, kind = null) {
     duration,
     // Whether that length is the picture's own or the file's.
     statedBy: own > 0 ? "stream" : duration > 0 ? "file" : "",
+    // The picture's own length and the file's as they stand there, 0 where
+    // it has none, and whether the file holds nothing beside the picture that
+    // runs in time (see matroskaEnd()).
+    own,
+    whole: Number(info.format && info.format.duration) || 0,
+    // Whether ffmpeg wrote the file with no DURATION of its picture, as it does
+    // into a pipe. One with a language behind its name is an older film's.
+    piped: Object.entries((info.format && info.format.tags) || {}).some(([key, by]) => /^encoder$/i.test(key) && /^Lavf/.test(by)) && !(video.tags && video.tags.DURATION),
+    alone: streams.every((s) => s === video || s.codec_type === "attachment" || Boolean(s.disposition && s.disposition.attached_pic)),
     // Where the file starts, which ffmpeg takes as 0.
     start: fileStart,
     frames: Number(video.nb_frames) || Math.round(duration * fps),
@@ -467,16 +479,18 @@ async function probe(file, bins, kind = null) {
 // it, states the whole length, and so can a header written to claim more:
 // where every stream, the sound too, ends more than half a second before
 // it, the captions end where the last frame starts, which can be cut short
-// itself. A note says so. Elsewhere the picture runs to the length the
+// itself. A note says so. A Matroska file or a WebM of a picture alone that
+// is not cut short is as long as it states, its last frame standing to the
+// end (matroskaEnd()). Elsewhere the picture runs to the length the
 // file states for it, or further where its frames do, and where the sound
 // runs on more than half a second past it, the captions go on to the end
 // of the sound. { ...probe, duration, frames, times, picture: { start,
-// end, last, stands }, sound, soundPast, notes }: times are the frames',
-// last is where the last frame starts, and stands how long the file says it
-// is shown, 0 where it does not say.
+// end, last, stands, still }, sound, soundPast, notes }: times are the
+// frames', last is where the last frame starts, stands how long the file says
+// it is shown, 0 where it does not say, and still is matroskaEnd()'s.
 async function readVideo(file, bins) {
   const v = await probe(file, bins);
-  const { video: own, ends } = await packetsOf(v, bins);
+  const { video: own, ends, broken } = await packetsOf(v, bins);
   const notes = [];
   if (!own.times.length) {
     if (v.duration > 0) return { ...v, times: new Float64Array(0), picture: { start: 0, end: v.duration, last: 0 }, sound: 0, soundPast: false, notes };
@@ -493,9 +507,11 @@ async function readVideo(file, bins) {
   // Every frame counts, the ones with no time too.
   const found = { ...v, frames: Math.max(own.count, times.length), times: times.map((t) => t - zero), sound };
   const last = lastStart - zero;
-  if (v.duration > 0 && Math.max(framesEnd, sound) < v.duration - 0.5) {
+  const { stated, still } = v.format === "matroska" ? matroskaEnd(v, { zero, framesEnd, broken }) : { stated: v.duration, still: false };
+  if (still) return { ...found, duration: stated, picture: { start: first - zero, end: stated, last, stands: Math.max(0, own.last.dur || 0), still }, soundPast: false, notes };
+  if (stated > 0 && Math.max(framesEnd, sound) < stated - 0.5) {
     const cut = Math.max(last, step);
-    notes.push(`The video says it is ${v.duration.toFixed(2)} s long, and its frames end at ${cut.toFixed(2)} s${sound > 0 ? ` and its sound at ${sound.toFixed(2)} s` : ""}, as in a file cut short by an interrupted download or copy, so the captions end there.`);
+    notes.push(`The video says it is ${stated.toFixed(2)} s long, and its frames end at ${cut.toFixed(2)} s${sound > 0 ? ` and its sound at ${sound.toFixed(2)} s` : ""}, as in a file cut short by an interrupted download or copy, so the captions end there.`);
     return { ...found, duration: cut, picture: { start: first - zero, end: cut, last }, soundPast: false, notes };
   }
   // The length the file states for the picture itself, where its frames
@@ -503,16 +519,42 @@ async function readVideo(file, bins) {
   // longer, as a still last frame a player holds to it, or frames that
   // run past what the header says.
   let end = framesEnd;
-  if (v.statedBy === "stream") end = Math.abs(framesEnd - v.duration) <= 0.5 ? Math.min(framesEnd, v.duration) : Math.max(framesEnd, v.duration);
+  if (v.statedBy === "stream") end = Math.abs(framesEnd - stated) <= 0.5 ? Math.min(framesEnd, stated) : Math.max(framesEnd, stated);
   const soundPast = sound > end + 0.5;
   // A browser's recording says nothing of that, and ffprobe makes up a length
   // for its last frame, often a thousandth of a second. ffmpeg -c copy gives
   // such a recording a rate, and a length that still ends with the start of
   // its last frame.
   const said = own.last.dur > 0 ? own.last.dur : 0;
-  const stands = v.format === "matroska" && v.duration > 0 ? Math.min(said, Math.max(0, v.duration - last)) : said;
+  const stands = v.format === "matroska" && stated > 0 ? Math.min(said, Math.max(0, stated - last)) : said;
   if (!(v.duration > 0)) notes.push(`The video states no length, as a recording a browser saved often does, so its length was read from its frames: ${end.toFixed(2)} s.`);
   return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last, stands }, soundPast, notes };
+}
+
+// Where a Matroska file or a WebM says that its picture ends, from the start
+// ffmpeg takes as 0, and whether its last frame is `still` there: { stated,
+// still }. A stream's DURATION tag is the second it ends at, counted from the
+// file's 0, as ffmpeg writes it, or how long it runs from its first frame, as
+// mkvmerge does, which differs where the picture starts late: the one its
+// frames end closer to is meant. The file's own length counts from 0 as well.
+//
+// A file with a picture alone that states a length more than half a second
+// past its frames, and that ffprobe read to its end, is as long as it says: a
+// web app writes the length of a screen recording in once it is over, where
+// the browser wrote a frame only when the screen changed, and nothing says how
+// long the last of them stands. Not so a file that is broken (packetsOf()), one
+// ffmpeg wrote into a pipe, as what makes a clip on a server may have it do, as
+// it leaves the length of the film it read in there, however short a part of it
+// the clip is, and one that states over STILL_MOST more, as a wrong header can
+// state days. A tag that says more than the whole file does is such a film's too.
+const STILL_MOST = 3600;
+function matroskaEnd(v, { zero, framesEnd, broken }) {
+  const near = (ends) => ends.reduce((best, end) => (Math.abs(framesEnd - end) < Math.abs(framesEnd - best) ? end : best));
+  const file = v.whole > 0 ? v.whole - Math.max(0, zero) : 0;
+  const tag = v.own > 0 ? near([v.own - Math.max(0, zero), v.duration]) : file;
+  const stated = file > 0 && tag > file + 0.5 ? file : tag;
+  const still = v.alone && !v.piped && !broken && stated > framesEnd + 0.5 && stated <= framesEnd + STILL_MOST;
+  return { stated, still };
 }
 
 // What a program prints, handed to `take` a line at a time as it comes,
@@ -552,17 +594,20 @@ function numbers() {
 }
 
 // The packets of a video, probe()'s, read without decoding them, as ffmpeg
-// shows and plays them, a line of ffprobe's at a time, so a long video takes
-// no more than its frames' times: of its video stream, the times of its
-// packets, in seconds, how many it has with a time and without, and its
-// last packet's time and length, NaN where it gives none; of every other
-// stream, where its last packet ends. { video: { times, count, last: {
-// pts, dur } }, ends: Map(stream index => seconds) }. A packet an MP4's
-// edit list discards is left out: a cut made without encoding again, as
-// ffmpeg -ss with -c copy and LosslessCut make it, keeps the frames from
-// the keyframe before the cut, at times before 0, and no player shows
-// them. A packet with no time to be shown at, as an AVI gives a B-frame's,
-// has the time it is decoded at, which ffmpeg gives that frame too.
+// shows and plays them, a line of ffprobe's at a time, so a long video
+// takes no more than its frames' times: of its video stream, the times of
+// its packets, in seconds, how many it has with a time and without, and
+// its last packet's time and length, NaN where it gives none; of every
+// other stream, where its last packet ends; and whether the file is
+// `broken`, one that ffprobe's reader of Matroska says anything of, as it
+// does of a file cut off anywhere and of one whose bytes go wrong part
+// way, and of no whole one. { video: { times, count, last: { pts, dur } },
+// ends: Map(stream index => seconds), broken }. A packet an MP4's edit
+// list discards is left out: a cut made without encoding again, as ffmpeg
+// -ss with -c copy and LosslessCut make it, keeps the frames from the
+// keyframe before the cut, at times before 0, and no player shows them. A
+// packet with no time to be shown at, as an AVI gives a B-frame's, has the
+// time it is decoded at, which ffmpeg gives that frame too.
 async function packetsOf(v, bins) {
   const times = numbers();
   let count = 0;
@@ -587,7 +632,7 @@ async function packetsOf(v, bins) {
   lines.end();
   stillGiven();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
-  return { video: { times: times.done(), count, last }, ends };
+  return { video: { times: times.done(), count, last }, ends, broken: /^\[[^\]\n]*matroska,webm @ [^\]\n]+\] /m.test(result.own) };
 }
 
 // Every frame's time in the one video stream of a video the run wrote, in
@@ -675,19 +720,23 @@ function nudgeOf(times, fps) {
 // video is given more: a tenth of a second, a third of a spoken word.
 const LATE = 0.1;
 
-// Whether captioned.mp4 needs frames the video does not have. The
-// captions show on the video's own frames, so where the video holds a
-// frame long (a screen recording that writes a frame only when the picture
-// changes, a still last frame), has few frames a second (a still picture
-// over a podcast's sound), starts after its sound, or ends before it, a
-// caption or a lit word that comes or goes there shows late, or on no
-// frame at all. Where any does by more than a tenth of a second, the video
-// gets frames at a steady rate: { rate, fps, nudge, end, last, latest,
-// captions, held, few, start, past }, with latestOf's latest, how many
+// Whether captioned.mp4 needs frames the video does not have. The captions
+// show on the video's own frames, so where the video holds a frame long (a
+// screen recording that writes a frame only when the picture changes, a
+// still last frame), has few frames a second (a still picture over a
+// podcast's sound), starts after its sound, or ends before it, a caption
+// or a lit word that comes or goes there shows late, or on no frame at
+// all. Where any does by more than a tenth of a second, the video gets
+// frames at a steady rate: { rate, fps, nudge, lost, end, last, latest,
+// captions, held, few, start, past, still }, with how many frames are left
+// out as the next comes on the same place, latestOf's latest, how many
 // captions would have come or gone late, the longest a frame held among
 // them, the frames a second of a video whose frames all come at one low
-// rate, and whether a caption came before the picture starts or after it
-// ends; else null. `states` are the caption states.
+// rate, whether a caption came before the picture starts or after it ends,
+// and whether the last frame stands on to an end that nothing but the
+// file's length tells (matroskaEnd()): ffmpeg would end the picture with
+// that frame, so such a video gets the frames with no late caption too;
+// else null. `states` are the caption states.
 function fillFor(v, states) {
   const times = v.times || [];
   if (!times.length) return null;
@@ -722,13 +771,16 @@ function fillFor(v, states) {
       else held = Math.max(held, next - times[i - 1]);
     }
   }
-  if (!late.size) return null;
+  const still = Boolean(v.picture.still);
+  if (!late.size && !still) return null;
   // Frames that all come at one rate, each held as long as the others: a
   // video of few frames a second.
   const own = mostRate(v);
   const few = held > 0 && !rateOf(times).variable && held <= 1.5 / own ? round3(own) : 0;
   const nudge = nudgeOf(times, fps);
-  return { rate, fps, nudge, end: v.duration, last: v.picture.last, latest: latestOf(v, fps, nudge, own), captions: late.size, held, few, start, past };
+  const place = (t) => Math.floor((t + nudge) * fps + 0.5);
+  const lost = times.reduce((n, t, i) => n + (i > 0 && place(t) === place(times[i - 1]) ? 1 : 0), 0);
+  return { rate, fps, nudge, lost, end: v.duration, last: v.picture.last, latest: latestOf(v, fps, nudge, own), captions: late.size, held, few, start, past, still };
 }
 
 // The latest time a frame is given at a steady `fps` a second, the middle of

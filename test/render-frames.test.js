@@ -184,12 +184,14 @@ function numbersOf(file) {
   return Array.from({ length: row.length / 16 }, (_, k) => [...row.subarray(k * 16, k * 16 + 16)].reduce((n, v, b) => n + (v > 120 ? 2 ** b : 0), 0));
 }
 
-// A recording of 47 numbered frames with a tone of `seconds`, each frame at
-// the milliseconds `at` gives for its number, an expression of ffmpeg's.
+// A recording of 47 numbered frames with a tone of `seconds`, or silent with 0,
+// each frame at the milliseconds `at` gives for its number, an expression of
+// ffmpeg's.
 const FRAMES = 47;
 function recording(name, at, seconds) {
   const codecs = name.endsWith(".webm") ? ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M", "-c:a", "libopus"] : ["-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-c:a", name.endsWith(".mkv") ? "pcm_s16le" : "aac"];
-  h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=30,${NUMBERED},trim=end_frame=${FRAMES}`, "-f", "lavfi", "-i", `sine=r=48000:d=${seconds}`, "-map", "0:v", "-map", "1:a", "-vf", `settb=1/1000,setpts='${at}'`, ...h.fpsMode("passthrough"), "-enc_time_base:v", "1:1000", ...codecs, "-pix_fmt", "yuv420p", out(name)]);
+  const [tone, heard] = seconds ? [["-f", "lavfi", "-i", `sine=r=48000:d=${seconds}`], ["-map", "1:a"]] : [[], []];
+  h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=30,${NUMBERED},trim=end_frame=${FRAMES}`, ...tone, "-map", "0:v", ...heard, "-vf", `settb=1/1000,setpts='${at}'`, ...h.fpsMode("passthrough"), "-enc_time_base:v", "1:1000", ...codecs, "-pix_fmt", "yuv420p", out(name)]);
   return out(name);
 }
 
@@ -202,6 +204,19 @@ function forgetsRate(file) {
   const length = bytes[at + 3] & 0x7f;
   bytes.fill(0, at, at + 4 + length);
   bytes.writeUInt16BE(0xec80 | (length + 2), at);
+  fs.writeFileSync(file, bytes);
+  return file;
+}
+
+// Gives a WebM the length a web app writes into a browser's recording once it
+// is over, in seconds, and takes out what ffmpeg alone adds, a stream's own and
+// its name as what wrote the file.
+function saysLength(file, seconds) {
+  const bytes = fs.readFileSync(file);
+  const at = bytes.indexOf(Buffer.from([0x44, 0x89, 0x88]));
+  assert.ok(at > 0 && at < 4000, "it says how long it is near its start");
+  bytes.writeDoubleBE(seconds * 1000, at + 3);
+  for (const word of ["DURATION", "Lavf"]) for (let i = bytes.indexOf(word); i >= 0; i = bytes.indexOf(word)) bytes.write("X", i);
   fs.writeFileSync(file, bytes);
   return file;
 }
@@ -247,6 +262,9 @@ test("a film of 120 frames a second, two for each place at a steady rate, stands
   assert.equal(c.output.frames, 180);
   const shown = numbersOf(path.join(out("fast-out"), "captioned.mp4"));
   assert.deepEqual([...new Set(shown.slice(48))], [91]);
+  // About half of them have no place at 60, and the note says how many are left out.
+  const lost = 92 - new Set(shown).size;
+  assert.ok(lost > 40 && c.notes.some((n) => /written at 60 fps instead, /.test(n) && n.endsWith(` ${lost} frames come faster than that and are left out.`)), `${lost}: ${c.notes.join(" | ")}`);
 });
 
 test("a recording that ends with its last screen, by a length that ends where that screen starts, is as long as before and ends on that screen", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
@@ -268,6 +286,99 @@ test("a recording that ends with its last screen, by a length that ends where th
     assert.equal(shown.at(-1), FRAMES - 1, `${name}: the last frames show ${shown.slice(-4).join(", ")}`);
     assert.deepEqual(shown, [...shown].sort((a, b) => a - b), name);
   }
+});
+
+test("a silent recording is as long as the length a web app wrote into it, its last screen standing to the end with a caption over it or not, and one that breaks off ends with its frames", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
+  // 12 frames a second, the last at 3.83 s, and nothing changed on the screen until the recording was over at 6 s.
+  const film = saysLength(forgetsRate(recording("silent.webm", "N*1000/12", 0)), 6);
+  const first = h.evenWords("The order goes out.", { start: 0.3 });
+  const runs = [
+    ["silent-early", first, /^The video's last screen stands from 3\.83 s to the end at 6\.00 s, and only the length the file states says so\. captioned\.mp4 is written at \d+ fps, each frame repeated until the next comes and the last until the end, so it is as long as the video\.$/],
+    ["silent-both", [...first, ...h.evenWords("And here it is.", { start: 4.4, each: 0.25 })], /and the video holds some frames for up to 2\.17 s, .* so 1 caption would have shown late or on no frame\. .* each frame repeated until the next comes and the last until the end, so every caption shows at its time\.$/],
+  ];
+  for (const [name, words, note] of runs) {
+    const c = caption([film, "--words", h.write(`${name}.json`, { words }), "--libass", "--style", "line", "--out", out(name)], env);
+    assert.ok(Math.abs(c.video.duration - 6) < 0.001, `${name}: ${c.video.duration}`);
+    assert.ok(c.notes.some((n) => note.test(n)), `${name}: ${c.notes.join(" | ")}`);
+    assert.ok(!c.notes.some((n) => /cut short|left out|after the video ends/.test(n)), `${name}: ${c.notes.join(" | ")}`);
+    const shown = numbersOf(path.join(out(name), "captioned.mp4"));
+    assert.equal(shown.length, Math.round(6 * c.output.fps), name);
+    const from = shown.indexOf(FRAMES - 1);
+    assert.ok(Math.abs(from / c.output.fps - 46 / 12) < 1 / c.output.fps, `${name}: the last screen comes on frame ${from} at ${c.output.fps} a second`);
+    assert.deepEqual([...new Set(shown.slice(from))], [FRAMES - 1], name);
+  }
+  // The same file cut off, as an interrupted download leaves it.
+  const cut = out("silent-cut.webm");
+  fs.writeFileSync(cut, fs.readFileSync(film).subarray(0, Math.round(fs.statSync(film).size * 0.6)));
+  const c = caption(["subtitles", h.write("silent-cut.json", { words: first }), "--video", cut, "--style", "line", "--out", out("silent-cut")]);
+  assert.ok(c.video.duration < 46 / 12, String(c.video.duration));
+  assert.ok(c.notes.some((n) => /^The video says it is 6\.00 s long, and its frames end at \d\.\d\d s, as in a file cut short by an interrupted download or copy, so the captions end there\.$/.test(n)), c.notes.join(" | "));
+});
+
+test("a silent Matroska file is as long as it states only where that can be so: not a clip ffmpeg cut from a longer film, nor one whose bytes go wrong part way, nor one that states hours more", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
+  const words = h.write("states-more.json", { words: h.evenWords("The order goes out.", { start: 0.3 }) });
+  // The seconds it is captioned for, and whether it is said to be cut short.
+  const read = (file) => {
+    const c = caption(["subtitles", words, "--video", file, "--style", "line", "--out", `${file}-out`]);
+    return [c.video.duration, c.notes.some((n) => /as in a file cut short/.test(n))];
+  };
+  // The length of the film stays in a clip of it: in the tag mkvmerge wrote for years, which ffmpeg copies, and where
+  // ffmpeg writes into a pipe as the clip's own.
+  const film = out("long.mkv");
+  const long = "00:00:20.000000000";
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=320x640:r=30:d=20", "-f", "lavfi", "-i", "sine=r=48000:d=20", "-c:v", "libx264", "-preset", "veryfast", "-g", "30", "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", "-metadata:s:v:0", `DURATION-eng=${long}`, "-metadata:s:a:0", `DURATION-eng=${long}`, film]);
+  const cut = ["-ss", "5.5", "-t", "2.5", "-i", film, "-c", "copy"];
+  h.ffmpeg([...cut, "-an", out("clip.mkv")]);
+  h.ffmpeg([...cut, out("clip-heard.mkv")]);
+  const fd = fs.openSync(out("clip-pipe.mkv"), "w");
+  const piped = spawnSync("ffmpeg", ["-v", "error", ...cut, "-an", "-f", "matroska", "pipe:1"], { stdio: ["ignore", fd, "pipe"] });
+  fs.closeSync(fd);
+  assert.equal(piped.status, 0, String(piped.stderr));
+  assert.equal(Math.round(h.probe(out("clip-pipe.mkv")).format.duration), 20);
+  for (const [name, short] of [["clip.mkv", false], ["clip-heard.mkv", false], ["clip-pipe.mkv", true]]) {
+    const [length, said] = read(out(name));
+    assert.ok(Math.abs(length - 3) < 0.15 && said === short, `${name}: ${length}, ${said}`);
+  }
+  // Another program's clip can have the film's tag alone.
+  const others = fs.readFileSync(out("clip.mkv"));
+  others.write("X", others.lastIndexOf("DURATION", others.indexOf("00:00:03.0")));
+  for (let i = others.indexOf("Lavf"); i >= 0; i = others.indexOf("Lavf")) others.write("X", i);
+  fs.writeFileSync(out("clip-others.mkv"), others);
+  assert.deepEqual(Object.keys(h.probe(out("clip-others.mkv")).streams[0].tags).filter((key) => /^DURATION/.test(key)), ["DURATION-eng"]);
+  assert.deepEqual(read(out("clip-others.mkv")), [3, false]);
+  // A copy that broke off in a file that had its whole size from the start.
+  const whole = fs.readFileSync(saysLength(forgetsRate(recording("whole.webm", "N*1000/12", 0)), 6));
+  for (const [name, byte] of [["zeros.webm", () => 0], ["others.webm", (i) => (i * 7919) % 251]]) {
+    fs.writeFileSync(out(name), whole.map((b, i) => (i < whole.length * 0.6 ? b : byte(i))));
+    const [length, said] = read(out(name));
+    assert.ok(length > 1 && length < 46 / 12 && said, `${name}: ${length}, ${said}`);
+  }
+  // Half a second past the last frame, the most of an hour, and a day.
+  const says = (seconds) => read(saysLength(out("whole.webm"), seconds));
+  assert.deepEqual([says(4.45), says(3500)], [[4.45, false], [3500, false]]);
+  for (const [seconds, short] of [[4.3, false], [86400, true]]) {
+    const [length, said] = says(seconds);
+    assert.ok(length < 3.95 && said === short, `${seconds}: ${length}, ${said}`);
+  }
+  // A cover and a font in the file are no picture that runs on.
+  const more = out("attached.mkv");
+  const font = h.write("some.ttf", { no: "font" });
+  const cover = out("cover.png");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", cover]);
+  h.ffmpeg(["-i", recording("bare.mkv", "N*1000/12", 0), "-c", "copy", "-attach", font, "-metadata:s:t:0", "mimetype=font/ttf", "-attach", cover, "-metadata:s:t:1", "mimetype=image/png", more]);
+  assert.equal(h.probe(more).streams.length, 3);
+  assert.deepEqual(read(saysLength(forgetsRate(more), 6)), [6, false]);
+});
+
+test("a last screen that stands on by the file's length alone gets frames at a steady rate where no caption comes late too", () => {
+  const { fillFor } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const film = (still) => ({ times: Array.from({ length: 41 }, (_, i) => i / 20), fps: 20, baseRate: "20/1", duration: 5, picture: { start: 0, end: 5, last: 2, stands: 0, still } });
+  const states = [{ cue: 1, from: 0.5, to: 1.5 }];
+  assert.equal(fillFor(film(false), states), null);
+  const fill = fillFor(film(true), states);
+  assert.deepEqual([fill.end, fill.last, fill.captions, fill.held, fill.still], [5, 2, 0, 0, true]);
 });
 
 test("a last frame is kept before the end only where the file gives it no time to stand in: one that says how long it stands ends as it says", () => {
@@ -305,9 +416,10 @@ test("a picture that starts after its sound, or ends before it, is captioned for
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
   const words = h.write("both-ends.json", { words: h.evenWords("we start before the picture and we go on after it ends until the very end", { start: 0.3, each: 0.3, gap: 0.1 }) });
-  // Matroska keeps each stream's length in a DURATION tag: a 4 s picture and 7 s of sound, a whole file.
+  // Matroska keeps each stream's length in a DURATION tag: a 4 s picture and 7 s of sound, a whole file. Without
+  // B-frames: beside AAC ffmpeg 4.4 writes the first of them 21 ms early there, onto the place of the one before.
   const longer = out("longer-sound.mkv");
-  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=4", "-f", "lavfi", "-i", "sine=d=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-c:a", "aac", longer]);
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=30:d=4", "-f", "lavfi", "-i", "sine=d=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-bf", "0", "-c:a", "aac", longer]);
   const subs = caption(["subtitles", words, "--video", longer, "--style", "line", "--out", out("longer-sound-subs")]);
   assert.ok(Math.abs(subs.video.duration - 7) < 0.1, String(subs.video.duration));
   assert.ok(subs.cues.at(-1).end > 6.5, String(subs.cues.at(-1).end));

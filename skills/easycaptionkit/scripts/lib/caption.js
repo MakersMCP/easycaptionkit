@@ -1625,14 +1625,18 @@ async function captionVideo(videoFile, options) {
 
 // The note for a video given frames at a steady rate, as fillFor says,
 // and `unseen`, the captions that still show on no frame of the result.
+// Where no caption would have come late, the video got them for its last
+// screen alone.
 function fillNote(video, fill, unseen = []) {
+  const lost = fill.lost ? ` ${count(fill.lost, "frame comes", "frames come")} faster than that and ${fill.lost === 1 ? "is" : "are"} left out.` : "";
+  if (!fill.captions) return `The video's last screen stands from ${fill.last.toFixed(2)} s to the end at ${fill.end.toFixed(2)} s, and only the length the file states says so. captioned.mp4 is written at ${round(fill.fps, 3)} fps, each frame repeated until the next comes and the last until the end, so it is as long as the video.${lost}`;
   const why = [];
   if (fill.few) why.push(`the video has ${count(fill.few, "frame", "frames")} a second`);
   else if (fill.held) why.push(`the video holds some frames for up to ${fill.held.toFixed(2)} s, as a recording that writes a frame only when the picture changes does`);
   if (fill.start) why.push(`its picture starts at ${video.picture.start.toFixed(2)} s, after its sound`);
   if (fill.past) why.push(`its picture ends at ${video.picture.end.toFixed(2)} s while its sound runs on to ${video.duration.toFixed(2)} s`);
-  const how = [...(fill.start ? ["its first frame shown from the start"] : []), "each frame repeated until the next comes", ...(fill.past ? ["the last until the sound ends"] : [])];
-  return `The captions show on the video's own frames, and ${list(why)}, so ${count(fill.captions, "caption", "captions")} would have shown late or on no frame. captioned.mp4 is written at ${round(fill.fps, 3)} fps instead, ${list(how)}${unseen.length ? "." : ", so every caption shows at its time."}`;
+  const how = [...(fill.start ? ["its first frame shown from the start"] : []), "each frame repeated until the next comes", ...(fill.past ? ["the last until the sound ends"] : fill.still ? ["the last until the end"] : [])];
+  return `The captions show on the video's own frames, and ${list(why)}, so ${count(fill.captions, "caption", "captions")} would have shown late or on no frame. captioned.mp4 is written at ${round(fill.fps, 3)} fps instead, ${list(how)}${unseen.length ? "." : ", so every caption shows at its time."}${lost}`;
 }
 
 // The numbers of the cues no frame of a video shows, from its frames'
