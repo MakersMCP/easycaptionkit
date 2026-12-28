@@ -126,13 +126,13 @@ test("two parts of one talk without a video go to two folders, each says its tim
     return r;
   };
   const first = at(["subtitles", talks.srt, "--words-from", "2:02.5"]);
-  assert.match(first.stdout, /^Wrote \d+ captions from talk\.srt, from 2:02\.5 on, to \.\/easycaptionkit-subtitles-talk: /);
+  assert.match(first.stdout, /^Wrote \d+ captions from talk\.srt, from 2:02\.5 on, to \.[\\/]easycaptionkit-subtitles-talk: /);
   assert.match(first.stderr, /^Read 115 words from talk\.srt, from 2:02\.5 on \(an SRT file\)$/m);
   const second = at(["subtitles", talks.srt, "--words-from", "1:12.4"]);
   assert.match(second.stdout, /easycaptionkit-subtitles-talk holds the captions of another part of talk\.srt, so these are in easycaptionkit-subtitles-talk-2\./);
   assert.match(at(["subtitles", talks.srt]).stdout, /so these are in easycaptionkit-subtitles-talk-3\./);
   // The same part again goes back to its folder.
-  assert.match(at(["subtitles", talks.srt, "--words-from", "122.5", "--lines", "1"]).stdout, /to \.\/easycaptionkit-subtitles-talk:/);
+  assert.match(at(["subtitles", talks.srt, "--words-from", "122.5", "--lines", "1"]).stdout, /to \.[\\/]easycaptionkit-subtitles-talk:/);
 
   const folder = path.join(work, "easycaptionkit-subtitles-talk");
   const words = jsonOf(folder, "words.json");
@@ -142,7 +142,7 @@ test("two parts of one talk without a video go to two folders, each says its tim
   assert.match(md, /^115 words from talk\.srt \(an SRT file\), whose 2:02\.5 is where these subtitles begin, with times for whole lines only/m);
   assert.match(md, /^words\.json has them as read, with their times from the subtitles' own beginning, so it is given without words-from\. /m);
   const again = JSON.parse(/make the subtitles again from it: `(\{.*?\})`/.exec(md)[1]);
-  assert.deepEqual(again, { command: "subtitles", words: "./easycaptionkit-subtitles-talk/words.json", lines: 1, out: "./easycaptionkit-subtitles-talk" });
+  assert.deepEqual(again, { command: "subtitles", words: [".", "easycaptionkit-subtitles-talk", "words.json"].join(path.sep), lines: 1, out: [".", "easycaptionkit-subtitles-talk"].join(path.sep) });
 
   const srt = read(folder, "captions.srt");
   words.words[0].text = "FIXED";
@@ -158,10 +158,10 @@ test("two parts of one talk without a video go to two folders, each says its tim
   // With words-from, the folder's own words would be moved a second time.
   const twice = h.runParams({ ...again, "words-from": 5 }, { cwd: work });
   assert.equal(twice.status, 1);
-  assert.match(twice.stderr, /easycaptionkit-subtitles-talk\/words\.json is the words\.json this run would write over, .* leave out --words-from\. For a part of that video, pick another --out/);
+  assert.match(twice.stderr, /easycaptionkit-subtitles-talk[\\/]words\.json is the words\.json this run would write over, .* leave out --words-from\. For a part of that video, pick another --out/);
   assert.equal(jsonOf(folder, "words.json").words[0].text, "FIXED");
   // A part of another time does not take the fixed words' place.
-  assert.match(at(["subtitles", talks.srt, "--words-from", "1:30"]).stdout, /to \.\/easycaptionkit-subtitles-talk-4:/);
+  assert.match(at(["subtitles", talks.srt, "--words-from", "1:30"]).stdout, /to \.[\\/]easycaptionkit-subtitles-talk-4:/);
   // Given as --out, a folder of another part says what it held.
   assert.match(at(["subtitles", talks.srt, "--words-from", "1:30", "--out", "easycaptionkit-subtitles-talk-2"]).stdout, /held the files an earlier run made from .*talk\.srt from 1:12\.4 on, and this run replaced them\./);
 });
@@ -246,7 +246,7 @@ test("a part of a demo with no note to read says so, with the time of the next n
     try {
       readWords(file, null, { from, lasts });
     } catch (err) {
-      return err.message.replace(/^(.*?)\/\S*\/(\S+\.json)/, "$1$2");
+      return err.message.replace(/^(.*?)(?:[A-Z]:)?[\\/]\S*[\\/](\S+\.json)/, "$1$2");
     }
     return "nothing refused";
   };
@@ -329,7 +329,7 @@ test("words fixed by hand that are those of another part of the talk are not sai
   // The same time: the run that keeps the fixes, as ever.
   assert.match(from("73.1").stderr, /holds words fixed by hand, and this run would replace them with the words of whisperx\.json\. To start again .* To keep the fixes, make the run /);
   // Another one, and none: that run would write the captions of the first time again.
-  const other = (now) => new RegExp(`fixed-part/words\\.json\\W+holds words fixed by hand, and this run would replace them with the words of whisperx\\.json\\. Those are the words from 1:13\\.1 on, and this run takes them ${now}, so it cannot keep the fixes\\. Move \\S+fixed-part/words\\.json\\W+away or pick another --out, and fix the words again after the run\\n$`);
+  const other = (now) => new RegExp(`fixed-part[\\\\/]words\\.json\\W+holds words fixed by hand, and this run would replace them with the words of whisperx\\.json\\. Those are the words from 1:13\\.1 on, and this run takes them ${now}, so it cannot keep the fixes\\. Move \\S+fixed-part[\\\\/]words\\.json\\W+away or pick another --out, and fix the words again after the run\\n$`);
   for (const [time, now] of [[["1:11.3"], "from 1:11\\.3 on"], [[], "from their beginning"]]) {
     const refused = from(...time);
     assert.equal(refused.status, 1);
