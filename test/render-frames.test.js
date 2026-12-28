@@ -175,20 +175,126 @@ test("sheet.png takes each caption's frame from the frames that show it, nearest
   assert.deepEqual(shotOf(cue(8.2, 9)), { seek: momentOf(cue(8.2, 9)), time: momentOf(cue(8.2, 9)) });
 });
 
+// Paints a frame's number on it as sixteen bars, light or dark.
+const NUMBERED = "geq=lum='if(gte(mod(floor(N/pow(2,floor(X/20))),2),1),200,40)':cb=128:cr=128";
+
+// The number each frame of a video shows, read from the bars at its top.
+function numbersOf(file) {
+  const row = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:v", ...h.fpsMode("passthrough"), "-vf", "crop=iw:16:0:0,scale=16:1:flags=area,format=gray", "-f", "rawvideo", "-"]).stdout;
+  return Array.from({ length: row.length / 16 }, (_, k) => [...row.subarray(k * 16, k * 16 + 16)].reduce((n, v, b) => n + (v > 120 ? 2 ** b : 0), 0));
+}
+
+// A recording of 47 numbered frames with a tone of `seconds`, each frame at
+// the milliseconds `at` gives for its number, an expression of ffmpeg's.
+const FRAMES = 47;
+function recording(name, at, seconds) {
+  const codecs = name.endsWith(".webm") ? ["-c:v", "libvpx", "-deadline", "realtime", "-cpu-used", "8", "-b:v", "1M", "-c:a", "libopus"] : ["-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-c:a", name.endsWith(".mkv") ? "pcm_s16le" : "aac"];
+  h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=30,${NUMBERED},trim=end_frame=${FRAMES}`, "-f", "lavfi", "-i", `sine=r=48000:d=${seconds}`, "-map", "0:v", "-map", "1:a", "-vf", `settb=1/1000,setpts='${at}'`, ...h.fpsMode("passthrough"), "-enc_time_base:v", "1:1000", ...codecs, "-pix_fmt", "yuv420p", out(name)]);
+  return out(name);
+}
+
+// Takes what a Matroska or a WebM says of how long a frame is shown, its
+// DefaultDuration, out of it, as a browser's recording says nothing of it.
+function forgetsRate(file) {
+  const bytes = fs.readFileSync(file);
+  const at = bytes.indexOf(Buffer.from([0x23, 0xe3, 0x83]));
+  assert.ok(at > 0 && at < 4000, "it says so near its start");
+  const length = bytes[at + 3] & 0x7f;
+  bytes.fill(0, at, at + 4 + length);
+  bytes.writeUInt16BE(0xec80 | (length + 2), at);
+  fs.writeFileSync(file, bytes);
+  return file;
+}
+
+test("the last screen of a recording that does not say how long a frame is shown stands to the end of the sound, and each frame before it is where it was", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
+  const words = h.write("last-screen.json", { words: [...h.evenWords("The order goes out.", { start: 0.3 }), ...h.evenWords("And here it is placed.", { start: 3.7, each: 0.2 })] });
+  // Where the last frame comes: right on a place of 30 a second, a little before one, two seconds after the frame
+  // before it, and 4 ms after it.
+  const films = [
+    ["on-a-place", "N*1000/30", (i) => (i * 1000) / 30],
+    ["before-a-place", "N*1000/30+4.5*sin(1.1*N)+4.5*sin(2.3*N)", (i) => (i * 1000) / 30 + 4.5 * Math.sin(1.1 * i) + 4.5 * Math.sin(2.3 * i)],
+    ["after-two-seconds", "(N+60*gte(N,46))*1000/30+3*sin(1.1*N)", (i) => ((i + (i >= 46 ? 60 : 0)) * 1000) / 30 + 3 * Math.sin(1.1 * i)],
+    ["four-ms-after", "if(eq(N,46),45*1000/30+4,N*1000/30)", (i) => (i === 46 ? 1504 : (i * 1000) / 30)],
+  ];
+  for (const [name, at, time] of films) {
+    // The same of one that says its rate, and of an MP4, which says how long each frame is shown.
+    for (const [ext, says] of [["mkv", false], ["mkv", true], ["mp4", true]]) {
+      const film = `${name}${says ? "" : "-unsaid"}.${ext}`;
+      const file = recording(film, at, 5);
+      if (!says) forgetsRate(file);
+      const c = caption([file, "--words", words, "--libass", "--style", "line", "--out", out(`${film}-out`)], env);
+      const captioned = path.join(out(`${film}-out`), "captioned.mp4");
+      const shown = numbersOf(captioned);
+      // The rate the kit gave it: 30, or 29.97 for one whose rate ffprobe takes for that.
+      const [n, d] = h.probe(captioned).streams.find((s) => s.codec_type === "video").r_frame_rate.split("/");
+      const rate = n / d;
+      const places = Array.from({ length: FRAMES }, (_, i) => Math.round((Math.trunc(time(i) + 1e-6) * rate) / 1000 + 1e-7));
+      const wanted = Array.from({ length: Math.round(c.video.duration * rate) }, (_, k) => places.findLastIndex((place) => place <= k));
+      assert.deepEqual(shown, wanted, film);
+    }
+  }
+});
+
+test("a film of 120 frames a second, two for each place at a steady rate, stands on its last frame to the end of the sound, not on the one before", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const file = out("fast.mp4");
+  h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=120,${NUMBERED},trim=end_frame=92`, "-f", "lavfi", "-i", "sine=r=48000:d=3", "-c:v", "libx264", "-preset", "veryfast", "-bf", "0", "-pix_fmt", "yuv420p", "-c:a", "aac", file]);
+  const words = h.write("fast.json", { words: h.evenWords("The order goes out and here it is", { start: 0.2, each: 0.25, gap: 0.05 }) });
+  const c = caption([file, "--words", words, "--libass", "--style", "line", "--out", out("fast-out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.equal(c.output.fps, 60);
+  assert.equal(c.output.frames, 180);
+  const shown = numbersOf(path.join(out("fast-out"), "captioned.mp4"));
+  assert.deepEqual([...new Set(shown.slice(48))], [91]);
+});
+
+test("a recording that ends with its last screen, by a length that ends where that screen starts, is as long as before and ends on that screen", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
+  // The picture holds one frame for two seconds, so the captions need more frames than it has.
+  const words = h.write("ends-on-it.json", { words: h.evenWords("The order goes out and here it is", { start: 0.3, each: 0.3, gap: 0.1 }) });
+  const uneven = forgetsRate(recording("uneven.webm", "(N+60*gte(N,20))*1000/30+9*sin(1.3*N)", 3.6));
+  const close = forgetsRate(recording("close.mkv", "if(eq(N,46),105*1000/30+4,(N+60*gte(N,20))*1000/30)", 3.6));
+  // A copy, which gives such a recording a rate and a length.
+  const copy = out("close-copy.mkv");
+  h.ffmpeg(["-i", close, "-c", "copy", copy]);
+  for (const file of [uneven, copy]) {
+    const name = path.basename(file);
+    const c = caption([file, "--words", words, "--libass", "--style", "line", "--out", out(`${name}-out`)], env);
+    assert.ok(c.notes.some((n) => /holds some frames for up to 2\.\d\d s/.test(n)), c.notes.join(" | "));
+    const shown = numbersOf(path.join(out(`${name}-out`), "captioned.mp4"));
+    assert.equal(shown.length, Math.round(c.video.duration * c.output.fps), name);
+    assert.equal(shown.at(-1), FRAMES - 1, `${name}: the last frames show ${shown.slice(-4).join(", ")}`);
+    assert.deepEqual(shown, [...shown].sort((a, b) => a - b), name);
+  }
+});
+
+test("a last frame is kept before the end only where the file gives it no time to stand in: one that says how long it stands ends as it says", () => {
+  const { fillFor } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  // 30 frames a second up to 0.5 s, then a frame at 3 s, 16 ms after a place, and the picture's end with it.
+  const times = [...Array.from({ length: 15 }, (_, i) => i / 30), 3.018];
+  const ends = (stands) => fillFor({ times, fps: 30, baseRate: "30/1", duration: 3.019, picture: { start: 0, end: 3.019, last: 3.018, stands } }, [{ cue: 1, from: 1, to: 2 }]).latest;
+  assert.equal(ends(0), 90.5 / 30);
+  assert.equal(ends(0.001), 90.5 / 30);
+  assert.equal(ends(1 / 30), 0);
+  // With the end in a later place than the frame's, it has a place of its own.
+  const later = { times, fps: 30, baseRate: "30/1", duration: 5, picture: { start: 0, end: 5, last: 3.018, stands: 0 } };
+  assert.equal(fillFor(later, [{ cue: 1, from: 1, to: 2 }]).latest, 0);
+});
+
 test("a picture given frames at a steady rate keeps each frame of its own where they come half a frame after the sound, as in Matroska at 24 a second", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
   const words = h.write("past-the-picture.json", { words: [...h.evenWords("The picture runs.", { start: 0.3 }), ...h.evenWords("And the voice goes on.", { start: 4.6, each: 0.3 })] });
   for (const rate of ["24", "24000/1001"]) {
-    // A frame's number as sixteen bars, light or dark. AAC's lead puts the picture 21 ms after the sound in
-    // Matroska; without B-frames, as ffmpeg 4.4 writes the first two of them 21 ms too early.
+    // AAC's lead puts the picture 21 ms after the sound in Matroska; without B-frames, as ffmpeg 4.4 writes the
+    // first two of them 21 ms too early.
     const name = `numbers-${rate.replace("/", "-")}`;
-    const bars = "geq=lum='if(gte(mod(floor(N/pow(2,floor(X/20))),2),1),200,40)':cb=128:cr=128";
-    h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=${rate}:d=4,${bars}`, "-f", "lavfi", "-i", "sine=r=48000:d=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-bf", "0", "-c:a", "aac", out(`${name}.mkv`)]);
+    h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=${rate}:d=4,${NUMBERED}`, "-f", "lavfi", "-i", "sine=r=48000:d=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-bf", "0", "-c:a", "aac", out(`${name}.mkv`)]);
     const c = caption([out(`${name}.mkv`), "--words", words, "--libass", "--style", "line", "--out", out(name)], env);
     assert.ok(c.notes.some((n) => /its picture ends at .* each frame repeated until the next comes/.test(n)), c.notes.join(" | "));
-    const row = spawnSync("ffmpeg", ["-v", "error", "-i", path.join(out(name), "captioned.mp4"), "-map", "0:v", ...h.fpsMode("passthrough"), "-vf", "crop=iw:16:0:0,scale=16:1:flags=area,format=gray", "-f", "rawvideo", "-"]).stdout;
-    const numbers = Array.from({ length: row.length / 16 }, (_, k) => [...row.subarray(k * 16, k * 16 + 16)].reduce((n, v, b) => n + (v > 120 ? 2 ** b : 0), 0));
+    const numbers = numbersOf(path.join(out(name), "captioned.mp4"));
     assert.deepEqual([numbers[0], numbers.at(-1)], [0, 95], rate);
     const shown = numbers.slice(numbers.lastIndexOf(0), numbers.indexOf(95) + 1);
     assert.deepEqual(shown, Array.from({ length: 96 }, (_, i) => i), `${rate}: the frames between the first and the last`);

@@ -471,8 +471,9 @@ async function probe(file, bins, kind = null) {
 // file states for it, or further where its frames do, and where the sound
 // runs on more than half a second past it, the captions go on to the end
 // of the sound. { ...probe, duration, frames, times, picture: { start,
-// end, last }, sound, soundPast, notes }: times are the frames', and last
-// is where the last frame starts.
+// end, last, stands }, sound, soundPast, notes }: times are the frames',
+// last is where the last frame starts, and stands how long the file says it
+// is shown, 0 where it does not say.
 async function readVideo(file, bins) {
   const v = await probe(file, bins);
   const { video: own, ends } = await packetsOf(v, bins);
@@ -504,8 +505,14 @@ async function readVideo(file, bins) {
   let end = framesEnd;
   if (v.statedBy === "stream") end = Math.abs(framesEnd - v.duration) <= 0.5 ? Math.min(framesEnd, v.duration) : Math.max(framesEnd, v.duration);
   const soundPast = sound > end + 0.5;
+  // A browser's recording says nothing of that, and ffprobe makes up a length
+  // for its last frame, often a thousandth of a second. ffmpeg -c copy gives
+  // such a recording a rate, and a length that still ends with the start of
+  // its last frame.
+  const said = own.last.dur > 0 ? own.last.dur : 0;
+  const stands = v.format === "matroska" && v.duration > 0 ? Math.min(said, Math.max(0, v.duration - last)) : said;
   if (!(v.duration > 0)) notes.push(`The video states no length, as a recording a browser saved often does, so its length was read from its frames: ${end.toFixed(2)} s.`);
-  return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last }, soundPast, notes };
+  return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last, stands }, soundPast, notes };
 }
 
 // What a program prints, handed to `take` a line at a time as it comes,
@@ -675,12 +682,12 @@ const LATE = 0.1;
 // over a podcast's sound), starts after its sound, or ends before it, a
 // caption or a lit word that comes or goes there shows late, or on no
 // frame at all. Where any does by more than a tenth of a second, the video
-// gets frames at a steady rate: { rate, fps, nudge, end, last, captions, held,
-// few, start, past }, with how many captions would have come or gone late,
-// the longest a frame held among them, the frames a second of a video
-// whose frames all come at one low rate, and whether a caption came before
-// the picture starts or after it ends; else null. `states` are the caption
-// states.
+// gets frames at a steady rate: { rate, fps, nudge, end, last, latest,
+// captions, held, few, start, past }, with latestOf's latest, how many
+// captions would have come or gone late, the longest a frame held among
+// them, the frames a second of a video whose frames all come at one low
+// rate, and whether a caption came before the picture starts or after it
+// ends; else null. `states` are the caption states.
 function fillFor(v, states) {
   const times = v.times || [];
   if (!times.length) return null;
@@ -720,7 +727,21 @@ function fillFor(v, states) {
   // video of few frames a second.
   const own = mostRate(v);
   const few = held > 0 && !rateOf(times).variable && held <= 1.5 / own ? round3(own) : 0;
-  return { rate, fps, nudge: nudgeOf(times, fps), end: v.duration, last: v.picture.last, captions: late.size, held, few, start, past };
+  const nudge = nudgeOf(times, fps);
+  return { rate, fps, nudge, end: v.duration, last: v.picture.last, latest: latestOf(v, fps, nudge, own), captions: late.size, held, few, start, past };
+}
+
+// The latest time a frame is given at a steady `fps` a second, the middle of
+// the last place before the end, where the video's last frame would come
+// after that place and be cut off with the end; else 0. A browser's recording
+// has it so: its picture ends where its last screen starts, and that screen
+// is what is left standing there. A video that has its last frame stand as
+// long as its others do, at the `own` rate, says where it ends, and ends there.
+function latestOf(v, fps, nudge, own) {
+  if (!(v.picture.stands < 0.9 / own)) return 0;
+  const places = Math.round(v.duration * fps);
+  const place = Math.floor((v.picture.last + nudge) * fps + 0.5);
+  return places > 0 && place >= places ? (places - 0.5) / fps : 0;
 }
 
 const round3 = (value) => Math.round(value * 1000) / 1000;
@@ -1107,7 +1128,26 @@ function assColors(color, follow) {
 // trim ends the picture where the captions do. Where the frames fall half
 // way between two places of that rate, they are moved off the middle first
 // (nudgeOf).
-const fillChain = (fill) => `${fill.nudge ? `settb=AVTB,setpts=PTS+(${fill.nudge.toFixed(6)})/TB,` : ""}fps=fps=${fill.rate}:start_time=0,tpad=stop_mode=clone:stop_duration=${Math.max(0, fill.end - fill.last + 1).toFixed(3)},trim=end=${fill.end.toFixed(3)},`;
+//
+// Each frame goes to the place nearest to it. fps does that by itself, but
+// rounds the end of the picture as it rounds a frame, and gives the last
+// frame out only where that end falls in a later place than the frame. A
+// recording of a browser's does not say how long a frame is shown, so its
+// picture ends where its last frame starts, or a few milliseconds after it,
+// and its last screen was left out, with the one before it standing to the
+// end, as was the second of two last frames that share a place, in a film of
+// 120 frames a second at 60. So every frame is moved on by half a place and
+// rounded down, which is the same place, and the end is rounded up. The
+// microsecond has a frame half way between two places go to the later one, as
+// fps has it, and never start a place on the very time that the end would round
+// up to. A file's own clock can be too coarse to hold half a place, so ffmpeg's
+// comes first.
+// `fill.latest` keeps a last frame that would come after the end before it.
+function fillChain(fill) {
+  const moved = `PTS+${(0.5 / fill.fps + fill.nudge).toFixed(6)}/TB+1`;
+  const time = fill.latest ? `'min(${moved},${fill.latest.toFixed(6)}/TB)'` : moved;
+  return `settb=AVTB,setpts=${time},fps=fps=${fill.rate}:start_time=0:round=down:eof_action=pass,tpad=stop_mode=clone:stop_duration=${Math.max(0, fill.end - fill.last + 1).toFixed(3)},trim=end=${fill.end.toFixed(3)},`;
+}
 
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 
