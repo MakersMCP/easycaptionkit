@@ -175,6 +175,26 @@ test("sheet.png takes each caption's frame from the frames that show it, nearest
   assert.deepEqual(shotOf(cue(8.2, 9)), { seek: momentOf(cue(8.2, 9)), time: momentOf(cue(8.2, 9)) });
 });
 
+test("a picture given frames at a steady rate keeps each frame of its own where they come half a frame after the sound, as in Matroska at 24 a second", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
+  const words = h.write("past-the-picture.json", { words: [...h.evenWords("The picture runs.", { start: 0.3 }), ...h.evenWords("And the voice goes on.", { start: 4.6, each: 0.3 })] });
+  for (const rate of ["24", "24000/1001"]) {
+    // A frame's number as sixteen bars, light or dark. AAC's lead puts the picture 21 ms after the sound in
+    // Matroska; without B-frames, as ffmpeg 4.4 writes the first two of them 21 ms too early.
+    const name = `numbers-${rate.replace("/", "-")}`;
+    const bars = "geq=lum='if(gte(mod(floor(N/pow(2,floor(X/20))),2),1),200,40)':cb=128:cr=128";
+    h.ffmpeg(["-f", "lavfi", "-i", `color=c=black:s=320x640:r=${rate}:d=4,${bars}`, "-f", "lavfi", "-i", "sine=r=48000:d=7", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-bf", "0", "-c:a", "aac", out(`${name}.mkv`)]);
+    const c = caption([out(`${name}.mkv`), "--words", words, "--libass", "--style", "line", "--out", out(name)], env);
+    assert.ok(c.notes.some((n) => /its picture ends at .* each frame repeated until the next comes/.test(n)), c.notes.join(" | "));
+    const row = spawnSync("ffmpeg", ["-v", "error", "-i", path.join(out(name), "captioned.mp4"), "-map", "0:v", ...h.fpsMode("passthrough"), "-vf", "crop=iw:16:0:0,scale=16:1:flags=area,format=gray", "-f", "rawvideo", "-"]).stdout;
+    const numbers = Array.from({ length: row.length / 16 }, (_, k) => [...row.subarray(k * 16, k * 16 + 16)].reduce((n, v, b) => n + (v > 120 ? 2 ** b : 0), 0));
+    assert.deepEqual([numbers[0], numbers.at(-1)], [0, 95], rate);
+    const shown = numbers.slice(numbers.lastIndexOf(0), numbers.indexOf(95) + 1);
+    assert.deepEqual(shown, Array.from({ length: 96 }, (_, i) => i), `${rate}: the frames between the first and the last`);
+  }
+});
+
 test("a picture that starts after its sound, or ends before it, is captioned for as long as the sound runs, its first frame shown from the start and its last until the end", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };

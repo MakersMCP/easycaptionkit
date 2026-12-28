@@ -640,6 +640,30 @@ function steadyRate(v) {
   return { rate: String(near), fps: near };
 }
 
+// How many seconds to move a video's frames by before they go to a steady
+// `fps` a second, each to the place nearest to it: 0, or up to a quarter of
+// a place where they fall half way between two, as Matroska has them at 24
+// a second beside AAC, whose lead is 21 ms. There a time rounded to a
+// millisecond falls to either side, so one place would get two frames and
+// drop one, and the next would show the one before again. `per` is how many
+// of the video's frames a place has, or how often they stand alike to the
+// places; uneven times stand to them in no way, and stay.
+function nudgeOf(times, fps) {
+  for (let per = 1; per <= 8; per++) {
+    let [x, y] = [0, 0];
+    // The angle is 0 half way between two places.
+    for (const t of times) {
+      const angle = 2 * Math.PI * per * (t * fps - 0.5);
+      x += Math.cos(angle);
+      y += Math.sin(angle);
+    }
+    if (Math.hypot(x, y) < 0.5 * times.length) continue;
+    const off = Math.atan2(y, x) / (2 * Math.PI);
+    return Math.abs(off) < 0.25 ? ((off > -1e-4 ? 0.25 : -0.25) - off) / (per * fps) : 0;
+  }
+  return 0;
+}
+
 // How late a caption can come or go on the video's own frames before the
 // video is given more: a tenth of a second, a third of a spoken word.
 const LATE = 0.1;
@@ -651,7 +675,7 @@ const LATE = 0.1;
 // over a podcast's sound), starts after its sound, or ends before it, a
 // caption or a lit word that comes or goes there shows late, or on no
 // frame at all. Where any does by more than a tenth of a second, the video
-// gets frames at a steady rate: { rate, fps, end, last, captions, held,
+// gets frames at a steady rate: { rate, fps, nudge, end, last, captions, held,
 // few, start, past }, with how many captions would have come or gone late,
 // the longest a frame held among them, the frames a second of a video
 // whose frames all come at one low rate, and whether a caption came before
@@ -696,7 +720,7 @@ function fillFor(v, states) {
   // video of few frames a second.
   const own = mostRate(v);
   const few = held > 0 && !rateOf(times).variable && held <= 1.5 / own ? round3(own) : 0;
-  return { rate, fps, end: v.duration, last: v.picture.last, captions: late.size, held, few, start, past };
+  return { rate, fps, nudge: nudgeOf(times, fps), end: v.duration, last: v.picture.last, captions: late.size, held, few, start, past };
 }
 
 const round3 = (value) => Math.round(value * 1000) / 1000;
@@ -1080,8 +1104,10 @@ function assColors(color, follow) {
 // from 0 when the picture starts later, and the last to the end, past
 // where the frames stop. fps pads the start; tpad holds the last frame
 // whether or not fps already ran it to the end of its own duration, and
-// trim ends the picture where the captions do.
-const fillChain = (fill) => `fps=fps=${fill.rate}:start_time=0,tpad=stop_mode=clone:stop_duration=${Math.max(0, fill.end - fill.last + 1).toFixed(3)},trim=end=${fill.end.toFixed(3)},`;
+// trim ends the picture where the captions do. Where the frames fall half
+// way between two places of that rate, they are moved off the middle first
+// (nudgeOf).
+const fillChain = (fill) => `${fill.nudge ? `settb=AVTB,setpts=PTS+(${fill.nudge.toFixed(6)})/TB,` : ""}fps=fps=${fill.rate}:start_time=0,tpad=stop_mode=clone:stop_duration=${Math.max(0, fill.end - fill.last + 1).toFixed(3)},trim=end=${fill.end.toFixed(3)},`;
 
 const gcd = (a, b) => (b ? gcd(b, a % b) : a);
 
