@@ -6,24 +6,35 @@
 // so no ffmpeg keeps encoding into a deleted file and no Chrome profile is
 // left in the temporary folder.
 
+const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");
+const { findProgram, wholePath } = require("./program");
 
 const children = new Map();
 const folders = new Map();
 
+// Ends a program, and on Windows all it started with it: the ffmpeg.exe that
+// Chocolatey puts on PATH starts the real one, which went on writing the video
+// without it. One that has ended is left, as its number can be another's by
+// then.
 function kill(child) {
   try {
-    child.kill("SIGKILL");
+    const taskkill = process.platform === "win32" && child.exitCode === null && child.signalCode === null && child.pid && findProgram("taskkill");
+    if (!taskkill || spawnSync(taskkill, ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true, timeout: 5000, env: wholePath(process.env) }).status !== 0) child.kill("SIGKILL");
   } catch {
     // Already gone.
   }
 }
 
 // `stop` ends the child and what it started that would outlive it, as
-// Chrome's helper processes would; by default the child alone is killed.
+// Chrome's helper processes would; by default the child is killed as above.
 // It runs at once, since a run that is stopped ends right after.
+// What goes wrong with one of its pipes is let go, as its own error or its end
+// says it: where Windows cannot start a program its pipes can fail as well, and
+// one nobody listened to ended the run in Node.js's words.
 function track(child, stop = () => kill(child)) {
+  for (const pipe of child.stdio || []) pipe?.on("error", () => {});
   children.set(child, stop);
   const done = () => children.delete(child);
   child.once("exit", done);

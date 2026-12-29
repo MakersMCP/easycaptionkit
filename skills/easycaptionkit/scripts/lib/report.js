@@ -398,8 +398,10 @@ function assFontText(f) {
 // depends on the ffmpeg that runs it, as one whose FreeType reads no WOFF2
 // opens none of the WOFF2 files easyfontkit saves (the README's Limits),
 // so the row says nothing of it. libass passes over a file whose name
-// starts with a dot in a folder, so where captions.ass draws with such a
-// file the row gives the folder alone. A player needs the font installed.
+// starts with a dot in a folder, and ffmpeg reads more than a path out of a
+// folder with one of \ : , ; ' [ ] in it, as the colon of another drive on
+// Windows, so there the row gives the folder alone. A player needs the font
+// installed.
 function fontsWhere(f) {
   if (!f.assFonts) return "";
   const cell = (text) => code(shown(text)).replace(/\|/g, "\\|");
@@ -407,11 +409,13 @@ function fontsWhere(f) {
   // words beside it, so no folder's name stands in an ffmpeg command one
   // copies, where 0.1.7 put a folder of plain letters into the filter.
   const filter = "ass=captions.ass:fontsdir=<that folder>:shaping=complex";
-  const hidden = facesAt(f.look).some((x) => path.basename(x.file).startsWith("."));
+  // A \ is an escape in a filter, and Windows takes a / as well.
+  const folder = process.platform === "win32" ? f.assFonts.replace(/\\/g, "/") : f.assFonts;
+  const alone = /[\\:,;'[\]]/.test(folder) || facesAt(f.look).some((x) => path.basename(x.file).startsWith("."));
   // Where Chrome drew the captions, libass's letters are thinner than its,
   // and a subtitles run says so where it says what captions.ass draws.
   const thin = !f.subtitlesOnly && f.drawnWith !== "libass" ? thinner(f, "in captioned.mp4", cell) : "";
-  return `; its font is a file of fonts.css in ${cell(f.assFonts)} from this folder${hidden ? "" : `, the folder ffmpeg's ass filter takes as its fontsdir, as ${cell(filter)} run in this folder does`}, and a player needs the font installed${thin ? `. ${thin.replace(/\.$/, "")}` : ""}`;
+  return `; its font is a file of fonts.css in ${cell(folder)} from this folder${alone ? "" : `, the folder ffmpeg's ass filter takes as its fontsdir, as ${cell(filter)} run in this folder does`}, and a player needs the font installed${thin ? `. ${thin.replace(/\.$/, "")}` : ""}`;
 }
 
 // That libass draws a variable font file of fonts.css at its default

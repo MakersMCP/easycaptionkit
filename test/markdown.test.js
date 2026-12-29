@@ -145,7 +145,8 @@ function factsOf(hostile, more = () => ({})) {
     notes: [`${N("clip.timeline.json")}, next to the video, could not be read (permission denied), so it was not copied as captioned.timeline.json.`, `${N("a note")} that starts with a name`, ...["- ", "+ ", "1. ", "2) ", "> "].map((lead) => `${hostile ? lead : ""}name.mp4 is a name`)],
     rerun,
     timelineCopied: false,
-    assFonts: N("../fonts/files"),
+    // With a comma, as the row names no filter for a folder with signs like NAME's.
+    assFonts: N("../fonts, new/files"),
   };
   return { ...base, ...more(F, N, base) };
 }
@@ -199,12 +200,37 @@ test("what follows a web address in a name, a license or a caption's words stays
   assert.doesNotMatch(md, /<img|\\</);
 });
 
+// ffmpeg reads a \ in a filter as an escape and a colon as the end of an option,
+// so "..\..\fonts" is "....fonts" to it, and "D:\fonts" none at all.
+test("on Windows CAPTIONS.md names the folder of the font of captions.ass with /, as ffmpeg's ass filter takes it for its fontsdir, and names no filter for a folder on another drive", (t) => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform");
+  t.after(() => Object.defineProperty(process, "platform", platform));
+  const row = (assFonts, value) => {
+    Object.defineProperty(process, "platform", { ...platform, value });
+    return / a file of fonts\.css in (.*?), and a player needs /.exec(captionsMarkdown(factsOf(false, () => ({ assFonts }))))[1];
+  };
+  const filter = ", the folder ffmpeg's ass filter takes as its fontsdir, as `ass=captions.ass:fontsdir=<that folder>:shaping=complex` run in this folder does";
+  assert.equal(row("..\\..\\fonts\\files", "win32"), `\`../../fonts/files\` from this folder${filter}`);
+  assert.equal(row("D:\\fonts\\files", "win32"), "`D:/fonts/files` from this folder");
+  assert.equal(row("../fonts/files", "linux"), `\`../fonts/files\` from this folder${filter}`);
+  // Elsewhere a \ is a letter of a name, and an escape in a filter still.
+  assert.equal(row("../a\\b/files", "linux"), "`../a\\b/files` from this folder");
+});
+
+// Each of these ends the option, the filter or the quoting in ffmpeg's reading
+// of it: "../it's/files" drew in another font, "../a,b/files" was refused.
+test("CAPTIONS.md names no filter for a folder of fonts whose path ffmpeg would take for more than a path", () => {
+  const row = (assFonts) => / a file of fonts\.css in (.*?), and a player needs /.exec(captionsMarkdown(factsOf(false, () => ({ assFonts }))))[1];
+  for (const sign of ["'", ",", ";", "[", "]", ":"]) assert.equal(row(`../a${sign}b/files`), `\`../a${sign}b/files\` from this folder`, sign);
+  assert.match(row("../a b (2) & c=d/files"), / from this folder, the folder ffmpeg's ass filter takes /);
+});
+
 test("the README says CAPTIONS.md writes names and words as Markdown on one line", () => {
   const readme = fs.readFileSync(path.join(__dirname, "..", "README.md"), "utf8").replace(/\s+/g, " ");
   assert.ok(readme.includes("CAPTIONS.md writes each name and word so that no character in it starts Markdown of its own, a link, an image, emphasis, code, HTML, a comment, a heading, a list or a table's cell: with a backslash before it, or as `&lt;` or `&amp;`, so the file renders as the kit wrote it."));
 });
 
-test("a run's CAPTIONS.md writes the names of its video, its words file, the font kit's family, file and license facts, a font asked for by name and launch-film's timeline, and the words of a fast caption, as Markdown on one line, so it has the structure of a run with plain names", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
+test("a run's CAPTIONS.md writes the names of its video, its words file, the font kit's family, file and license facts, a font asked for by name and launch-film's timeline, and the words of a fast caption, as Markdown on one line, so it has the structure of a run with plain names", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (process.platform === "win32" && "Windows takes no such names of files") }, () => {
   const libass = / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
   const runs = (hostile) => {
     const base = path.join(h.dir, hostile ? "md-hostile" : "md-plain");
@@ -220,7 +246,8 @@ test("a run's CAPTIONS.md writes the names of its video, its words file, the fon
     const text = `${WORDS} open the board now and look at every one of them`.split(" ");
     const words = at("words.json");
     fs.writeFileSync(words, JSON.stringify({ words: text.map((word, i) => ({ word, start: +(0.2 + i * 0.06).toFixed(3), end: +(0.25 + i * 0.06).toFixed(3) })) }));
-    const fonts = at("fonts");
+    // With a comma, as CAPTIONS.md names no filter for a folder with signs like NAME's.
+    const fonts = at("fonts, new");
     fs.mkdirSync(path.join(fonts, "files"), { recursive: true });
     const file = hostile ? `${NAME} inter.ttf` : "inter.ttf";
     fs.copyFileSync(path.join(h.FIXTURES, "inter-latin-400.ttf"), path.join(fonts, "files", file));

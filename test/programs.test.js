@@ -9,7 +9,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { spawnSync } = require("node:child_process");
+const { EventEmitter } = require("node:events");
+const { spawn, spawnSync } = require("node:child_process");
 const { run, write, video, dir, notOnPath, hasFfmpeg, evenWords, CLI, sq } = require("./helpers");
 const programs = require("../skills/easycaptionkit/scripts/lib/programs");
 
@@ -509,6 +510,56 @@ test("a run that an ffmpeg stops waits for no answer of a slow Chrome, and leave
   assert.equal(fs.existsSync(ended), false);
 });
 
+// The ffmpeg.exe Chocolatey puts on PATH starts the real one, which went on
+// writing where the first alone was ended. Here both are Node.js, the second
+// writing a file, and off Windows a script plays taskkill.
+test("on Windows a program that only starts another, as the ffmpeg Chocolatey puts on PATH, is ended with that one, as the run is stopped and as it stops answering, and one that has ended already is left alone", async (t) => {
+  const running = require("../skills/easycaptionkit/scripts/lib/running");
+  const ffmpeg = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const folder = path.join(dir, "starts-another");
+  const [bin, first, pids, asked] = ["bin", "first.js", "pids", "asked"].map((name) => path.join(folder, name));
+  fs.mkdirSync(bin, { recursive: true });
+  const second = 'setInterval(() => require("node:fs").appendFileSync(process.argv[1], "."), 50); setTimeout(() => process.exit(), 30_000);';
+  fs.writeFileSync(first, `const second = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(second)}, process.argv[2]], { stdio: "ignore" });\nrequire("node:fs").writeFileSync(${JSON.stringify(pids)}, process.pid + " " + second.pid);\nsecond.on("exit", () => process.exit());\n`);
+  if (posix) {
+    fs.writeFileSync(path.join(bin, "taskkill.exe"), `#!/bin/sh\necho "$*" >> ${sq(asked)}\nkill -9 $(cat ${sq(pids)})\n`, { mode: 0o755 });
+    const platform = Object.getOwnPropertyDescriptor(process, "platform");
+    const { PATH } = process.env;
+    t.after(() => {
+      Object.defineProperty(process, "platform", platform);
+      process.env.PATH = PATH;
+    });
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    process.env.PATH = `${bin}${path.delimiter}${PATH}`;
+  }
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const size = (file) => fs.statSync(file, { throwIfNoEntry: false })?.size || 0;
+  const stands = async (file) => {
+    await wait(500);
+    const was = size(file);
+    await wait(1000);
+    assert.deepEqual([was > 0, size(file)], [true, was], path.basename(file));
+  };
+  const [stopped, silent] = ["stopped", "silent"].map((name) => path.join(folder, name));
+  const child = running.track(spawn(process.execPath, [first, stopped], { stdio: "ignore" }));
+  const ended = new Promise((resolve) => child.once("exit", resolve));
+  while (!size(stopped)) await wait(50);
+  running.stopAll();
+  await stands(stopped);
+  await ended;
+  running.kill(child);
+  // It answers until the second writes, and is silent from then on.
+  await assert.rejects(ffmpeg.run(process.execPath, [first, silent], { quiet: 500, busy: () => size(silent) > 0 || Date.now() }), /stopped answering for 1 s and was stopped/);
+  await stands(silent);
+  if (!posix) return;
+  assert.equal(fs.readFileSync(asked, "utf8"), [child.pid, fs.readFileSync(pids, "utf8").split(" ")[0]].map((pid) => `/pid ${pid} /T /F\n`).join(""));
+  // With no taskkill on PATH the program itself is ended.
+  process.env.PATH = folder;
+  const alone = running.track(spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" }));
+  running.stopAll();
+  assert.equal(await new Promise((resolve) => alone.once("exit", (code, signal) => resolve(signal))), "SIGKILL");
+});
+
 // A subtitles run with a video takes the ffprobe next to the ffmpeg of
 // FFMPEG_PATH: a relative path there was passed over, and another ffprobe
 // taken, without a word.
@@ -686,7 +737,7 @@ test("an ffmpeg that answers its version and then fails or is stopped when asked
   refused(env(noH264), [clip, "--words", words, "--libass"], "This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
 });
 
-test("an ffmpeg with no libass stops a --libass run before any work, saying first to install one built with libass or set FFMPEG_PATH to one, and to leave out --libass only where Chrome starts here, as a run that came to --libass because Chrome does not start cannot do that", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-in is a shell script") }, () => {
+test("an ffmpeg with no libass stops a --libass run before any work, saying first to install one built with libass or set FFMPEG_PATH to one, on a Mac which of Homebrew's is one and where it is, and to leave out --libass only where Chrome starts here, as a run that came to --libass because Chrome does not start cannot do that", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "the stand-in is a shell script") }, () => {
   const root = path.join(dir, "no-libass");
   const refused = refuser(root);
   const clip = video({ width: 320, height: 240, seconds: 1, sound: "none" });
@@ -697,7 +748,21 @@ test("an ffmpeg with no libass stops a --libass run before any work, saying firs
   fs.mkdirSync(path.dirname(noLibass), { recursive: true });
   fs.writeFileSync(noLibass, `#!/bin/sh\ncase " $* " in *" -filters "*) ${sq(ffmpeg)} "$@" | grep -v -E '^ *[^ ]+ +(ass|subtitles) '; exit 0;; esac\nexec ${sq(ffmpeg)} "$@"\n`, { mode: 0o755 });
   assert.doesNotMatch(spawnSync(noLibass, ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout, /^\s*\S+\s+ass\s/m);
-  refused({ FFMPEG_PATH: noLibass, FFPROBE_PATH: real("ffprobe"), CHROME_PATH: "/nonexistent/chrome" }, [clip, "--words", words, "--libass"], "This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. Where Chrome starts here, leave out --libass to have Chrome draw the captions");
+  const says = (system) => `This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. ${system === "darwin" ? "Homebrew's ffmpeg comes without libass and its ffmpeg-full with it: run brew install ffmpeg-full, then set FFMPEG_PATH to $(brew --prefix ffmpeg-full)/bin/ffmpeg. " : ""}Where Chrome starts here, leave out --libass to have Chrome draw the captions`;
+  const run = [{ FFMPEG_PATH: noLibass, FFPROBE_PATH: real("ffprobe"), CHROME_PATH: "/nonexistent/chrome" }, [clip, "--words", words, "--libass"]];
+  refused(...run, says(process.platform));
+  const mac = write("on-a-mac.js", 'Object.defineProperty(process, "platform", { value: "darwin" });\n');
+  refused(...run, says("darwin"), { spawn: (args, options) => spawnSync(process.execPath, ["-r", mac, CLI, ...args], { encoding: "utf8", timeout: 600_000, ...options }) });
+});
+
+// Windows, where it cannot start a program in a folder of a long path, gives its
+// pipes an error of their own too (ENOTCONN), a moment after the program's.
+test("an error of a pipe of a program is let go, as the program's own error or its end says what went wrong", () => {
+  const { track } = require("../skills/easycaptionkit/scripts/lib/running");
+  const [out, err] = [new EventEmitter(), new EventEmitter()];
+  const child = track(Object.assign(new EventEmitter(), { stdio: [null, out, err] }));
+  for (const pipe of [out, err]) assert.doesNotThrow(() => pipe.emit("error", Object.assign(new Error("read ENOTCONN"), { code: "ENOTCONN" })));
+  child.emit("exit");
 });
 
 test("a program a run checked that the system cannot start during the work says what the system is short of, or what it said and what to check, and one started in a work folder that is gone says so", { skip: (!hasFfmpeg && "needs ffmpeg") || (!posix && "needs a shell's ffmpeg") }, async () => {
@@ -738,16 +803,16 @@ test("a program a run checked that the system cannot start during the work says 
 
 // ─── where a program is looked for ─────────────────────────────────────────
 // Every program a run starts by a name, ffmpeg, ffprobe, Chrome, fc-list,
-// fc-match and ps, is found as lib/program.js finds one: in PATH's absolute
-// folders only, and started by the whole path found. A program of that name
-// put in the folder the run starts in, or in the work folder fc-match
-// starts in, which ".", an empty entry and any relative entry of PATH stand
-// for, never runs; a relative FFMPEG_PATH, FFPROBE_PATH or CHROME_PATH is
-// refused in the kit's words, and nothing at it runs; and a bare name in
+// fc-match, ps and taskkill, is found as lib/program.js finds one: in PATH's
+// absolute folders only, and started by the whole path found. A program of
+// that name put in the folder the run starts in, or in the work folder
+// fc-match starts in, which ".", an empty entry and any relative entry of PATH
+// stand for, never runs; a relative FFMPEG_PATH, FFPROBE_PATH or CHROME_PATH
+// is refused in the kit's words, and nothing at it runs; and a bare name in
 // one is looked up in PATH's absolute folders. Windows, which looks in the
-// folder a program starts in first, is test/program.test.js's. The programs
-// here are shell scripts that note each start in a log; ffmpeg and ffprobe
-// answer their versions, and fc-match its font.
+// folder a program starts in first, is test/program.test.js's, and its
+// taskkill here. The programs here are shell scripts that note each start in a
+// log; ffmpeg and ffprobe answer their versions, and fc-match its font.
 const LIB = path.resolve(__dirname, "../skills/easycaptionkit/scripts/lib");
 const LEADS = [".", "", "sub"];
 let placed = 0;
@@ -778,7 +843,8 @@ function standInAt(folder, name, log) {
 // with the environment `env`: ffmpeg and ffprobe, asked their versions
 // (ready()), or what that said; Chrome, not started (findChrome()), or
 // what asking it would say (chromeReady()); fc-list's list; the font
-// fc-match gives, asked from `work`; and, as macOS lists processes, ps.
+// fc-match gives, asked from `work`; as macOS lists processes, ps; and, as
+// Windows ends a program with all it started, taskkill.
 // With `runs`, what a run's work starts as well, each as a run starts it:
 // ffmpeg asked its filters and encoders (capabilities()), ffprobe reading
 // a file (probe()), ffmpeg taking a frame of it (frameAt()), and Chrome
@@ -820,6 +886,8 @@ function startsFrom(start, env, work, { runs = false } = {}) {
   // folder a run left days ago is looked for among them.
   Object.defineProperty(process, "platform", { value: "darwin" });
   lib("chrome.js").clearOldProfiles(${JSON.stringify(work)}, Date.now() + 3 * 24 * 3600 * 1000);
+  Object.defineProperty(process, "platform", { value: "win32" });
+  lib("running.js").kill({ pid: 2147483646, exitCode: null, signalCode: null, kill() {} });
   process.stdout.write(JSON.stringify(out));
 })();`;
   const r = spawnSync(process.execPath, ["-e", steps], { cwd: start, env, encoding: "utf8", timeout: 60_000 });
@@ -827,7 +895,9 @@ function startsFrom(start, env, work, { runs = false } = {}) {
   return JSON.parse(r.stdout);
 }
 
-const PLANTED = ["ffmpeg", "ffprobe", "google-chrome", "fc-list", "fc-match", "ps"];
+const PLANTED = ["ffmpeg", "ffprobe", "google-chrome", "fc-list", "fc-match", "ps", "taskkill.exe"];
+// On macOS a Chrome in /Applications is found before one on PATH.
+const chromeAt = (file) => (process.platform === "darwin" ? { CHROME_PATH: file } : {});
 
 test("a program put in the folder a run starts in, or in the work folder fc-match starts in, never runs, under a PATH whose first entry is ., empty or relative: the ones in PATH's absolute folders are found and started", { skip: !posix && "the programs here are shell scripts" }, () => {
   for (const lead of LEADS) {
@@ -838,11 +908,11 @@ test("a program put in the folder a run starts in, or in the work folder fc-matc
     fs.mkdirSync(path.join(work, "easycaptionkit-chrome-abcdef"));
     const own = Object.fromEntries(PLANTED.map((name) => [name, standInAt(p.bin, name, p.log)]));
     const PATH = `${lead}${path.delimiter}${p.bin}`;
-    const got = startsFrom(p.start, { PATH, HOME: p.at, FONTCONFIG_FILE: "fonts.conf" }, work);
+    const got = startsFrom(p.start, { PATH, HOME: p.at, FONTCONFIG_FILE: "fonts.conf", ...chromeAt(own["google-chrome"]) }, work);
     assert.deepEqual([got.ffmpeg, got.ffprobe, got.chrome, got.fcMatch], [own.ffmpeg, own.ffprobe, own["google-chrome"], "/stand/in.ttf"], PATH);
     // Each ran by its whole path, and none put in either folder ran.
     assert.deepEqual(p.ran().filter((file) => !file.startsWith(`${p.bin}${path.sep}`)), [], PATH);
-    for (const name of ["ffmpeg", "ffprobe", "fc-list", "fc-match", "ps"]) assert.ok(p.ran().includes(own[name]), `${PATH}: ${name}`);
+    for (const name of ["ffmpeg", "ffprobe", "fc-list", "fc-match", "ps", "taskkill.exe"]) assert.ok(p.ran().includes(own[name]), `${PATH}: ${name}`);
   }
 });
 
@@ -900,7 +970,8 @@ function handedAt(folder, name, log) {
 // their order (program.js wholePath), with no folder of the kit's own
 // ahead of them, as easycaptionkit puts no program in the place of
 // another: ffmpeg and ffprobe asked their versions and run for the work,
-// fc-list, fc-match, ps, and Chrome asked its version and started to draw.
+// fc-list, fc-match, ps, taskkill, and Chrome asked its version and started to
+// draw.
 // Each here starts kitprobe by its name. Up to 0.1.7 every one of them was
 // handed the run's PATH as it was, so a kitprobe put in the folder it
 // started in, the one the run starts in or the work folder, which ".", an
@@ -908,8 +979,8 @@ function handedAt(folder, name, log) {
 // holds no absolute folder, each is handed /usr/bin and /bin: a shell reads
 // an empty PATH as the folder it starts in, and one given no PATH looks in
 // a list of its own, which can end with ".".
-test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps and Chrome, is handed PATH's absolute folders alone, so a program it starts by its name, put in the folder it starts in, never runs", { skip: !posix && "the programs here are shell scripts" }, () => {
-  const ALL = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: 1 };
+test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps, taskkill and Chrome, is handed PATH's absolute folders alone, so a program it starts by its name, put in the folder it starts in, never runs", { skip: !posix && "the programs here are shell scripts" }, () => {
+  const ALL = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: 1, "taskkill.exe": 1 };
   const NAMED = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2 };
   for (const lead of [...LEADS, "reach"]) {
     for (const absolute of [true, false]) {
@@ -927,9 +998,9 @@ test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps and Chr
       // asked its version and starts, to the folder the run starts in.
       const first = lead === "reach" ? path.join("..", path.relative(temp, p.start)) : lead;
       // With no absolute folder on PATH, ffmpeg, ffprobe and Chrome are
-      // given by their whole paths, and fc-list, fc-match and ps are none.
+      // given by their whole paths, and the others are none.
       const env = absolute
-        ? { PATH: `${first}${path.delimiter}${p.bin}`, HOME: p.at, TMPDIR: temp, FONTCONFIG_FILE: "fonts.conf" }
+        ? { PATH: `${first}${path.delimiter}${p.bin}`, HOME: p.at, TMPDIR: temp, FONTCONFIG_FILE: "fonts.conf", ...chromeAt(own["google-chrome"]) }
         : { PATH: first, HOME: p.at, TMPDIR: temp, FONTCONFIG_FILE: "fonts.conf", FFMPEG_PATH: own.ffmpeg, FFPROBE_PATH: own.ffprobe, CHROME_PATH: own["google-chrome"] };
       const label = `PATH ${JSON.stringify(env.PATH)}`;
       startsFrom(p.start, env, work, { runs: true });

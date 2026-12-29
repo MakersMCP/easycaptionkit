@@ -7,7 +7,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
-const { track, holds, wayTo, wayIn, writeFileIn } = require("./running");
+const { track, kill, holds, wayTo, wayIn, writeFileIn } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { tell } = require("./media");
@@ -275,7 +275,7 @@ function run(binary, given, { quiet = 120_000, onStdout = null, cwd: asked = und
       const before = busy ? busy() : null;
       timer = setTimeout(() => {
         if (busy && busy() !== before) return arm();
-        child.kill("SIGKILL");
+        kill(child);
         reject(new Error(`${path.basename(binary)} stopped answering for ${Math.round(quiet / 1000)} s and was stopped`));
       }, quiet);
       timer.unref();

@@ -1021,6 +1021,10 @@ function finish(run, names, { stale = true, view = null } = {}) {
   release(run);
 }
 
+// A folder's path without the \\?\ Node.js puts before the first one mkdir made
+// on Windows.
+const bare = (at) => at.replace(/^\\\\\?\\(UNC\\)?/, (start, share) => (share ? "\\\\" : ""));
+
 // Ends a run that did not end well. Gives what a message adds of a folder it
 // worked in that is no longer there under its name, or "".
 function abandon(run) {
@@ -1046,7 +1050,7 @@ function abandon(run) {
     } catch {
       break;
     }
-    if (at === run.made || path.dirname(at) === at) break;
+    if (bare(at) === bare(run.made) || path.dirname(at) === at) break;
   }
   return words;
 }
@@ -1368,7 +1372,8 @@ async function captionVideo(videoFile, options) {
   if (!caps.encoder) throw new Error("This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
   // Chrome's way last, for where it starts, as for the font files libass
   // cannot use: a run can come to --libass because Chrome does not start.
-  if (useLibass && !caps.libass) throw new Error("This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. Where Chrome starts here, leave out --libass to have Chrome draw the captions");
+  const brew = process.platform === "darwin" ? "Homebrew's ffmpeg comes without libass and its ffmpeg-full with it: run brew install ffmpeg-full, then set FFMPEG_PATH to $(brew --prefix ffmpeg-full)/bin/ffmpeg. " : "";
+  if (useLibass && !caps.libass) throw new Error(`This ffmpeg has no libass (its ass filter), so --libass cannot draw the captions. Install an ffmpeg built with libass, or set FFMPEG_PATH to one. ${brew}Where Chrome starts here, leave out --libass to have Chrome draw the captions`);
   if (!useLibass && !caps.overlay) throw new Error("This ffmpeg has no overlay filter, so it cannot lay the captions over the video");
   const read = await asGiven(() => loadWords(options.words, { from: options.wordsFrom, lasts: video.duration }));
   const first = firstFormat(read, origin);

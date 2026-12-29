@@ -447,6 +447,17 @@ test("the way to the out folder is asked about right before each step of a run t
   assert.deepEqual(taken, ["mkdirSync", "mkdirSync", "mkdirSync"]);
 });
 
+// On Windows Node.js gives the first folder mkdir made with \\?\ in front.
+test("a run that fails takes away the folders it made and leaves the user's own empty one above them, also where mkdir gives the first it made with \\\\?\\ in front", (t) => {
+  const { mkdirSync } = fs;
+  t.after(() => Object.assign(fs, { mkdirSync }));
+  const own = path.join(folder, "their-own", "empty");
+  fs.mkdirSync(own, { recursive: true });
+  fs.mkdirSync = (...asked) => mkdirSync(...asked)?.replace(/^(?!\\\\\?\\)/, "\\\\?\\");
+  abandon(begin(path.join(own, "deep", "out")));
+  assert.deepEqual(all(path.join(folder, "their-own")), ["empty a folder"]);
+});
+
 test("a folder above the out folder that another run made for its own, and took away again as it failed, is made anew by a run that had looked at it, and taken away again where that one fails too", () => {
   const at = fs.mkdtempSync(path.join(folder, "beside-"));
   const [out, other] = ["one", "two"].map((name) => path.join(at, "shared", name));
@@ -625,7 +636,7 @@ test("a removal cut short at any step leaves a work folder the next run clears, 
   put(work, { ...killed, ...theirs });
   for (let runs = 0; runs < 2; runs++) {
     await run(out);
-    assert.deepEqual(filesIn(work), Object.keys(theirs));
+    assert.deepEqual(filesIn(work), Object.keys(theirs).map((name) => path.normalize(name)));
   }
 });
 
