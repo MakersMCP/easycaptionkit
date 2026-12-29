@@ -88,6 +88,6 @@ test("of the workflows' jobs only test.yml's no-chrome, a container with ffmpeg 
   const job = jobs["test.yml no-chrome"];
   assert.match(job, /^ {4}container: ubuntu:22\.04$/m);
   assert.match(job, /^ {6}EASYCAPTIONKIT_TESTS_WITHOUT_CHROME: \S/m);
-  assert.match(job, / ffmpeg && ffmpeg -version \| head -1$/m);
+  assert.match(job, / install -y --no-install-recommends ffmpeg\n {10}ffmpeg -version \| head -1$/m);
   assert.match(job, /^ {6}- run: npm test$/m);
 });

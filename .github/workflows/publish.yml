@@ -40,9 +40,16 @@ jobs:
       # and the runner has no font for them.
       # It takes half a minute, and took 23 in another kit's run that ended well,
       # as Ubuntu's servers can be slow.
+      # Where it crawls, the download is begun again after four minutes, as a new
+      # connection is mostly a quick one, and goes on from what is there; the third
+      # may take what is left of the step's time.
       - name: Install ffmpeg and a Japanese font
         timeout-minutes: 30
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg && ffmpeg -version | head -1
+        run: |
+          sudo apt-get update
+          for i in 1 2; do sudo timeout 240 apt-get install -y --no-install-recommends --download-only fonts-noto-cjk ffmpeg && break; done
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk ffmpeg
+          ffmpeg -version | head -1
 
       - name: Test
         run: npm test
