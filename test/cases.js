@@ -28,6 +28,8 @@ const REFUSALS = [
   [["a.mp4", "--words", "w.srt", "--font", "a".repeat(101)], /--font takes a font family/],
   [["a.mp4", "--words"], /--words needs a value/],
   [["a.mp4", "--wat"], /Unknown option: --wat/],
+  // Its value alone can hold a password.
+  [["a.mp4", "--wat=//ada:word@files.example/x"], /Unknown option: --wat(?!=)/],
   [["a.mp4"], /Give --words/],
   [["--words", "w.srt"], /Give one video/],
   [["a.mp4", "b.mp4", "--words", "w.srt"], /Give one video/],
