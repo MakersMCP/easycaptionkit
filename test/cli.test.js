@@ -109,6 +109,8 @@ test("the options, with their defaults and bounds", () => {
   assert.equal(s.maxChars, 42);
   assert.equal(parse(["styles"]).command, "styles");
   for (const [args, why] of REFUSALS) assert.throws(() => parse(args), why, args.join(" "));
+  // Its value can hold a password with one dash too.
+  assert.throws(() => parse(["a.mp4", "-wat=//ada:word@files.example/x"]), /^Error: Unknown option: -wat(?!=)/);
   // The bounds themselves are taken.
   for (const [flag, value] of BOUNDS) parse(["a.mp4", "--words", "w.srt", flag, value]);
 });
