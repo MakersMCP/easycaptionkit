@@ -11,6 +11,7 @@ const { track, kill, holds, wayTo, wayIn, writeFileIn } = require("./running");
 const programs = require("./programs");
 const { wholePath } = require("./program");
 const { tell } = require("./media");
+const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 
 const { exe } = programs;
@@ -431,14 +432,14 @@ async function probe(file, bins, kind = null) {
     // Whether that length is the picture's own or the file's.
     statedBy: own > 0 ? "stream" : duration > 0 ? "file" : "",
     // The picture's own length and the file's as they stand there, 0 where
-    // it has none, and whether the file holds nothing beside the picture that
-    // runs in time (see matroskaEnd()).
+    // it has none, and the streams beside the picture that run in time (see
+    // matroskaEnd()).
     own,
     whole: Number(info.format && info.format.duration) || 0,
     // Whether ffmpeg wrote the file with no DURATION of its picture, as it does
     // into a pipe. One with a language behind its name is an older film's.
-    piped: Object.entries((info.format && info.format.tags) || {}).some(([key, by]) => /^encoder$/i.test(key) && /^Lavf/.test(by)) && !(video.tags && video.tags.DURATION),
-    alone: streams.every((s) => s === video || s.codec_type === "attachment" || Boolean(s.disposition && s.disposition.attached_pic)),
+    piped: format === "matroska" && !(video.tags && video.tags.DURATION) && /^Lavf/.test(writerOf(whole, skip)),
+    beside: streams.filter((s) => s !== video && s.codec_type !== "attachment" && !(s.disposition && s.disposition.attached_pic)).map((s) => s.index),
     // Where the file starts, which ffmpeg takes as 0.
     start: fileStart,
     frames: Number(video.nb_frames) || Math.round(duration * fps),
@@ -502,12 +503,15 @@ async function readVideo(file, bins) {
   const step = times.length > 1 ? (lastStart - first) / (times.length - 1) : 1 / v.fps;
   const zero = Math.min(v.start, first);
   const framesEnd = lastStart + (own.last.dur > 0 ? own.last.dur : step) - zero;
+  // A sound track that holds nothing, as a recorder that no sound came to
+  // leaves one, is none.
+  const audio = v.audio.filter((a) => ends.has(a.index));
   let sound = 0;
-  for (const a of v.audio) if (ends.has(a.index)) sound = Math.max(sound, ends.get(a.index) - zero);
+  for (const a of audio) sound = Math.max(sound, ends.get(a.index) - zero);
   // Every frame counts, the ones with no time too.
-  const found = { ...v, frames: Math.max(own.count, times.length), times: times.map((t) => t - zero), sound };
+  const found = { ...v, audio, frames: Math.max(own.count, times.length), times: times.map((t) => t - zero), sound };
   const last = lastStart - zero;
-  const { stated, still } = v.format === "matroska" ? matroskaEnd(v, { zero, framesEnd, broken }) : { stated: v.duration, still: false };
+  const { stated, still } = v.format === "matroska" ? matroskaEnd(v, { zero, framesEnd, broken, alone: !v.beside.some((i) => ends.has(i)) }) : { stated: v.duration, still: false };
   if (still) return { ...found, duration: stated, picture: { start: first - zero, end: stated, last, stands: Math.max(0, own.last.dur || 0), still }, soundPast: false, notes };
   if (stated > 0 && Math.max(framesEnd, sound) < stated - 0.5) {
     const cut = Math.max(last, step);
@@ -548,12 +552,12 @@ async function readVideo(file, bins) {
 // the clip is, and one that states over STILL_MOST more, as a wrong header can
 // state days. A tag that says more than the whole file does is such a film's too.
 const STILL_MOST = 3600;
-function matroskaEnd(v, { zero, framesEnd, broken }) {
+function matroskaEnd(v, { zero, framesEnd, broken, alone }) {
   const near = (ends) => ends.reduce((best, end) => (Math.abs(framesEnd - end) < Math.abs(framesEnd - best) ? end : best));
   const file = v.whole > 0 ? v.whole - Math.max(0, zero) : 0;
   const tag = v.own > 0 ? near([v.own - Math.max(0, zero), v.duration]) : file;
   const stated = file > 0 && tag > file + 0.5 ? file : tag;
-  const still = v.alone && !v.piped && !broken && stated > framesEnd + 0.5 && stated <= framesEnd + STILL_MOST;
+  const still = alone && !v.piped && !broken && stated > framesEnd + 0.5 && stated <= framesEnd + STILL_MOST;
   return { stated, still };
 }
 
@@ -598,7 +602,8 @@ function numbers() {
 // takes no more than its frames' times: of its video stream, the times of
 // its packets, in seconds, how many it has with a time and without, and
 // its last packet's time and length, NaN where it gives none; of every
-// other stream, where its last packet ends; and whether the file is
+// other stream that holds any, where its last packet ends, -Infinity where
+// none of them has a time to be shown at; and whether the file is
 // `broken`, one that ffprobe's reader of Matroska says anything of, as it
 // does of a file cut off anywhere and of one whose bytes go wrong part
 // way, and of no whole one. { video: { times, count, last: { pts, dur } },
@@ -615,13 +620,15 @@ async function packetsOf(v, bins) {
   const ends = new Map();
   const lines = byLine((line) => {
     const [stream, pts, dts, dur, flags] = line.split(",");
-    if (!/^\d+$/.test(stream || "") || /D/.test(flags || "")) return;
+    if (!/^\d+$/.test(stream || "")) return;
     const i = Number(stream);
+    if (i !== v.index && !ends.has(i)) ends.set(i, -Infinity);
+    if (/D/.test(flags || "")) return;
     const t = Number.isFinite(parseFloat(pts)) ? parseFloat(pts) : parseFloat(dts);
     const length = parseFloat(dur);
     if (i === v.index) count++;
     if (!Number.isFinite(t)) return;
-    if (i !== v.index) ends.set(i, Math.max(ends.has(i) ? ends.get(i) : -Infinity, t + (length > 0 ? length : 0)));
+    if (i !== v.index) ends.set(i, Math.max(ends.get(i), t + (length > 0 ? length : 0)));
     else {
       times.push(t);
       if (!last || t >= last.pts) last = { pts: t, dur: length };
@@ -1023,7 +1030,9 @@ function audioArgs(v, caps) {
   v.audio.forEach((a, i) => {
     args.push("-map", `0:${a.index}`);
     if (["aac", "mp3"].includes(a.codec)) {
-      args.push(`-c:a:${i}`, "copy");
+      // A copy passes over every packet until the first one marked as a key
+      // one, and some files mark none of their sound.
+      args.push(`-c:a:${i}`, "copy", `-copyinkf:a:${i}`);
       tracks.push({ copied: true, from: a.codec });
     } else {
       if (!caps.aac) throw new Error(`The sound is ${a.codec}, which MP4 players do not take, and this ffmpeg has no AAC encoder to convert it`);

@@ -350,6 +350,12 @@ test("a silent Matroska file is as long as it states only where that can be so: 
   assert.deepEqual(read(out("clip-others.mkv")), [3, false]);
   // A copy that broke off in a file that had its whole size from the start.
   const whole = fs.readFileSync(saysLength(forgetsRate(recording("whole.webm", "N*1000/12", 0)), 6));
+  // One that MKVToolNix made of a film of ffmpeg's keeps the tag that names ffmpeg, though that did not write it.
+  const packed = Buffer.from(whole);
+  packed.write("Lavf", packed.lastIndexOf("Xavf"));
+  fs.writeFileSync(out("packed.webm"), packed);
+  assert.match(JSON.stringify(h.probe(out("packed.webm")).format.tags), /"encoder":"Lavf/i);
+  assert.deepEqual(read(out("packed.webm")), [6, false]);
   for (const [name, byte] of [["zeros.webm", () => 0], ["others.webm", (i) => (i * 7919) % 251]]) {
     fs.writeFileSync(out(name), whole.map((b, i) => (i < whole.length * 0.6 ? b : byte(i))));
     const [length, said] = read(out(name));
@@ -628,6 +634,70 @@ test("the captioned video keeps the frames, the length and the sound of the one 
   assert.match(fixed.cues[0].text, /^Lunch week/);
   assert.match(fs.readFileSync(path.join(folder, "captions.srt"), "utf8"), /Lunch week/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(folder, "words.json"), "utf8")).words[0].text, "Lunch");
+});
+
+// Has `change` write into each block of the second track of a Matroska file,
+// its first sound: it gets the file's bytes, where the block starts and where
+// what it holds does. How many there were. An id and a size say how many bytes
+// they take by where their first bit is set.
+function inSound(file, change) {
+  const bytes = fs.readFileSync(file);
+  let blocks = 0;
+  const number = (at, whole) => {
+    const long = Math.clz32(bytes[at]) - 23;
+    let value = whole ? bytes[at] : bytes[at] & (0xff >> long);
+    for (let i = 1; i < long; i++) value = value * 256 + bytes[at + i];
+    return { value, next: at + long };
+  };
+  const walk = (at, end) => {
+    while (at < end) {
+      const id = number(at, true).value;
+      const size = number(number(at, true).next, false);
+      const to = Math.min(end, size.next + size.value);
+      // The segment, its clusters, and in them each block, by itself or in a group.
+      if (id === 0x18538067 || id === 0x1f43b675) walk(size.next, to);
+      else if (id === 0xa3 || id === 0xa0) {
+        const held = id === 0xa3 ? size.next : number(number(size.next, true).next, false).next;
+        if (bytes[held] === 0x82) {
+          change(bytes, at, held);
+          blocks++;
+        }
+      }
+      at = to;
+    }
+  };
+  walk(0, bytes.length);
+  fs.writeFileSync(file, bytes);
+  return blocks;
+}
+
+test("sound whose packets are not marked as key ones is in the captioned video as it was", { skip }, () => {
+  const film = out("unmarked.mkv");
+  h.ffmpeg(["-i", h.video({ width: 360, height: 640, seconds: 2 }), "-c", "copy", film]);
+  const marked = h.audioMd5(film);
+  // As a program that marks the frames of a picture alone writes it.
+  assert.ok(inSound(film, (bytes, at, held) => (bytes[held + 3] &= 0x7f)) > 50);
+  const c = caption([film, "--words", h.write("unmarked.json", { words: h.evenWords("said out loud", { start: 0.2 }) }), "--style", "line", "--out", out("unmarked")]);
+  assert.deepEqual(c.output.audio, [{ codec: "aac", channels: 2, rate: 48000, copied: true }]);
+  assert.equal(h.audioMd5(path.join(out("unmarked"), "captioned.mp4")), marked);
+});
+
+test("a sound track that holds nothing, as where no sound came to a recorder, is none of the video's: a silent recording is as long as it states and is said to have no sound, and a track beside it is told of by itself", { skip }, () => {
+  const words = h.write("nothing-heard.json", { words: h.evenWords("said on the screen", { start: 0.2, each: 0.25, gap: 0.05 }) });
+  const emptied = (file) => {
+    // Each block becomes room that holds nothing.
+    assert.ok(inSound(file, (bytes, at) => (bytes[at] = 0xec)) > 20);
+    return file;
+  };
+  const silent = emptied(saysLength(forgetsRate(recording("nothing-heard.mkv", "N*1000/12", 2)), 6));
+  const c = caption([silent, "--words", words, "--style", "line", "--out", out("nothing-heard")]);
+  assert.deepEqual([c.video.duration, c.video.audio, c.output.audio], [6, [], []]);
+  assert.ok(c.notes.includes("The video has no sound.") && !c.notes.some((n) => /made AAC|cut short/.test(n)), c.notes.join(" | "));
+  const two = out("one-heard.mkv");
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x640:r=30:d=2", "-f", "lavfi", "-i", "sine=r=48000:d=2", "-map", "0", "-map", "1", "-map", "1", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a:0", "aac", "-c:a:1", "pcm_s16le", two]);
+  const heard = caption([emptied(two), "--words", words, "--style", "line", "--out", out("one-heard")]);
+  assert.deepEqual(heard.output.audio, [{ codec: "aac", channels: 1, rate: 48000, copied: false, from: "pcm_s16le" }]);
+  assert.ok(heard.notes.includes("The sound (pcm_s16le) was made AAC at 128k, at the same rate, since MP4 players do not take pcm_s16le."), heard.notes.join(" | "));
 });
 
 test("the captioned video keeps each sound track's language and the chapters, leaves out the file's own tags, its cover picture, its other tracks and the files attached to it, and says so", { skip }, () => {
