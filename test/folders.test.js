@@ -32,7 +32,7 @@ for (const name of ["spawn", "spawnSync"]) {
   };
 }
 const { parse } = require("../skills/easycaptionkit/scripts/easycaptionkit");
-const { captionVideo, makeSubtitles, writable, guard, begin, finish, abandon, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
+const { captionVideo, makeSubtitles, writable, guard, begin, finish, abandon, bare, recover } = require("../skills/easycaptionkit/scripts/lib/caption");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { makeFolderIn, writeFileIn, removeHeld } = require("../skills/easycaptionkit/scripts/lib/running");
 const { writeApng } = require("../skills/easycaptionkit/scripts/lib/apng");
@@ -456,6 +456,8 @@ test("a run that fails takes away the folders it made and leaves the user's own 
   fs.mkdirSync = (...asked) => mkdirSync(...asked)?.replace(/^(?!\\\\\?\\)/, "\\\\?\\");
   abandon(begin(path.join(own, "deep", "out")));
   assert.deepEqual(all(path.join(folder, "their-own")), ["empty a folder"]);
+  // On a share too, whose \\ mkdir gives as \\?\UNC\.
+  for (const [given, told] of [["\\\\?\\UNC\\files\\work\\out", "\\\\files\\work\\out"], ["\\\\?\\C:\\work\\out", "C:\\work\\out"], ["/work/out", "/work/out"]]) assert.equal(bare(given), told);
 });
 
 test("a folder above the out folder that another run made for its own, and took away again as it failed, is made anew by a run that had looked at it, and taken away again where that one fails too", () => {

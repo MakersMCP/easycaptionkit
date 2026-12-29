@@ -553,11 +553,15 @@ test("on Windows a program that only starts another, as the ffmpeg Chocolatey pu
   await stands(silent);
   if (!posix) return;
   assert.equal(fs.readFileSync(asked, "utf8"), [child.pid, fs.readFileSync(pids, "utf8").split(" ")[0]].map((pid) => `/pid ${pid} /T /F\n`).join(""));
-  // With no taskkill on PATH the program itself is ended.
-  process.env.PATH = folder;
-  const alone = running.track(spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" }));
-  running.stopAll();
-  assert.equal(await new Promise((resolve) => alone.once("exit", (code, signal) => resolve(signal))), "SIGKILL");
+  // With a taskkill that ends nothing, or none on PATH, the program itself is ended.
+  const failing = fs.mkdtempSync(path.join(folder, "failing-"));
+  fs.writeFileSync(path.join(failing, "taskkill.exe"), "#!/bin/sh\nexit 128\n", { mode: 0o755 });
+  for (const PATH of [failing, folder]) {
+    process.env.PATH = PATH;
+    const alone = running.track(spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" }));
+    running.stopAll();
+    assert.equal(await new Promise((resolve) => alone.once("exit", (code, signal) => resolve(signal))), "SIGKILL");
+  }
 });
 
 // A subtitles run with a video takes the ffprobe next to the ffmpeg of
