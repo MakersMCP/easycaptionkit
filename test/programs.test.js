@@ -576,7 +576,7 @@ test("a relative path in FFMPEG_PATH is refused by a subtitles run too, which lo
   const refused = subtitles("a", ["--video", clip], {});
   assert.equal(refused.stderr, `easycaptionkit: easycaptionkit needs ffprobe, which it looks for next to ffmpeg, and FFMPEG_PATH is ./tools/ffmpeg, a path from no folder in particular, as the folder a program starts in would read it: give its whole path, or a name on PATH. ${ADVICE.FFMPEG_PATH}\n`);
   assert.equal(refused.status, 1);
-  for (const [out, more, env] of [["b", ["--video", clip], { FFPROBE_PATH: real("ffprobe") }], ["c", [], {}]]) {
+  for (const [out, more, env] of [["b", ["--video", clip], { FFPROBE_PATH: real("ffprobe") || "ffprobe" }], ["c", [], {}]]) {
     const taken = subtitles(out, more, env);
     assert.equal(taken.status, 0, taken.stderr);
   }
@@ -984,7 +984,8 @@ function handedAt(folder, name, log) {
 // an empty PATH as the folder it starts in, and one given no PATH looks in
 // a list of its own, which can end with ".".
 test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps, taskkill and Chrome, is handed PATH's absolute folders alone, so a program it starts by its name, put in the folder it starts in, never runs", { skip: !posix && "the programs here are shell scripts" }, () => {
-  const ALL = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: 1, "taskkill.exe": 1 };
+  // On macOS the run lists the processes too, to end what an earlier Chrome left.
+  const ALL = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: process.platform === "darwin" ? 2 : 1, "taskkill.exe": 1 };
   const NAMED = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2 };
   for (const lead of [...LEADS, "reach"]) {
     for (const absolute of [true, false]) {
