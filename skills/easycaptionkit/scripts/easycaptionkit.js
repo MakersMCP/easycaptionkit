@@ -10,6 +10,7 @@ const { spellingAt, paramsForm, takeParams, removedWords, cut, cutJson } = requi
 const { BOUNDS, tooLong, givenRefusal, startRefusal, diskRefusal, defaultOut } = require("./lib/paths");
 const { UNSHOWN } = require("./lib/unseen");
 const { timeGiven, clockTime } = require("./lib/words");
+const { tracksAsked } = require("./lib/tracks");
 
 const USAGE = `Usage: easycaptionkit <video> --words <file> [options]
        easycaptionkit subtitles <words> [options]
@@ -55,6 +56,9 @@ Options:
                       for the word style)
   --box               a dark box behind the words instead of an outline
   --libass            draw the captions with ffmpeg's libass instead of Chrome
+  --sound-tracks <n>  which of the video's sound tracks captioned.mp4 has,
+                      such as 2, or 1,2 for two as one (default: those a
+                      player plays together, as one)
   --out <dir>         where to save (default: ./easycaptionkit-<video name>,
                       with -2 and on when that holds another video's captions)
   --dry-run           check the options and say what would be made; reads and
@@ -90,16 +94,18 @@ styles; a caption when left out), video, words and each option by its
 flag's name without the two dashes, as {"video": "demo.mp4", "words":
 "transcript.json", "for": "tiktok,reels", "lines": 1, "box": true}: for
 takes its places as text or as a list, words-from, lines, max-chars and
-size a number or its text, and a switch true or false. On the command
-line -- ends the options: every word after it is a file, also one whose
-name starts with a dash.
+size a number or its text, sound-tracks those or a list, and a switch true
+or false. On the command line -- ends the options: every word after it is a
+file, also one whose name starts with a dash.
 
 The captions are drawn by Chrome (or ffmpeg's libass with --libass) and
 laid over the video by ffmpeg in one encode; the sound is copied, or made
-AAC when MP4 players do not take it. A run replaces the files an earlier
-run wrote in --out, and stops before any work when the folder holds a file
-by one of those names that easycaptionkit did not write or that changed
-since, or a words.json fixed by hand that the run does not read.
+AAC when MP4 players do not take it or a player gives several sound tracks
+together, as a Mac's recorder can write the computer's sound and the
+microphone, which captioned.mp4 has as one. A run replaces the files an
+earlier run wrote in --out, and stops before any work when the folder holds
+a file by one of those names that easycaptionkit did not write or that
+changed since, or a words.json fixed by hand that the run does not read.
 A subtitles run also stops at a folder that holds the captioned video of
 an earlier run.
 
@@ -116,7 +122,7 @@ machine.`;
 // Each option by its flag's name without the two dashes, as the parameters
 // of --params name it too (see lib/params.js). video and words are a
 // file's name in one command and a flag's value in the other.
-const VALUED_NAMES = ["words", "words-from", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "out", "video"];
+const VALUED_NAMES = ["words", "words-from", "style", "for", "brand", "fonts", "font", "highlight", "position", "lines", "max-chars", "size", "sound-tracks", "out", "video"];
 const SWITCH_NAMES = ["box", "libass", "dry-run", "json"];
 const VALUED = new Set(VALUED_NAMES.map((n) => `--${n}`));
 const SWITCHES = new Set(SWITCH_NAMES.map((n) => `--${n}`));
@@ -183,10 +189,11 @@ function readArgv(argv) {
 
 // What each member of the parameters takes: the command, a file the run is
 // of or a flag's value (video and words), a text, a number or a text of
-// one, the places as text or a list, or a switch. A Map, so __proto__,
+// one, the places as text or a list, the sound tracks as they are given, which
+// lib/tracks.js reads, or a switch. A Map, so __proto__,
 // constructor and toString are no members (kit lessons 3.5).
 const NUMBERS = new Set(["words-from", "lines", "max-chars", "size"]);
-const MEMBERS = new Map([["command", "command"], ...VALUED_NAMES.map((n) => [n, n === "video" || n === "words" ? "file" : n === "for" ? "list" : NUMBERS.has(n) ? "number" : "text"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
+const MEMBERS = new Map([["command", "command"], ...VALUED_NAMES.map((n) => [n, n === "video" || n === "words" ? "file" : n === "sound-tracks" ? "given" : n === "for" ? "list" : NUMBERS.has(n) ? "number" : "text"]), ...SWITCH_NAMES.map((n) => [n, "switch"])]);
 
 // A value of the parameters as a message shows it: as JSON writes it, a
 // number as JavaScript writes it, cut.
@@ -223,6 +230,11 @@ function readObject(object) {
       r.inputs = [value];
     } else {
       if (value === "") throw new Error(`${label} needs a value`);
+      if (kind === "given") {
+        r.raw.set(name, value);
+        r.given.push(label);
+        continue;
+      }
       // --for takes its places as text or as a list; words-from, lines,
       // max-chars and size a finite number as well; every other option text
       // alone, as a highlight of 123456 would read as a color.
@@ -299,6 +311,10 @@ function build(r) {
     options.sizeGiven = true;
     if (!(options.size >= 2 && options.size <= 20)) throw new Error("--size takes 2 to 20, a percent of the phone's width or the frame's short side");
   }
+  if (raw["sound-tracks"] !== undefined) {
+    options.soundTracks = tracksAsked(raw["sound-tracks"]);
+    if (!options.soundTracks) throw new Error("--sound-tracks takes the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2");
+  }
   if (raw.highlight !== undefined) {
     if (!/^#?(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw.highlight.trim())) throw new Error(`--highlight takes a color like #ffd23f, not ${cut(raw.highlight)}`);
     options.highlight = raw.highlight.trim();
@@ -320,6 +336,7 @@ function build(r) {
     if (r.inputs.length !== 1) throw new Error(`Give one words file, for example: ${example("easycaptionkit subtitles transcript.json", '{"command": "subtitles", "words": "transcript.json"}')}`);
     if (options.words !== undefined) throw new Error("subtitles takes the words file as its argument, without --words");
     if (options.libass) throw new Error("--libass is for burning captions into a video; subtitles changes no video");
+    if (options.soundTracks) throw new Error("--sound-tracks is for the sound of a captioned video; subtitles changes no video");
     options.words = r.inputs[0];
     if (options.maxChars === undefined) options.maxChars = 42;
     return held(options);
@@ -402,6 +419,7 @@ function dryRun(options) {
     font: options.font || null,
     highlight: options.highlight || null,
     box: options.box,
+    ...(options.soundTracks ? { soundTracks: options.soundTracks.map((n) => n + 1) } : {}),
     drawWith: options.command === "subtitles" ? null : options.libass ? "libass" : "chrome",
     out,
   };
@@ -419,6 +437,7 @@ function dryRun(options) {
   const lit = options.style === "line" ? "" : options.highlight ? `the spoken word in ${options.highlight}` : options.brand ? `the spoken word in a color from ${shown(options.brand)}` : "the spoken word in yellow";
   const font = options.font ? `in ${options.font}` : options.fonts ? `in the fonts from ${shown(options.fonts)}` : "";
   lines.push(`  Look      ${["white", "bold", options.box ? "on a dark box" : "outlined", font, lit].filter(Boolean).join(", ")}`);
+  if (options.soundTracks) lines.push(`  Sound     the video's sound ${options.soundTracks.length > 1 ? "tracks" : "track"} ${list(options.soundTracks.map((n) => n + 1))}${options.soundTracks.length > 1 ? ", as one" : ""}`);
   // A --params-once file was read, and removed.
   lines.push("", "No video or words were read, and nothing was written: this was a dry run.");
   return lines.join("\n");

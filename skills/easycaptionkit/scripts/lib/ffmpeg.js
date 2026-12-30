@@ -13,6 +13,7 @@ const { wholePath } = require("./program");
 const { tell } = require("./media");
 const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
+const { statedSound, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const { exe } = programs;
 
@@ -339,16 +340,12 @@ function tagSeconds(tags) {
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
 }
 
-// Whether this ffmpeg decodes a sound track of a file. ffprobe says in which form its
-// samples come where it does. It says none of a track in a form that has no decoder, as
-// an iPhone writes its spatial sound beside the same sound in stereo, which ffmpeg 9
-// names all the same, and none of one whose sound begins far into the file, as DTS or
-// WavPack can. ffmpeg ends at once at the first, and reads the second.
-async function decodes(bins, input, s) {
-  if (/^(?:none|unknown)?$/.test(s.codec_name || "")) return false;
-  if (!/^(?:unknown)?$/.test(s.sample_fmt || "") || !(Number(s.channels) > 0)) return true;
-  const tried = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "error", ...opening(input), "-map", `0:${s.index}`, "-frames:a", "1", "-f", "null", "-"]).catch(() => null);
-  return !tried || !/\bno decoder found for: |^Decoder \(codec \S+\) not found for /m.test(tried.own);
+// Whether ffmpeg has no decoder for a sound track that ffprobe leaves open (unsure() in
+// tracks.js). It ends at once where it has none, and at the track's first sound else.
+// One it could not be asked of is taken as described.
+async function undecodedIn(bins, input, { index }) {
+  const tried = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "error", ...opening(input), "-map", `0:${index}`, "-frames:a", "1", "-f", "null", "-"]).catch(() => null);
+  return Boolean(tried) && noDecoder(tried.own);
 }
 // Such a track's form by the four letters the file has for it, else ffmpeg's name of it.
 const formOf = (s) => (/^[\w-]{4}$/.test(s.codec_tag_string || "") ? s.codec_tag_string : /^(?:none|unknown)?$/.test(s.codec_name || "") ? "" : s.codec_name);
@@ -414,14 +411,14 @@ async function probe(file, bins, kind = null) {
   const streamStart = Number(video.start_time);
   const stated = own > 0 ? (Number.isFinite(streamStart) ? streamStart : fileStart) + own - fileStart : Number(info.format && info.format.duration) || 0;
   const duration = stated > 0 ? stated : 0;
-  // A sound track this ffmpeg has no decoder for is left out beside one it has:
-  // it can only be copied, and MP4 players do not take it.
-  const sounds = streams.filter((s) => s.codec_type === "audio");
-  const read = [];
-  for (const s of sounds) if (await decodes(bins, { file: whole, format, skip }, s)) read.push(s);
-  const audio = (read.length ? read : sounds)
-    .map((s) => ({ index: s.index, codec: s.codec_name || "", channels: Number(s.channels) || 0, rate: Number(s.sample_rate) || 0, layout: s.channel_layout || "" }));
-  const unread = read.length ? sounds.flatMap((s, n) => (read.includes(s) ? [] : [{ track: n + 1, form: formOf(s) }])) : [];
+  // Every sound track by its number in the file, counted from 1, and whether the file
+  // has it on. One this ffmpeg has no decoder for is left out beside one it has: it can
+  // only be copied, and MP4 players do not take it.
+  const sounds = streams
+    .filter((s) => s.codec_type === "audio")
+    .map((s, n) => ({ index: s.index, track: n + 1, codec: s.codec_name || "", samples: /^(?:unknown)?$/.test(s.sample_fmt || "") ? null : s.sample_fmt, channels: Number(s.channels) || 0, rate: Number(s.sample_rate) || 0, layout: s.channel_layout || "", on: Boolean(s.disposition && s.disposition.default), language: (s.tags && s.tags.language) || "", form: formOf(s) }));
+  for (const one of sounds) if (unsure(one)) one.undecoded = await undecodedIn(bins, { file: whole, format, skip }, one);
+  const audio = sounds.some(readable) ? sounds.filter(readable) : sounds;
   const tb = /^(\d+)\/(\d+)$/.exec(video.time_base || "");
   const chapters = Array.isArray(info.chapters) ? info.chapters.length : 0;
   return {
@@ -470,6 +467,7 @@ async function probe(file, bins, kind = null) {
     },
     hdr: /smpte2084|arib-std-b67/.test(video.color_transfer || ""),
     audio,
+    sounds,
     chapters,
     // What the captioned video leaves out: the file's own tags, other than
     // the ones every muxer writes, its cover picture, as yt-dlp
@@ -484,7 +482,7 @@ async function probe(file, bins, kind = null) {
       subtitles: streams.filter((st) => st.codec_type === "subtitle").length,
       data: streams.filter((st) => st.codec_type === "data" && !(chapters && st.codec_tag_string === "text")).length,
       attachments: streams.filter((st) => st.codec_type === "attachment").length,
-      sounds: unread,
+      sounds: sounds.filter((one) => !audio.includes(one)).map(({ track, form }) => ({ track, form })),
     },
   };
 }
@@ -509,12 +507,21 @@ async function probe(file, bins, kind = null) {
 // end, last, stands, still }, sound, soundPast, notes }: times are the
 // frames', last is where the last frame starts, stands how long the file says
 // it is shown, 0 where it does not say, and still is matroskaEnd()'s.
-async function readVideo(file, bins) {
+// A run that writes the video gives `sounds`, { asked, log }, and gets soundsOf()'s
+// tracks beside them, with those captioned.mp4 has as its audio.
+async function readVideo(file, bins, sounds = null) {
   const v = await probe(file, bins);
-  const { video: own, ends, broken } = await packetsOf(v, bins);
+  if (sounds && sounds.asked) refuseTracks(v.sounds, sounds.asked, file);
+  const { video: own, ends, spans, broken } = await packetsOf(v, bins);
   const notes = [];
+  // A sound track that holds nothing, as a recorder that no sound came to
+  // leaves one, is none.
+  const there = v.audio.filter((a) => ends.has(a.index));
+  // A picture that is one frame, as a cover, says nothing of where the sound ends.
+  const shown = own.count > 1 && own.last ? own.last.pts + (own.last.dur > 0 ? own.last.dur : 0) - v.start : null;
+  const chosen = sounds && v.audio.length ? await soundsOf(v, there, ends, bins, { ...sounds, shown, spans }) : null;
   if (!own.times.length) {
-    if (v.duration > 0) return { ...v, times: new Float64Array(0), picture: { start: 0, end: v.duration, last: 0 }, sound: 0, soundPast: false, notes };
+    if (v.duration > 0) return { ...v, ...chosen, times: new Float64Array(0), picture: { start: 0, end: v.duration, last: 0 }, sound: 0, soundPast: false, notes };
     throw new Error(`Cannot read ${file}: it states no length, and ffprobe found no times for its frames. Write it again with them, as ffmpeg -i <file> -c copy <new file> does, and caption that`);
   }
   const times = own.times.sort();
@@ -523,13 +530,11 @@ async function readVideo(file, bins) {
   const step = times.length > 1 ? (lastStart - first) / (times.length - 1) : 1 / v.fps;
   const zero = Math.min(v.start, first);
   const framesEnd = lastStart + (own.last.dur > 0 ? own.last.dur : step) - zero;
-  // A sound track that holds nothing, as a recorder that no sound came to
-  // leaves one, is none.
-  const audio = v.audio.filter((a) => ends.has(a.index));
+  const { audio } = chosen || { audio: there };
   let sound = 0;
   for (const a of audio) sound = Math.max(sound, ends.get(a.index) - zero);
   // Every frame counts, the ones with no time too.
-  const found = { ...v, audio, frames: Math.max(own.count, times.length), times: times.map((t) => t - zero), sound };
+  const found = { ...v, audio, ...chosen, frames: Math.max(own.count, times.length), times: times.map((t) => t - zero), sound };
   const last = lastStart - zero;
   const { stated, still } = v.format === "matroska" ? matroskaEnd(v, { zero, framesEnd, broken, alone: !v.beside.some((i) => ends.has(i)) }) : { stated: v.duration, still: false };
   if (still) return { ...found, duration: stated, picture: { start: first - zero, end: stated, last, stands: Math.max(0, own.last.dur || 0), still }, soundPast: false, notes };
@@ -553,6 +558,119 @@ async function readVideo(file, bins) {
   const stands = v.format === "matroska" && stated > 0 ? Math.min(said, Math.max(0, stated - last)) : said;
   if (!(v.duration > 0)) notes.push(`The video states no length, as a recording a browser saved often does, so its length was read from its frames: ${end.toFixed(2)} s.`);
   return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last, stands }, soundPast, notes };
+}
+
+// ─── its sound tracks ─────────────────────────────────────────────────────
+
+// Refuses the sound tracks a run was told to take, `asked`, counted from 0, where
+// the video has no such one, or this ffmpeg does not read it.
+function refuseTracks(tracks, asked, file) {
+  const past = asked.filter((n) => n >= tracks.length).map((n) => n + 1);
+  if (past.length) throw new Error(`--sound-tracks asks for ${inWords(past)}, and ${file} has ${tracks.length > 1 ? `${tracks.length} sound tracks` : tracks.length ? "one sound track" : "no sound track"}`);
+  const unread = asked.filter((n) => !readable(tracks[n])).map((n) => n + 1);
+  if (unread.length) throw new Error(`--sound-tracks asks for ${inWords(unread)}, which this ffmpeg does not read in ${file}`);
+}
+
+// Which of a video's sound tracks captioned.mp4 has, of those that hold something,
+// `there`: { audio, every, there, played, asked, levels, one, late, off }. `played` are the ones
+// a player gives (tracks.js), or the ones asked for. One of them goes into the file as it is,
+// and so do the others where none was asked for, as ever. Several are measured,
+// `levels`, and one in which nothing is heard is left out where another is: those
+// that are left go in as one, `one`, { tracks, seconds, gain }. The others stay `off`,
+// their places in the file, wherever theirs says on, as ffmpeg writes no groups of
+// tracks that stand for one another, and a player would give them all together. Of
+// several, one whose times jump (`spans`) to long after where the picture (`shown`) and
+// the others end is heard as far as those go, and `ends` says so from then on: `late`,
+// { tracks, till }.
+async function soundsOf(v, there, ends, bins, { asked = null, shown = null, spans = new Map(), log = () => {} }) {
+  const played = asked ? there.filter((a) => asked.includes(a.track - 1)) : playedOf(v, there);
+  const rest = asked ? [] : there.filter((a) => !played.includes(a));
+  let heard = played;
+  let levels = null;
+  let one = null;
+  let late = null;
+  if (played.length > 1) {
+    log(`Listening to the video's ${played.length} sound tracks`);
+    // On the clock ffmpeg gives the file, which starts at 0 where it starts.
+    const past = soundEnd(played.map(({ index }) => {
+      const { begin = 0, pause = 0 } = spans.get(index) || {};
+      return { begin: begin - v.start, end: ends.get(index) - v.start, pause };
+    }), shown);
+    if (past.late.length) late = { tracks: past.late.map((n) => played[n].track), till: past.end };
+    for (const n of past.late) ends.set(played[n].index, past.end + v.start);
+    const till = (tracks) => Math.max(0, ...tracks.map((a) => ends.get(a.index) - v.start)) || v.duration;
+    const said = await loudnessOf(v, played, till(played), bins);
+    levels = said.levels;
+    if (levels.some((level) => level !== null)) heard = played.filter((_, n) => levels[n] !== null);
+    // Added as they are they can go over full scale: the sum's true peak goes
+    // to 1 dB under it at most.
+    if (heard.length > 1) one = { tracks: heard, seconds: till(heard), gain: Math.min(0, -1 - said.peak) };
+  }
+  const audio = there.filter((a) => heard.includes(a) || rest.includes(a));
+  const written = one ? [null, ...rest] : audio;
+  return { audio, every: v.audio, there, played, asked, levels, one, late, off: written.map((a, i) => (a && a.on && !heard.includes(a) ? i : -1)).filter((i) => i >= 0) };
+}
+
+// The ones of `there` a player gives together, by what the index of an MP4 or a MOV
+// says. Any other kind of file says at most which one is meant, and gives that one,
+// or the first.
+function playedOf(v, there) {
+  let stated = null;
+  if (v.format === "mov" && v.sounds.length > 1) {
+    let fd = null;
+    try {
+      fd = fs.openSync(v.file, "r");
+      stated = statedSound(fd);
+    } catch {
+      // Read as one that says nothing.
+    } finally {
+      if (fd !== null) fs.closeSync(fd);
+    }
+  }
+  const says = stated && stated.length === v.sounds.length ? ({ track }) => stated[track - 1] : ({ on }) => ({ on, group: 1 });
+  return heardOf(there, there.map(says)).map((n) => there[n]);
+}
+
+// asOne()'s graph with each track read from an input of its own, the file opened
+// once more for each from the input number `first` on: { inputs, from, graph }, with
+// the input of each. From one input ffmpeg holds all it reads of the picture and of
+// the other tracks until a track that begins late has its first sound: 7.8 GB for a
+// voice 28 minutes into a video, where this took 0.9. Any other kind of file is read
+// from the one input: of an MPEG-TS, ffmpeg counts an input's times from the first of
+// the streams it reads there, and each track would begin at 0.
+function oneSound(v, { tracks, seconds }, first) {
+  const apart = v.format === "mov" || v.format === "matroska";
+  const from = tracks.map((_, n) => (apart ? first + n : 0));
+  const graph = asOne(tracks, { seconds, inputs: from });
+  return { inputs: apart ? tracks.flatMap(() => opening(v)) : [], from, graph };
+}
+
+// How loud each of several sound tracks is, in LUFS, null for one in which nothing is
+// heard, and the true peak of them as one, in dBTP, over their first `seconds`:
+// { levels, peak }, from one pass over the file.
+async function loudnessOf(v, tracks, seconds, bins) {
+  const { inputs, from, graph } = oneSound(v, { tracks, seconds }, 0);
+  const meters = [
+    `${graph};[one]ebur128=framelog=verbose:peak=true[sum]`,
+    ...tracks.map((a, n) => `[${from[n]}:${a.index}]atrim=end=${seconds.toFixed(6)},${onTwoSides(a)},${TO_METER},ebur128=framelog=verbose[m${n}]`),
+  ].join(";");
+  const maps = ["sum", ...tracks.map((_, n) => `m${n}`)].flatMap((name) => ["-map", `[${name}]`]);
+  stillGiven();
+  // It tells its progress, so that a long one is not taken for a stuck one.
+  const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...(inputs.length ? inputs : opening(v)), "-filter_complex", meters, ...maps, "-f", "null", "-"], { onStdout: () => {} });
+  stillGiven();
+  if (result.code !== 0) throw new Error(`ffmpeg could not listen to the sound tracks of ${path.basename(v.name)}: ${whyFailed(result)}`);
+  // Each meter says its own at the end, under its name, which has its place in
+  // the graph: the sum's stands first. ffmpeg 4.4 sets the graph up twice, and the
+  // meters of the first say theirs before, of nothing. On Windows a line ends with a
+  // \r too.
+  const last = new Map([...result.stderr.replace(/\r/g, "").matchAll(/^\[Parsed_ebur128_(\d+) @ [^\]\n]*\] Summary:\n((?: .*\n|\n)*)/gm)].map((m) => [Number(m[1]), m[2]]));
+  const said = [...last].sort((a, b) => a[0] - b[0]).map(([, text]) => text);
+  if (said.length !== tracks.length + 1) throw new Error(`ffmpeg could not listen to the sound tracks of ${path.basename(v.name)}: its meter said nothing`);
+  // Of silence it says -inf, or a number at the foot of its scale.
+  const number = (text, name) => Number((new RegExp(`${name}:\\s*(-?\\d[\\d.]*)`).exec(text) || [0, -Infinity])[1]);
+  const [sum, ...each] = said;
+  return { levels: each.map((text) => (number(text, "I") > -70 ? number(text, "I") : null)), peak: number(sum, "Peak") };
 }
 
 // Where a Matroska file or a WebM says that its picture ends, from the start
@@ -623,11 +741,13 @@ function numbers() {
 // its packets, in seconds, how many it has with a time and without, and
 // its last packet's time and length, NaN where it gives none; of every
 // other stream that holds any, where its last packet ends, -Infinity where
-// none of them has a time to be shown at; and whether the file is
-// `broken`, one that ffprobe's reader of Matroska says anything of, as it
-// does of a file cut off anywhere and of one whose bytes go wrong part
-// way, and of no whole one. { video: { times, count, last: { pts, dur } },
-// ends: Map(stream index => seconds), broken }. A packet an MP4's edit
+// none of them has a time to be shown at, where its first one begins, and
+// the longest time from the start of one to that of the next; and whether
+// the file is `broken`, one that ffprobe's reader of Matroska says anything
+// of, as it does of a file cut off anywhere and of one whose bytes go wrong
+// part way, and of no whole one. { video: { times, count, last: { pts, dur } },
+// ends: Map(stream index => seconds), spans: Map(stream index => { begin,
+// pause }), broken }. A packet an MP4's edit
 // list discards is left out: a cut made without encoding again, as ffmpeg
 // -ss with -c copy and LosslessCut make it, keeps the frames from the
 // keyframe before the cut, at times before 0, and no player shows them. A
@@ -639,6 +759,7 @@ async function packetsOf(v, bins) {
   let last = null;
   let own = 0;
   const ends = new Map();
+  const spans = new Map();
   const lines = byLine((line) => {
     const [stream, pts, dts, dur, flags] = line.split(",");
     if (!/^\d+$/.test(stream || "")) return;
@@ -649,8 +770,11 @@ async function packetsOf(v, bins) {
     const length = parseFloat(dur);
     if (i === v.index) count++;
     if (!Number.isFinite(t)) return;
-    if (i !== v.index) ends.set(i, Math.max(ends.get(i), t + (length > 0 ? length : 0)));
-    else {
+    if (i !== v.index) {
+      ends.set(i, Math.max(ends.get(i), t + (length > 0 ? length : 0)));
+      const { begin = t, at = t, pause = 0 } = spans.get(i) || {};
+      spans.set(i, { begin, at: t, pause: Math.max(pause, t - at) });
+    } else {
       times.push(t);
       own = length;
       if (!last || t >= last.pts) last = { pts: t, dur: length };
@@ -669,7 +793,7 @@ async function packetsOf(v, bins) {
   // file's last packet alone has its own length there, and the last picture
   // stands no longer.
   if (last && v.format === "mov" && own > 0 && last.dur > own) last.dur = own;
-  return { video: { times: times.done(), count, last }, ends, broken: /^\[[^\]\n]*matroska,webm @ [^\]\n]+\] /m.test(result.own) };
+  return { video: { times: times.done(), count, last }, ends, spans, broken: /^\[[^\]\n]*matroska,webm @ [^\]\n]+\] /m.test(result.own) };
 }
 
 // Every frame's time in the one video stream of a video the run wrote, in
@@ -1050,29 +1174,47 @@ function colorOf(v, names = {}) {
 }
 
 // Each sound stream kept as it is when MP4 players take it (AAC, MP3),
-// else made AAC at the same rate: { args, notes, tracks }, with how each
+// else made AAC at the same rate: { args, notes, tracks, inputs, graph }, with how each
 // track was written, in the order they are, as { copied, from }, from the
-// codec it had.
-function audioArgs(v, caps) {
+// codec it had. Several that a player gives together are one, first, made by
+// asOne() (`v.one`, soundsOf()), whose { tracks } are their numbers in the video.
+// It is made from `inputs`, numbered from `first` on, by `graph`, which goes on the
+// end of the picture's: beside one of its own, ffmpeg 8.0.1 stood still for good in
+// one run of four.
+function audioArgs(v, caps, first = 1) {
   const args = [];
   const notes = [];
   const tracks = [];
-  v.audio.forEach((a, i) => {
+  const { one = null, off = [], asked = null } = v;
+  let made = { inputs: [], graph: "" };
+  if (one) {
+    if (!caps.aac) throw new Error("The video's sound tracks play together, and this ffmpeg has no AAC encoder to write them as one. Give the number of one of them, as --sound-tracks 1");
+    const { inputs, graph } = oneSound(v, one, first);
+    made = { inputs, graph: `;${graph};[one]volume=${one.gain.toFixed(2)}dB[sound]` };
+    args.push("-map", "[sound]", "-c:a:0", "aac", "-b:a:0", "256k", "-disposition:a:0", "default");
+    // Their language, where they all state the same: three letters and no more.
+    const [language] = one.tracks.map((a) => a.language);
+    if (/^[a-z]{3}$/.test(language) && one.tracks.every((a) => a.language === language)) args.push("-metadata:s:a:0", `language=${language}`);
+    tracks.push({ copied: false, tracks: one.tracks.map((a) => a.track) });
+  }
+  for (const a of one ? v.audio.filter((a) => !one.tracks.includes(a)) : v.audio) {
+    const i = tracks.length;
     args.push("-map", `0:${a.index}`);
     if (["aac", "mp3"].includes(a.codec)) {
       // A copy passes over every packet until the first one marked as a key
       // one, and some files mark none of their sound.
       args.push(`-c:a:${i}`, "copy", `-copyinkf:a:${i}`);
-      tracks.push({ copied: true, from: a.codec });
+      tracks.push({ copied: true, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     } else {
       if (!caps.aac) throw new Error(`The sound is ${a.codec}, which MP4 players do not take, and this ffmpeg has no AAC encoder to convert it`);
       const bitrate = a.channels > 2 ? "384k" : a.channels === 1 ? "128k" : "192k";
       args.push(`-c:a:${i}`, "aac", `-b:a:${i}`, bitrate);
-      notes.push(`${v.audio.length > 1 ? `Sound track ${i + 1}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since MP4 players do not take ${a.codec}.`);
-      tracks.push({ copied: false, from: a.codec });
+      notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since MP4 players do not take ${a.codec}.`);
+      tracks.push({ copied: false, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     }
-  });
-  return { args, notes, tracks };
+  }
+  for (const i of off) args.push(`-disposition:a:${i}`, "0");
+  return { args, notes, tracks, ...made };
 }
 
 // The filter that draws an ASS file with libass: ffmpeg's ass filter, with
@@ -1310,10 +1452,11 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
     graph = `${first}${tag}${full ? ",scale=in_range=pc:out_range=pc,format=yuvj420p" : ""},${libassFilter(path.basename(ass), fontsDir ? path.relative(cwd, fontsDir) : "")}${full ? ",scale=in_range=pc:out_range=pc,format=yuv420p" : ""}${caps.setparams ? `,setparams=${color.params}` : ""}[v]`;
   }
   const encoder = deep ? caps.encoder.args.map((a) => (a === "high" ? "high10" : a)) : caps.encoder.args;
-  const sound = audioArgs(v, caps);
+  const sound = audioArgs(v, caps, overlay ? 2 : 1);
   const args = [
     ...inputs,
-    "-filter_complex", graph,
+    ...sound.inputs,
+    "-filter_complex", `${graph}${sound.graph}`,
     "-map", "[v]",
     ...sound.args,
     ...encoder,
@@ -1389,4 +1532,4 @@ async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "
   return output;
 }
 
-module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
+module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, audioArgs, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };

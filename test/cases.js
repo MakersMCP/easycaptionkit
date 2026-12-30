@@ -26,6 +26,7 @@ const REFUSALS = [
   [["a.mp4", "--words", "w.srt", "--position", "left"], /--position takes bottom, middle or top/],
   [["a.mp4", "--words", "w.srt", "--font", "x;y"], /--font takes a font family/],
   [["a.mp4", "--words", "w.srt", "--font", "a".repeat(101)], /--font takes a font family/],
+  [["a.mp4", "--words", "w.srt", "--sound-tracks", "0"], /--sound-tracks takes the numbers of the video's sound tracks, counted from 1, such as 2 or 1,2/],
   [["a.mp4", "--words"], /--words needs a value/],
   [["a.mp4", "--wat"], /Unknown option: --wat/],
   // Its value alone can hold a password.
@@ -37,11 +38,12 @@ const REFUSALS = [
   [["subtitles"], /Give one words file/],
   [["subtitles", "w.json", "--words", "x"], /without --words/],
   [["subtitles", "w.json", "--libass"], /--libass is for burning/],
+  [["subtitles", "w.json", "--sound-tracks", "1"], /--sound-tracks is for the sound of a captioned video/],
   [["styles", "x"], /styles takes no file/],
   [["styles", "--lines", "9"], /--lines takes 1, 2 or 3/],
 ];
 
 // [flag, value]: each bound itself, taken.
-const BOUNDS = [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--words-from", "0"], ["--words-from", "10:00:00"], ["--size", "2"], ["--size", "20"]];
+const BOUNDS = [["--lines", "1"], ["--lines", "3"], ["--max-chars", "8"], ["--max-chars", "80"], ["--words-from", "0"], ["--words-from", "10:00:00"], ["--size", "2"], ["--size", "20"], ["--sound-tracks", "99"]];
 
 module.exports = { REFUSALS, BOUNDS };

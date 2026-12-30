@@ -343,7 +343,7 @@ const checkLine = (film) => `launch-film's check measures the result, its size, 
 // started in (see fromStart), the places as text with commas, and each
 // other option only where it is not its default. `o`: { video, words,
 // places, style, lines, maxChars, size, position, box, libass, brand,
-// fonts, font, highlight }.
+// fonts, font, highlight, soundTracks }.
 function optionsParams(o, { subtitles = false } = {}) {
   const p = {};
   if (o.places && o.places.length) p.for = o.places.join(",");
@@ -354,6 +354,7 @@ function optionsParams(o, { subtitles = false } = {}) {
   if (o.position && o.position !== "bottom") p.position = o.position;
   if (o.box) p.box = true;
   if (!subtitles && o.libass) p.libass = true;
+  if (!subtitles && o.soundTracks) p["sound-tracks"] = o.soundTracks.map((n) => n + 1).join(",");
   if (o.brand) p.brand = fromStart(o.brand);
   if (o.fonts) p.fonts = fromStart(o.fonts);
   if (o.font) p.font = o.font;
@@ -430,9 +431,12 @@ function thinner(f, than = "", name = (text) => text) {
 
 // How captioned.mp4's sound was written, from its tracks, each { copied,
 // from }: "sound copied as it was", "sound made AAC", and for several
-// tracks which were made AAC, by number and the codec they had.
+// tracks which were made AAC, by number and the codec they had. Of several of
+// the video's as one, first among them, which ones it is, { tracks }.
 function soundText(tracks = []) {
   if (!tracks.length) return "no sound";
+  const [one, ...others] = tracks;
+  if (one.tracks && one.tracks.length > 1) return `sound tracks ${list(one.tracks.map(String))} as one, made AAC${others.length ? `, with ${others.length > 1 ? `${others.length} others` : "another"} beside it, switched off` : ""}`;
   const made = tracks.map((t, i) => ({ ...t, n: i + 1 })).filter((t) => !t.copied);
   if (tracks.length === 1) return made.length ? "sound made AAC" : "sound copied as it was";
   if (!made.length) return `${tracks.length} sound tracks, copied as they were`;

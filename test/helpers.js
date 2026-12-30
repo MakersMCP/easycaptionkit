@@ -218,7 +218,7 @@ function run(args, options = {}) {
 
 // The options that take the word after them, and the switches, as the
 // kit's table has them.
-const VALUED = new Set(["--words", "--words-from", "--style", "--for", "--brand", "--fonts", "--font", "--highlight", "--position", "--lines", "--max-chars", "--size", "--out", "--video"]);
+const VALUED = new Set(["--words", "--words-from", "--style", "--for", "--brand", "--fonts", "--font", "--highlight", "--position", "--lines", "--max-chars", "--size", "--out", "--video", "--sound-tracks"]);
 const SWITCHES = new Set(["--json", "--dry-run", "--box", "--libass"]);
 
 // The parameters a command line gives, as the one JSON object --params

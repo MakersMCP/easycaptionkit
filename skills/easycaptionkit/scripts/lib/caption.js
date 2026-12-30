@@ -12,6 +12,7 @@ const crypto = require("node:crypto");
 const { loadWords, clockTime, startedBy, handFixed, wordsSha256, FORMATS, MOST_OPENED, DEEPEST } = require("./words");
 const { cjkLanguage, arabicIn, scriptsIn } = require("./text");
 const { UNSHOWN } = require("./unseen");
+const { tracksWords, lateWords } = require("./tracks");
 const { buildCues, states: makeStates, readingSpeed } = require("./cues");
 const { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, assLetters, SRT_SPECIAL } = require("./subtitles");
 const { machineLetters, chromeBoxes, boxesIn } = require("./boxes");
@@ -1306,7 +1307,7 @@ function leftText(look, left) {
 // The options of a run as the runs its report gives take them again (see
 // report's captionParams and subtitlesParams): its files, `files`, and every
 // option, with the program it was started with.
-const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, sizeGiven: options.sizeGiven, wordsFrom: options.wordsFrom, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight });
+const rerunOf = (options, files) => ({ program: options.program, ...files, places: options.places, style: options.style, lines: options.lines, maxChars: options.maxChars, size: options.size, sizeGiven: options.sizeGiven, wordsFrom: options.wordsFrom, position: options.position, box: options.box, libass: options.libass, brand: options.brand, fonts: options.fonts, font: options.font, highlight: options.highlight, soundTracks: options.soundTracks });
 
 // What fontconfig gives for a letter the font of captions.ass lacks, for
 // a look: bold as it is, in the language of its words, asked through a
@@ -1332,7 +1333,8 @@ function wordsOrigin(file, dir, { read, first, words, origin, wordsFrom }) {
 const readLine = (words, file, { about }, wordsFrom) => `Read ${count(words.length, "word", "words")} from ${shown(path.basename(file))}${wordsFrom ? `, from ${clockTime(wordsFrom)} on` : ""} (${about})`;
 
 // caption_video. options: { words, wordsFrom, style, places, brand, fonts,
-// font, highlight, position, lines, maxChars, size, box, libass, out, log }
+// font, highlight, position, lines, maxChars, size, box, libass, soundTracks,
+// out, log }
 async function captionVideo(videoFile, options) {
   const log = options.log || (() => {});
   notAddresses({ video: videoFile, words: options.words, brand: options.brand, fonts: options.fonts });
@@ -1367,7 +1369,7 @@ async function captionVideo(videoFile, options) {
   }
   if (chrome) await chrome;
   const bins = { ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe, places: tools.places };
-  const [video, caps] = await Promise.all([ffmpeg.readVideo(videoFile, bins), ffmpeg.capabilities(bins, tools.version)]);
+  const [video, caps] = await Promise.all([ffmpeg.readVideo(videoFile, bins, { asked: options.soundTracks || null, log }), ffmpeg.capabilities(bins, tools.version)]);
   notStill(video, videoFile);
   if (!caps.encoder) throw new Error("This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
   // Chrome's way last, for where it starts, as for the font files libass
@@ -1410,7 +1412,7 @@ async function captionVideo(videoFile, options) {
     const changed = [...(format.bits > bits && !video.hdr ? [[`${format.bits}-bit`, `${bits}-bit`]] : []), ...(format.chroma && format.chroma !== "4:2:0" ? [[format.chroma, "4:2:0"]] : [])];
     if (changed.length) notes.push(`The video is ${changed.map((c) => c[0]).join(" ")}; it was written as ${changed.map((c) => c[1]).join(" ")}, which every app takes.`);
   }
-  if (!video.audio.length) notes.push("The video has no sound.");
+  notes.push(...tracksNotes(video));
   const color = ffmpeg.colorOf(video, caps.colorNames);
   if (color.kept) notes.push(`The video's color matrix is ${MATRICES[color.kept] || color.kept}, which ffmpeg converts no colors into, so captioned.mp4 keeps it, and the captions' colors are coded in ${MATRICES[color.matrix]}: a player that follows the video's matrix shows the captions in other colors.`);
   notes.push(...unreadSound(video));
@@ -1580,8 +1582,9 @@ async function captionVideo(videoFile, options) {
     const facts = {
       tool: TOOL,
       out: dir,
-      video: { file: path.basename(videoFile), from: fromFolder(run.dir, videoFile), ...describe(video) },
-      // Each sound track as it was written: copied, or made AAC from the codec it had.
+      video: { file: path.basename(videoFile), from: fromFolder(run.dir, videoFile), ...describe({ ...video, audio: video.there || video.audio }) },
+      // Each sound track as it was written: copied, or made AAC from the codec it had,
+      // or several of the video's as one.
       output: { file: "captioned.mp4", ...withSound(describe(result, rate, times.length), sound), encoder: caps.encoder.name },
       source: wordsOrigin(options.words, run.dir, { read, first, words, origin, wordsFrom }),
       style,
@@ -1663,6 +1666,39 @@ function onNoFrame(cues, times, step) {
   return times.length ? cues.filter((cue) => first(cue.end) <= first(cue.start)).map((cue) => cue.n) : [];
 }
 
+// What a run says of the sound of the video given: which of several tracks
+// captioned.mp4 has, whether as the run was asked or as a player plays them, how
+// loud each of those played together is, which of them jumps hours on and is not
+// heard to its end, and which hold nothing, which nobody is sent to.
+function tracksNotes(v) {
+  const { there = v.audio, every = there, played = there, asked, levels, one, late } = v;
+  const all = every.length;
+  const empty = every.filter((a) => !there.includes(a) && (!asked || asked.includes(a.track - 1))).map(({ track }) => track);
+  const hollow = there.length && empty.length ? `Sound ${empty.length > 1 ? "tracks" : "track"} ${list(empty.map(String))} of the video ${empty.length > 1 ? "hold" : "holds"} nothing` : "";
+  if (!there.length) return ["The video has no sound."];
+  if (!played.length) return [`${hollow}, so captioned.mp4 has no sound. For another give its number, as --sound-tracks ${there[0].track}.`];
+  const notes = hollow ? [`${hollow}.`] : [];
+  if (all < 2) return notes;
+  const which = tracksWords(played, levels);
+  const several = played.length > 1;
+  if (asked) notes.push(`captioned.mp4 has the video's sound ${several ? "tracks" : "track"} ${which}${several ? " as one" : ""}, as --sound-tracks says.`);
+  else if (several) {
+    const loud = played.filter((_, n) => levels[n] !== null);
+    const silent = played.filter((track) => !loud.includes(track));
+    const numbers = (some) => `track${some.length > 1 ? "s" : ""} ${list(some.map(({ track }) => String(track)))}`;
+    const has = loud.length && silent.length ? `${numbers(loud)}${loud.length > 1 ? " as one" : ""}, as nothing is heard in ${numbers(silent)}` : "them as one";
+    notes.push(`The video has ${all} sound tracks, and ${played.length < all ? `${played.length} of them` : played.length > 2 ? "they all" : "both"} play together: ${which}. captioned.mp4 has ${has}.${loud.length === 1 ? "" : ` For one alone give its number, as --sound-tracks ${(loud[1] || played[1]).track}.`}`);
+  } else {
+    const kept = v.audio.length;
+    const other = there.find((a) => a !== played[0]);
+    const pair = other && [played[0].track, other.track].sort((a, b) => a - b).join(",");
+    notes.push(`The video has ${all} sound tracks, and captioned.mp4 ${kept > 1 ? `keeps ${kept < all ? `${kept} of them` : kept > 2 ? "them all" : "both"}, of which a player plays track` : "has the one a player plays,"} ${which}.${other ? ` For another give its number, as --sound-tracks ${other.track}, or --sound-tracks ${pair} for two as one.` : ""}`);
+  }
+  if (late) notes.push(`${lateWords(late.tracks, late.till, "the video")}.`);
+  if (one && one.gain < -0.05) notes.push(`Together they would go over full scale, so ${one.tracks.length > 2 ? "all" : "both"} were turned down by ${(-one.gain).toFixed(1)} dB.`);
+  return notes;
+}
+
 // What captioned.mp4 leaves out of the video given, as a note, or "".
 function leftOut(v) {
   const { tags = [], covers = 0, videos = 0, subtitles = 0, data = 0, attachments = 0 } = v.left || {};
@@ -1681,8 +1717,12 @@ function leftOut(v) {
   if (subtitles) parts.push(subtitles === 1 ? "its subtitle track" : `its ${subtitles} subtitle tracks`);
   if (data) parts.push(data === 1 ? "its data track" : `its ${data} data tracks`);
   if (attachments) parts.push(attachments === 1 ? "the file attached to it" : `the ${attachments} files attached to it`);
+  // One track can state one language alone, that of all of them (audioArgs()).
+  const languages = v.one ? [...new Set(v.one.tracks.map(({ language }) => language))] : [];
+  const said = languages.filter((language) => language && language !== "und");
+  if (said.length && languages.length > 1) parts.push(`the ${said.length > 1 ? "languages" : "language"} (${list(said.map(shown))}) of the sound tracks that are one now`);
   if (!parts.length) return "";
-  const kept = ["the picture", ...(v.audio.length ? [v.audio.length === 1 ? "the sound with its language" : "each sound track with its language"] : []), ...(v.chapters ? ["the chapters"] : [])];
+  const kept = ["the picture", ...(v.audio.length ? [v.one ? "the sound" : v.audio.length === 1 ? "the sound with its language" : "each sound track with its language"] : []), ...(v.chapters ? ["the chapters"] : [])];
   return `captioned.mp4 keeps ${list(kept)}, and leaves out ${list(parts)}.`;
 }
 
@@ -1697,10 +1737,14 @@ function unreadSound(v) {
 }
 
 // A description of the result, each of its sound tracks with how it was
-// written: { codec, channels, rate, copied }, and the codec it had, as
-// from, where it was made AAC.
+// written: { codec, channels, rate, copied }, the codec it had, as from,
+// where it was made AAC, and the numbers of the video's tracks it is, as
+// tracks, where it is several as one or the run was told which.
 function withSound(d, sound) {
-  return { ...d, audio: d.audio.map((a, i) => (sound[i] && !sound[i].copied ? { ...a, copied: false, from: sound[i].from } : { ...a, copied: true })) };
+  return { ...d, audio: d.audio.map((a, i) => {
+    const { copied = true, from, tracks } = sound[i] || {};
+    return { ...a, copied, ...(copied || !from ? {} : { from }), ...(tracks ? { tracks } : {}) };
+  }) };
 }
 
 function describe(v, rate = null, frames = 0) {
