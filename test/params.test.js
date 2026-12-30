@@ -517,7 +517,7 @@ test("SKILL.md has every run made from parameters an assistant writes with its o
   const inline = [...skill.replace(/```\w*\n[\s\S]*?```/g, "").matchAll(/(`+)([^`]+?)\1/g)].map((m) => m[2]);
   assert.ok(fenced.length >= 3 && inline.length >= 60, `${fenced.length} blocks, ${inline.length} spans`);
   const commandLike = (span) => /(?:^|\s)--?[\w-]/.test(span) || /^(?:node|npx|npm|ffmpeg|ffprobe|easycaptionkit|launch-film|kill|rm|mv|cp|curl|wget|bash|sh|cmd|powershell|pwsh|set|export|cd|env)(?:\s|$)/.test(span);
-  assert.deepEqual([...new Set([...fenced, ...inline].filter(commandLike))].sort(), ["--box", "--max-chars 30", "--params", "--params-once", "--words", "ffmpeg -i <file> -c copy <new file>", "ffmpeg -i <video> -c:v libx264 -pix_fmt yuv420p -c:a aac video.mp4", "kill -9", "node <skill>/scripts/easycaptionkit.js --params-once <that file>", `npx -y ${LAUNCH_FILM} --params-once <that file>`]);
+  assert.deepEqual([...new Set([...fenced, ...inline].filter(commandLike))].sort(), ["--box", "--max-chars 30", "--params", "--params-once", "--words", "ffmpeg -i <file> -c copy <new file>", "ffmpeg -i <video> -c:v libx264 -pix_fmt yuv420p -c:a aac -aac_coder twoloop video.mp4", "kill -9", "node <skill>/scripts/easycaptionkit.js --params-once <that file>", `npx -y ${LAUNCH_FILM} --params-once <that file>`]);
   const flat = skill.replace(/\s+/g, " ");
   assert.ok(flat.includes("Never type a name, an address or words from the user, a page or a file into a shell command."));
   assert.ok(flat.includes("Each option below is the member named by its flag without the two dashes, its value as text or a number, a switch as true"));

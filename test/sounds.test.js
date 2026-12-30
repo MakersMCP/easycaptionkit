@@ -346,6 +346,20 @@ test("the encode reads each track of several from an input of its own, in the pi
   assert.deepEqual([stream.inputs, from(stream.graph)], [[], [["0", "1"], ["0", "2"]]]);
 });
 
+test("a sound that is made AAC is written by the coder ffmpeg took before 9.1, whose own can code one frame for ever where a voice begins after silence", { skip }, async () => {
+  const { audioArgs, readVideo } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
+  const bins = { ffprobe: "ffprobe", ffmpeg: "ffmpeg" };
+  const together = audioArgs(await readVideo(film("coder.mp4"), bins, { asked: null }), { aac: true }, 2).args;
+  assert.deepEqual(together.slice(2, 8), ["-c:a:0", "aac", "-aac_coder:a:0", "twoloop", "-b:a:0", "256k"]);
+  const video = path.join(dir, "coder.mkv");
+  ffmpeg(["-i", film("coder.mp4"), "-map", "0:v", "-map", "0:a:0", "-map", "0:a:1", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "flac", video]);
+  const apart = audioArgs(await readVideo(video, bins, { asked: null }), { aac: true }, 2).args;
+  assert.deepEqual(apart.slice(apart.indexOf("-c:a:1"), apart.indexOf("-c:a:1") + 6), ["-c:a:1", "aac", "-aac_coder:a:1", "twoloop", "-b:a:1", "128k"]);
+  const { file, sounds } = run(video, {}, "coder");
+  assert.deepEqual(sounds.map((s) => s.codec_name), ["aac", "aac"]);
+  assert.ok(level(file, VOICE, { track: 1 }) > 0.01);
+});
+
 test("a video with one sound track is read by the commands it was read by before, and nothing is said of tracks", { skip }, async () => {
   const { audioArgs, readVideo } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const video = film("only.mp4", { sounds: [VOICE] });

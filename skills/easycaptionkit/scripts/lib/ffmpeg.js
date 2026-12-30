@@ -1181,6 +1181,10 @@ function colorOf(v, names = {}) {
 // It is made from `inputs`, numbered from `first` on, by `graph`, which goes on the
 // end of the picture's: beside one of its own, ffmpeg 8.0.1 stood still for good in
 // one run of four.
+//
+// The coder of ffmpeg's AAC encoder is named. The one ffmpeg 9.1 takes by itself codes
+// one frame for ever where a sound begins behind silence (its issue 25580), as a voice
+// or a click does. ffmpeg 5 to 9.0 take this one by themselves.
 function audioArgs(v, caps, first = 1) {
   const args = [];
   const notes = [];
@@ -1191,7 +1195,7 @@ function audioArgs(v, caps, first = 1) {
     if (!caps.aac) throw new Error("The video's sound tracks play together, and this ffmpeg has no AAC encoder to write them as one. Give the number of one of them, as --sound-tracks 1");
     const { inputs, graph } = oneSound(v, one, first);
     made = { inputs, graph: `;${graph};[one]volume=${one.gain.toFixed(2)}dB[sound]` };
-    args.push("-map", "[sound]", "-c:a:0", "aac", "-b:a:0", "256k", "-disposition:a:0", "default");
+    args.push("-map", "[sound]", "-c:a:0", "aac", "-aac_coder:a:0", "twoloop", "-b:a:0", "256k", "-disposition:a:0", "default");
     // Their language, where they all state the same: three letters and no more.
     const [language] = one.tracks.map((a) => a.language);
     if (/^[a-z]{3}$/.test(language) && one.tracks.every((a) => a.language === language)) args.push("-metadata:s:a:0", `language=${language}`);
@@ -1208,7 +1212,7 @@ function audioArgs(v, caps, first = 1) {
     } else {
       if (!caps.aac) throw new Error(`The sound is ${a.codec}, which MP4 players do not take, and this ffmpeg has no AAC encoder to convert it`);
       const bitrate = a.channels > 2 ? "384k" : a.channels === 1 ? "128k" : "192k";
-      args.push(`-c:a:${i}`, "aac", `-b:a:${i}`, bitrate);
+      args.push(`-c:a:${i}`, "aac", `-aac_coder:a:${i}`, "twoloop", `-b:a:${i}`, bitrate);
       notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since MP4 players do not take ${a.codec}.`);
       tracks.push({ copied: false, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     }
