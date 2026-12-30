@@ -444,6 +444,9 @@ async function probe(file, bins, kind = null) {
     // The size written: H.264 in 4:2:0 needs even sides.
     out: { width: width - (width % 2), height: height - (height % 2) },
     rotation,
+    // Whether ffmpeg turns the picture, mirrors it or cuts its edges off by itself,
+    // before any filter of the kit's (see burn()).
+    moved: rotation !== 0 || (video.side_data_list || []).some((side) => side.rotation !== undefined || side.side_data_type === "Frame Cropping"),
     sar: square ? 1 : sar,
     pixFmt: video.pix_fmt || "",
     fps,
@@ -1045,15 +1048,20 @@ const filterPath = (p, platform = process.platform) =>
 // out pale. A picture stored as RGB is converted with the matrix the
 // captions take, in TV range, where ffmpeg 4.4 took BT.601 whatever the
 // size and said nothing, and a YCgCo one first with the colorspace filter,
-// which no scaler converts it with. `color` is colorOf's.
+// which no scaler converts it with. `color` is colorOf's. A scale to the size
+// it has comes before the rest: it leaves a frame of that size as it is, and
+// brings one of another size or pixel format to the first one's (see burn()).
 function prepareChain(v, deep = false, color = colorOf(v)) {
-  const steps = [];
-  if (color.recode) steps.push(color.recode);
+  const odd = v.width !== v.out.width || v.height !== v.out.height;
+  const kept = v.sar === 1 && !v.moved ? `${v.width}:${v.height}` : "";
+  const before = kept && (color.recode || odd);
+  const steps = [...(before ? [`scale=${kept}`] : []), ...(color.recode ? [color.recode] : [])];
   const how = color.rgb ? `out_color_matrix=${color.matrix}:out_range=tv` : color.range === "pc" ? "in_range=pc:out_range=pc" : "";
   if (v.sar !== 1) steps.push(`scale=${v.out.width}:${v.out.height}${how ? `:${how}` : ""},setsar=1`);
   else {
-    if (v.width !== v.out.width || v.height !== v.out.height) steps.push(`crop=${v.out.width}:${v.out.height}:0:0`);
-    if (how) steps.push(`scale=${how}`);
+    if (odd) steps.push(`crop=${v.out.width}:${v.out.height}:0:0`);
+    const scale = [before ? "" : kept, how].filter(Boolean).join(":");
+    if (scale) steps.push(`scale=${scale}`);
   }
   steps.push(deep ? "format=yuv420p10le" : "format=yuv420p");
   return steps.join(",");
@@ -1428,7 +1436,14 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   // An HDR video stays HDR where x264 writes 10 bits.
   const deep = v.hdr && caps.tenBit;
   const kind = kindOfColors(v);
-  const inputs = [...color.input, ...opening(v)];
+  // A picture that changes its size, its pixel format or its color tags on the way, as
+  // a recorded call's does or two clips joined as they are, has ffmpeg build the filter
+  // graph again from that frame on. Chrome's captions, read to their end long before,
+  // were gone then, and the rest of the video had none. So the graph is kept, and
+  // prepareChain brings each frame to the first one's size. Where ffmpeg turns or cuts
+  // the picture by itself the graph is built again as before: its filter for that reads
+  // past the end of a frame smaller than the first, and ffmpeg crashes.
+  const inputs = [...color.input, ...(v.moved ? [] : ["-reinit_filter:v", "0"]), ...opening(v)];
   // Tags the scaler converts with, before anything converts the picture.
   const retag = caps.setparams && color.retag ? `setparams=${color.retag}` : "";
   const first = `[0:${v.index}]${retag ? `${retag},` : ""}${fill ? fillChain(fill) : ""}${prepareChain(v, deep, color)}`;

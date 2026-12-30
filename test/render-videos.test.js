@@ -108,6 +108,43 @@ test("a video that hides the edges of its picture, as an iPhone's Live Photo doe
   }
 });
 
+test("captions stay to the end of a video whose picture changes its size or its color tags on the way, as a recorded call's or that of two clips joined as they are, drawn by Chrome or by libass", { skip }, () => {
+  const words = h.write("stays.json", { words: ["These", "stay", "until", "the", "end"].map((word, i) => ({ word, start: 0.1 + 0.56 * i, end: 0.6 + 0.56 * i })) });
+  const part = (name, size, tags = "", asked = []) => {
+    const file = path.join(h.dir, name);
+    h.ffmpeg(["-f", "lavfi", "-i", `color=c=0x808080:s=${size}:r=25:d=1`, "-vf", `format=yuv420p${tags}`, "-c:v", "libx264", "-g", "25", ...asked, file]);
+    return name;
+  };
+  const joined = (name, parts) => {
+    const list = h.write(`${name}.txt`, parts.map((one) => `file ${one}\n`).join(""));
+    const file = path.join(h.dir, name);
+    h.ffmpeg(["-f", "concat", "-i", list, "-c", "copy", file]);
+    return file;
+  };
+  const small = part("small.ts", "360x640");
+  const big = part("big.ts", "720x1280");
+  const tagged = part("tagged.ts", "360x640", ",setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
+  for (const [name, parts] of [["grows", [small, big, small]], ["tags", [small, tagged, small]]]) {
+    const file = joined(`${name}.ts`, parts);
+    for (const more of [[], ["--libass"]]) {
+      const what = `${name}${more.join("")}`;
+      const folder = out(what);
+      caption([file, "--words", words, ...more, "--out", folder]);
+      const made = path.join(folder, "captioned.mp4");
+      assert.equal(h.probe(made).streams[0].nb_read_frames, "75", what);
+      const [first, ...later] = [0.5, 1.5, 2.5].map((t) => Object.values(inkAt(made, t, 360, 640)));
+      assert.ok(first[1] > first[0] && later.every((ink) => ink.every((n, i) => Math.abs(n - first[i]) <= 2)), `${what}: the captions stand at ${[first, ...later].map((ink) => ink.join(" ")).join(", then ")}`);
+    }
+  }
+  // One that is stored turned gets smaller: ffmpeg turns its frames before any filter of the kit's.
+  const file = joined("shrinks.ts", [big, small]);
+  const turned = path.join(h.dir, "shrinks-turned.mp4");
+  const turn = spawnSync("ffmpeg", ["-v", "error", "-nostdin", "-y", "-display_rotation", "90", "-i", file, "-c", "copy", "-bsf:v", "dump_extra", turned]);
+  if (turn.status !== 0) return;
+  caption([turned, "--words", words, "--out", out("shrinks-turned")]);
+  assert.equal(h.probe(path.join(out("shrinks-turned"), "captioned.mp4")).streams[0].nb_read_frames, h.probe(turned).streams[0].nb_read_frames);
+});
+
 test("an HLG video stays HDR, with the captions' white at the reference white for graphics, drawn by Chrome or by libass", { skip }, () => {
   const hlg = out("hlg.mp4");
   h.ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-vf", "format=yuv420p10le,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest", hlg]);
@@ -137,8 +174,11 @@ test("a full range video, as some phones and screen recorders write it, stays in
   // The chain keeps the range: ffmpeg 4.4 took a full range 4:2:0 picture to TV range on its way to yuv420p.
   const { prepareChain } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const plainVideo = { sar: 1, width: 720, height: 1280, out: { width: 720, height: 1280 }, color: { range: "tv" } };
-  assert.equal(prepareChain(plainVideo), "format=yuv420p");
-  assert.equal(prepareChain({ ...plainVideo, color: { range: "pc" } }), "scale=in_range=pc:out_range=pc,format=yuv420p");
+  assert.equal(prepareChain(plainVideo), "scale=720:1280,format=yuv420p");
+  assert.equal(prepareChain({ ...plainVideo, color: { range: "pc" } }), "scale=720:1280:in_range=pc:out_range=pc,format=yuv420p");
+  assert.equal(prepareChain({ ...plainVideo, width: 721, color: { range: "pc" } }), "scale=721:1280,crop=720:1280:0:0,scale=in_range=pc:out_range=pc,format=yuv420p");
+  // Where ffmpeg turns or cuts the picture by itself, its frames come as they are.
+  assert.equal(prepareChain({ ...plainVideo, moved: true, color: { range: "pc" } }), "scale=in_range=pc:out_range=pc,format=yuv420p");
   assert.equal(prepareChain({ ...plainVideo, sar: 4 / 3, color: { range: "pc" } }), "scale=720:1280:in_range=pc:out_range=pc,setsar=1,format=yuv420p");
   const full = out("full-range-src.mp4");
   // On one thread, as x264 makes another picture with the CPUs it is given and the load on them (16 encodes at once
