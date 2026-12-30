@@ -72,14 +72,6 @@ function rgbHex(hex) {
   return m ? [m[1], m[2], m[3]] : ["ff", "ff", "ff"];
 }
 
-// A color at a share of its signal: what the captions drawn by Chrome get
-// on an HDR video, where white would otherwise be the brightest white the
-// screen can show.
-function dimmed(hex, level) {
-  if (level >= 1) return hex;
-  return `#${rgbHex(hex).map((c) => Math.round(parseInt(c, 16) * level).toString(16).padStart(2, "0")).join("")}`;
-}
-
 // ASS has no way to show a literal brace or backslash in all players;
 // these stand in for them.
 const escapeAss = (text) => text.replace(/\\/g, "⧵").replace(/\{/g, "(").replace(/\}/g, ")");
@@ -344,25 +336,27 @@ function shrunkOf(scales) {
 
 // One Dialogue line per state: a whole cue for the line style, the cue
 // with its spoken word in the highlight color for karaoke, a word alone,
-// lit the same way, for the word style. `level` dims every color, for
-// the burn of an HDR video. `scales` makes a caption smaller, as the
-// burned ones are; without it, the estimate above does. The font's size
-// gives it an em of the layout's letter size, as Chrome draws it: libass
-// makes a font as tall as its OS/2 heights, not its em, which for Arial
+// lit the same way, for the word style. `stored` gives each color as the
+// video stores it, for the burn of one in HDR or in wider colors
+// (videocolor.js). `scales` makes a caption smaller, as the burned ones
+// are; without it, the estimate above does. The font's size gives it an
+// em of the layout's letter size, as Chrome draws it: libass makes a font
+// as tall as its OS/2 heights, not its em, which for Arial
 // is 1.12 of the em and for other fonts up to 1.4 and more. `matrix` is
 // the YCbCr Matrix line, which players and ffmpeg 8's ass filter convert
 // the colors with: the video's own matrix and range (colorOf), else what
 // players take for the frame's size. `tint` gives the color written for
 // each color, for an ass filter that converts every color as BT.601 does.
-function ass(cues, words, { states, style, look, place, title = "", level = 1, scales = null, font = ARIAL, matrix = "", tint = null }) {
+function ass(cues, words, { states, style, look, place, title = "", stored = null, scales = null, font = ARIAL, matrix = "", tint = null }) {
   const sizes = scales || estimatedScales(cues, words, { style, place, font });
   const { width: W, height: H } = place.frame;
   const size = Math.round(place.fontPx * font.scale);
   const outline = look.box ? 0 : Math.max(1, Math.round(place.fontPx * 0.09));
   const border = look.box ? Math.round(place.fontPx * 0.18) : outline;
   const shadow = look.box ? 0 : 2;
-  const paint = (hex) => (tint ? tint(hex) : hex);
-  const text = paint(dimmed(look.textColor, level));
+  const own = (hex) => (stored ? stored(hex) : hex);
+  const paint = (hex) => (tint ? tint(own(hex)) : own(hex));
+  const text = paint(look.textColor);
   const primary = assColor(text);
   const outlineColor = look.box ? assColor("#000000", look.boxOpacity) : assColor("#000000");
   const back = assColor("#000000", look.box ? look.boxOpacity : 0.45);
@@ -373,14 +367,14 @@ function ass(cues, words, { states, style, look, place, title = "", level = 1, s
   // lines, so they are kept inside the block too.
   const alignment = place.position === "top" ? 8 : place.position === "middle" ? 5 : 2;
   const marginV = place.position === "top" ? Math.round(place.blockTop) + border : Math.round(H - place.blockBottom) + border + shadow;
-  const lit = assTag(paint(dimmed(look.highlight, level)));
+  const lit = assTag(paint(look.highlight));
   const plain = assTag(text);
   // The spoken word: in its color, or, when the color is too dark for
   // letters, as letters in the ink color with a thick border of it, which
   // is as close to the burned patch as ASS comes.
   const patch = look.highlightMode === "patch";
   const thick = Math.max(4, Math.round(place.fontPx * 0.16));
-  const on = patch ? `{\\1c${assTag(paint(dimmed(look.highlightInk, level)))}\\3c${lit}\\bord${thick}}` : `{\\1c${lit}}`;
+  const on = patch ? `{\\1c${assTag(paint(look.highlightInk))}\\3c${lit}\\bord${thick}}` : `{\\1c${lit}}`;
   const off = patch ? `{\\1c${plain}\\3c${assTag("#000000")}\\bord${border}}` : `{\\1c${plain}}`;
   // A Style line ends at a line break and its fields at commas; a control
   // character is a space and a character that does not show a ?, as
@@ -521,4 +515,4 @@ function assLetters(cues, font) {
 // names, by that font: [{ family, letters }].
 const fallbackLetters = (cues, font) => assLetters(cues, font).fallbacks;
 
-module.exports = { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, assLetters, fallbackLetters, clock, assClock, assColor, assTag, dimmed, escapeSrt, SRT_SPECIAL, ARIAL };
+module.exports = { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, assLetters, fallbackLetters, clock, assClock, assColor, assTag, escapeSrt, SRT_SPECIAL, ARIAL };

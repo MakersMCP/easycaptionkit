@@ -13,6 +13,8 @@ const { wholePath } = require("./program");
 const { tell } = require("./media");
 const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
+const { kindOf, isHdr, toBt709 } = require("./hdr");
+const { storedTable, storedName, toStored } = require("./videocolor");
 const { statedSound, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const { exe } = programs;
@@ -1054,14 +1056,10 @@ function prepareChain(v, deep = false, color = colorOf(v)) {
   return steps.join(",");
 }
 
-// On HDR the captions' white would be the brightest white the screen can
-// show. They are drawn at the reference white ITU-R BT.2408 gives for
-// graphics instead: 75% of the signal for HLG, 58% for PQ.
-function hdrLevel(v) {
-  if (/arib-std-b67/.test(v.color.transfer)) return 0.75;
-  if (/smpte2084/.test(v.color.transfer)) return 0.58;
-  return 1;
-}
+// The kind of colors a video has that the captions' own are turned into
+// (videocolor.js): HDR, Display P3 or BT.2020, or null where they are those of
+// BT.709 or near them.
+const kindOfColors = (v) => kindOf({ primaries: v.color.primaries, transfer: v.color.transfer });
 
 // The color tags ffmpeg 8's scaler converts a picture with, as ffprobe
 // names them, found on ffmpeg 8.0 one value at a time. It converts no frame
@@ -1426,8 +1424,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   const color = colorOf(v, caps.colorNames);
   // An HDR video stays HDR where x264 writes 10 bits.
   const deep = v.hdr && caps.tenBit;
-  const level = hdrLevel(v);
-  const dim = level < 1 ? `colorchannelmixer=rr=${level}:gg=${level}:bb=${level},` : "";
+  const kind = kindOfColors(v);
   const inputs = [...color.input, ...opening(v)];
   // Tags the scaler converts with, before anything converts the picture.
   const retag = caps.setparams && color.retag ? `setparams=${color.retag}` : "";
@@ -1442,13 +1439,14 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   // rule I3: an outside name reaches ffmpeg only as a whole path).
   const cwd = overlay ? path.dirname(overlay.file) : ass ? path.dirname(ass) : undefined;
   if (overlay) {
+    if (kind) writeFileIn(path.join(cwd, storedName(kind)), storedTable(kind));
     inputs.push("-f", "apng", "-max_fps", "0", "-i", path.basename(overlay.file));
     // A time base the states' milliseconds and the picture's frames both
     // fall on, so each change shows from the first frame at or after it.
     const fine = fineBase(fill ? rateBase(fill.rate) : v.timeBase);
     graph =
       `${first}${fine ? `,settb=${fine}` : ""}[m];` +
-      `[1:v]format=rgba,${dim}scale=out_color_matrix=${color.matrix}:out_range=${color.range},format=${deep ? "yuva420p10le" : "yuva420p"}[c];` +
+      `[1:v]format=rgba,${kind ? `${toStored(kind)},` : ""}scale=out_color_matrix=${color.matrix}:out_range=${color.range},format=${deep ? "yuva420p10le" : "yuva420p"}[c];` +
       `[m][c]overlay=x=0:y=${overlay.y}:eof_action=pass:format=${deep ? "yuv420p10" : "yuv420"}${caps.setparams ? `,setparams=${color.params}` : ""}[v]`;
   } else {
     const tag = caps.setparams ? `,setparams=colorspace=${assMatrix || color.stand}:range=${color.range}` : "";
@@ -1516,8 +1514,10 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   // primaries and transfer out of a picture of a frame. The PNG encoder
   // writes them into the PNG (cICP, cHRM and gAMA), and Chrome converts
   // the colors by them, darker or lighter than players show the video.
+  // `wide` is the kind of an SDR video in Display P3 or BT.2020, whose frame is
+  // turned into the colors a PNG that names none is shown in.
   const untag = caps.setparams && !v.hdr ? "color_primaries=unknown:color_trc=unknown" : "";
-  return { notes: sound.notes, tracks: sound.tracks, color, deep, level, frameTags: { retag: retag ? color.retag : "", untag } };
+  return { notes: sound.notes, tracks: sound.tracks, color, deep, frameTags: { retag: retag ? color.retag : "", untag, wide: isHdr(kind) ? null : kind } };
 }
 
 // One frame of a video the run wrote, scaled to `width`, as JPEG or PNG.
@@ -1525,10 +1525,11 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
 // frame whose path is long goes by its name from its folder (forFfmpeg),
 // so the run names both files by their whole paths: the captioned video
 // in the work folder and the frame there. `retag` gives setparams the tags
-// the scaler converts with, as burn does, and `untag`, last, the tags the
-// picture written leaves out.
-async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "" } = {}) {
-  const steps = [...(retag ? [`setparams=${retag}`] : []), ...(width ? [`scale=${width}:-2:flags=lanczos`] : []), ...(untag ? [`setparams=${untag}`] : [])];
+// the scaler converts with, as burn does, `wide` the kind of colors it turns
+// into ordinary ones, and `untag`, last, the tags the picture written leaves out.
+async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "", wide = null } = {}) {
+  const size = [...(width ? [`${width}:-2:flags=lanczos`] : []), ...(wide ? ["out_color_matrix=bt709:out_range=tv"] : [])].join(":");
+  const steps = [...(retag ? [`setparams=${retag}`] : []), ...(size ? [`scale=${size}`] : []), ...(wide ? [toBt709(wide)] : []), ...(untag ? [`setparams=${untag}`] : [])];
   const scale = steps.length ? ["-vf", steps.join(",")] : [];
   const result = await runToFile(bins.ffmpeg, ["-ss", Math.max(0, t).toFixed(3), ...opening({ file, ...OWN }), "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });
   if (result.code !== 0) throw new Error(`ffmpeg could not take a frame at ${t.toFixed(2)} s: ${whyFailed(result)}`);
@@ -1536,4 +1537,4 @@ async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "
   return output;
 }
 
-module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, audioArgs, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, hdrLevel, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
+module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, audioArgs, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, kindOfColors, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };

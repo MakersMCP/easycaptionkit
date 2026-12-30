@@ -9,6 +9,7 @@ const test = require("node:test");
 const { buildCues, layout, states, readingSpeed, badBreak } = require("../skills/easycaptionkit/scripts/lib/cues");
 const { srt, vtt, ass, assColor, assTag } = require("../skills/easycaptionkit/scripts/lib/subtitles");
 const { readWords } = require("../skills/easycaptionkit/scripts/lib/words");
+const { hexStored } = require("../skills/easycaptionkit/scripts/lib/videocolor");
 const { width, join, spaced, endsSentence, endsClause } = require("../skills/easycaptionkit/scripts/lib/text");
 const { captionLayout } = require("../skills/easycaptionkit/scripts/lib/places");
 const { write } = require("./helpers");
@@ -245,16 +246,16 @@ test("ASS: colors as &HAABBGGRR, one event per state, the spoken word lit, the b
   assert.equal(Number(atTop[21]), Math.round(top.blockTop) + Number(atTop[16]));
 });
 
-test("ASS for an HDR burn: every color at a share of its signal, black still black", () => {
+test("ASS for the burn of an HDR video: every color as the video stores it, black still black", () => {
   const words = spoken("Bright but not blinding.");
   const cues = buildCues(words, { lines: 2, maxChars: 30 });
   const place = captionLayout(1080, 1920, ["tiktok"], { style: "karaoke", size: 6.5, position: "bottom", lines: 2 });
   const look = { tool: "t", family: "Inter", weight: 700, textColor: "#ffffff", highlight: "#ffd23f", highlightMode: "text", highlightInk: "#ffd23f", box: false, boxOpacity: 0.62 };
-  const text = ass(cues, words, { states: states(cues, words, "karaoke"), style: "karaoke", look, place, level: 0.75 });
+  const text = ass(cues, words, { states: states(cues, words, "karaoke"), style: "karaoke", look, place, stored: (hex) => hexStored("hlg", hex) });
   const style = text.split("\n").find((l) => l.startsWith("Style:")).split(",");
-  assert.equal(style[3], "&H00BFBFBF", "white at 75%");
+  assert.equal(style[3], "&H00BFBFBF", "white at 75% of the signal");
   assert.equal(style[5], "&H00000000", "the outline stays black");
-  assert.match(text, /\{\\1c&H2F9EBF&\}Bright\{\\1c&HBFBFBF&\}/);
+  assert.match(text, /\{\\1c&H51ADBA&\}Bright\{\\1c&HBFBFBF&\}/);
   assert.match(ass(cues, words, { states: states(cues, words, "karaoke"), style: "karaoke", look, place }), /Style: Caption,Inter,\d+,&H00FFFFFF,/);
 });
 

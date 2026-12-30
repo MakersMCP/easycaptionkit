@@ -22,6 +22,7 @@ const { notFont, woff2Like, copyFont } = require("./fontfile");
 const { quoted } = require("./programs");
 const ffmpeg = require("./ffmpeg");
 const { chromeReady, chromeProblem, tempProblem } = require("./chrome");
+const { hexStored } = require("./videocolor");
 const { renderStates } = require("./render");
 const { safeZonesPng, sheetPng, plainPictures, shotOf } = require("./draw");
 const { captionsMarkdown, captionsJson, subtitlesMarkdown, code, paramsCode, makeWith, subtitlesParams, captionParams, shown, toJson, terminal, captionsOf, lettersOf, boxesText, installText, realOf, fromStart, namedFromStart, fromSteps } = require("./report");
@@ -1403,7 +1404,7 @@ async function captionVideo(videoFile, options) {
   if (video.rotation) notes.push(`The video is stored turned ${video.rotation} degrees; it was captioned upright, as players show it, and written upright.`);
   if (video.sar !== 1) notes.push(`The video's pixels are not square (${video.sar.toFixed(3)}:1); it was scaled to ${width}x${height} with square pixels first.`);
   if (video.width !== width || video.height !== height) notes.push(`The video is ${video.width}x${video.height}; H.264 needs even sides, so the last ${video.width !== width && video.height !== height ? "column and row" : video.width !== width ? "column" : "row"} of pixels ${video.width !== width && video.height !== height ? "were" : "was"} cut, to ${width}x${height}.`);
-  if (video.hdr) notes.push(`The video is HDR (${/arib/.test(video.color.transfer) ? "HLG" : "PQ"}). It ${caps.tenBit ? "stays HDR in 10 bits" : "was written in 8 bits with its HDR tags, since this ffmpeg's x264 writes no 10 bits, so smooth skies can band"}, and the captions' white is the reference white for graphics on HDR, not the brightest the screen shows. Check it on the phone it was shot with.`);
+  if (video.hdr) notes.push(`The video is HDR (${/arib/.test(video.color.transfer) ? "HLG" : "PQ"}). It ${caps.tenBit ? "stays HDR in 10 bits" : "was written in 8 bits with its HDR tags, since this ffmpeg's x264 writes no 10 bits, so smooth skies can band"}, and the captions keep their colors, with white at the reference white for graphics on HDR, not the brightest the screen shows. Check it on the phone it was shot with.`);
   // What the picture loses on its way to the 8-bit 4:2:0, or 10-bit for HDR, every app takes.
   const format = ffmpeg.pixelFormat(video.pixFmt);
   const bits = video.hdr && caps.tenBit ? 10 : 8;
@@ -1450,7 +1451,7 @@ async function captionVideo(videoFile, options) {
     let boxes = useLibass ? letters.missing : [];
     // captions.ass names the video's own matrix and range for players; the
     // file libass burns can name others, and give other colors (assColors).
-    const assFile = (scales, { level = 1, matrix = color.header, tint = null } = {}) => ass(cues, words, { states, style, look: { ...look, tool: TOOL }, place, title: titled, level, scales, font, matrix, tint });
+    const assFile = (scales, { stored = null, matrix = color.header, tint = null } = {}) => ass(cues, words, { states, style, look: { ...look, tool: TOOL }, place, title: titled, stored, scales, font, matrix, tint });
     const progress = (share) => log(encodingLine(share));
     const unit = style === "word" ? ["word", "words"] : ["caption", "captions"];
     if (useLibass) {
@@ -1474,22 +1475,22 @@ async function captionVideo(videoFile, options) {
       // wider than the safe space is drawn smaller.
       const scales = estimatedScales(cues, words, { style, place, font });
       writeFileIn(path.join(run.work, "captions.ass"), assFile(scales));
-      // libass draws from a copy whose colors are at the reference white for
-      // graphics on HDR, as Chrome's are, and that names the matrix and range
+      // libass draws from a copy whose colors are the video's own where that is in
+      // HDR or in wider colors, as Chrome's are, and that names the matrix and range
       // the picture has as the ass filter gets it, or, for a filter that
       // converts every color as BT.601 does, gives it the colors that come
       // out as the video's own; captions.ass keeps its own.
-      const level = ffmpeg.hdrLevel(video);
+      const kind = ffmpeg.kindOfColors(video);
       const draw = ffmpeg.assColors(color, await ffmpeg.libassFollows(bins, run.work, caps));
       let burnAss = path.join(run.work, "captions.ass");
-      if (level < 1 || draw.header !== color.header || draw.tint) {
+      if (kind || draw.header !== color.header || draw.tint) {
         burnAss = path.join(run.work, "burn.ass");
-        writeFileIn(burnAss, assFile(scales, { level, matrix: draw.header, tint: draw.tint }));
+        writeFileIn(burnAss, assFile(scales, { stored: kind ? (hex) => hexStored(kind, hex) : null, matrix: draw.header, tint: draw.tint }));
       }
       const made = await ffmpeg.burn({ bins, caps, video, output: out, ass: burnAss, assMatrix: draw.matrix, assFull: draw.full, fontsDir: fonts.dir, fill, onProgress: progress });
       // A lit color such a filter cannot give as the video's matrix codes it
       // comes out as the nearest it can draw.
-      const reach = draw.tint && level >= 1 && style !== "line" ? ffmpeg.as601(look.highlight, color.matrix).shown : "";
+      const reach = draw.tint && !kind && style !== "line" ? ffmpeg.as601(look.highlight, color.matrix).shown : "";
       if (reach && rgbOf(reach).some((c, i) => Math.abs(c - rgbOf(look.highlight)[i]) > 3)) notes.push(`This ffmpeg's ass filter converts every color as BT.601 does, so libass cannot draw ${look.highlight} as the video's ${MATRICES[color.matrix]} holds it: the lit word shows as ${reach}, the nearest it can draw. Leave out --libass to have Chrome draw it.`);
       notes.push(...made.notes);
       sound = made.tracks;
