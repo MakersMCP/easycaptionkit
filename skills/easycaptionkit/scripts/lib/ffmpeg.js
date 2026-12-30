@@ -617,6 +617,7 @@ async function packetsOf(v, bins) {
   const times = numbers();
   let count = 0;
   let last = null;
+  let own = 0;
   const ends = new Map();
   const lines = byLine((line) => {
     const [stream, pts, dts, dur, flags] = line.split(",");
@@ -631,6 +632,7 @@ async function packetsOf(v, bins) {
     if (i !== v.index) ends.set(i, Math.max(ends.get(i), t + (length > 0 ? length : 0)));
     else {
       times.push(t);
+      own = length;
       if (!last || t >= last.pts) last = { pts: t, dur: length };
     }
   });
@@ -639,6 +641,14 @@ async function packetsOf(v, bins) {
   lines.end();
   stillGiven();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
+  // An MP4 or a MOV says of a packet how long it is until the next one is
+  // decoded. That is how long its picture is shown only where they are stored
+  // in the order they are shown in: of a recording that ffmpeg left the
+  // repeated frames out of, the last picture can be followed by one shown
+  // before it, and seconds stand beside it that are no time of its own. The
+  // file's last packet alone has its own length there, and the last picture
+  // stands no longer.
+  if (last && v.format === "mov" && own > 0 && last.dur > own) last.dur = own;
   return { video: { times: times.done(), count, last }, ends, broken: /^\[[^\]\n]*matroska,webm @ [^\]\n]+\] /m.test(result.own) };
 }
 

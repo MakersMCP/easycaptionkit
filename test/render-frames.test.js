@@ -288,6 +288,20 @@ test("a recording that ends with its last screen, by a length that ends where th
   }
 });
 
+test("a recording whose last picture is stored ahead of one shown before it ends with it", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  // As ffmpeg writes one it left the repeated pictures out of: the last comes at 11.96 s,
+  // and beside it stand the 2.8 s until the next one stored is decoded. ffmpeg 4.4 takes
+  // 0.4 s for any of them.
+  const late = out("last-ahead.mp4");
+  const mode = /^-fps_mode/m.test(spawnSync("ffmpeg", ["-hide_banner", "-h", "full"], { encoding: "utf8", maxBuffer: 1 << 26 }).stdout) ? "-fps_mode" : "-vsync";
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x180:r=25:d=12", "-vf", "select='eq(n,0)+eq(n,20)+eq(n,50)+eq(n,120)+eq(n,299)'", mode, "vfr", "-c:v", "libx264", "-bf", "1", "-x264-params", "b-adapt=0", "-pix_fmt", "yuv420p", late]);
+  const words = h.write("last-ahead.json", { words: h.evenWords("The order goes out.", { start: 0.3 }) });
+  const c = caption([late, "--words", words, "--libass", "--style", "line", "--out", out("last-ahead-out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.ok(c.video.duration > 11.999 && c.video.duration < 12.38, `${c.video.duration} s`);
+  assert.equal(c.output.frames, Math.round(c.video.duration * c.output.fps));
+});
+
 test("a silent recording is as long as the length a web app wrote into it, its last screen standing to the end with a caption over it or not, and one that breaks off ends with its frames", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   const env = { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } };
