@@ -714,6 +714,51 @@ test("a sound track that holds nothing, as where no sound came to a recorder, is
   assert.ok(heard.notes.includes("The sound (pcm_s16le) was made AAC at 128k, at the same rate, since MP4 players do not take pcm_s16le."), heard.notes.join(" | "));
 });
 
+test("a sound track ffmpeg has no decoder for, as the spatial one an iPhone writes beside the stereo one, is left out of captioned.mp4 and told of, and the others are kept", { skip }, () => {
+  const words = h.write("unread.json", { words: h.evenWords("filmed on a phone", { start: 0.2, each: 0.3, gap: 0.05 }) });
+  const made = out("three-sounds.mov");
+  const tones = [440, 220, 330].flatMap((f) => ["-f", "lavfi", "-i", `sine=f=${f}:d=2:sample_rate=48000`]);
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x640:r=30:d=2", ...tones, "-map", "0", "-map", "1", "-map", "2", "-map", "3", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-c:a", "aac", made]);
+  // The same file with some of its tracks in another form by its index, which stands behind the sound.
+  const saying = (name, forms) => {
+    const bytes = fs.readFileSync(made);
+    const all = (word) => {
+      const at = [];
+      for (let i = bytes.indexOf(word, bytes.lastIndexOf("moov")); i >= 0; i = bytes.indexOf(word, i + 4)) at.push(i);
+      return at;
+    };
+    const entries = all("stsd");
+    const sounds = entries.filter((at) => bytes.toString("latin1", at + 16, at + 20) === "mp4a");
+    assert.equal(sounds.length, 3);
+    for (const [n, form] of forms) {
+      const end = entries.find((at) => at > sounds[n]) || bytes.length;
+      for (const [word, put] of [["mp4a", form], ["esds", "zqzq"]]) for (const at of all(word)) if (at > sounds[n] && at < end) bytes.write(put, at, "latin1");
+    }
+    const file = out(name);
+    fs.writeFileSync(file, bytes);
+    return file;
+  };
+  const kept = { codec: "aac", channels: 1, rate: 48000, copied: true };
+  // The one of an iPhone, which ffmpeg up to 8 has no name for.
+  const phone = caption([saying("phone.mov", [[1, "apac"]]), "--words", words, "--style", "line", "--out", out("phone")]);
+  assert.deepEqual(phone.output.audio, [kept, kept]);
+  assert.ok(phone.notes.includes("Sound track 2 of the video (apac) is not in captioned.mp4, as this ffmpeg has no decoder for it. An iPhone writes its spatial sound so, beside the same sound in stereo, which captioned.mp4 has."), phone.notes.join(" | "));
+  // One that every ffmpeg names and none decodes, MPEG-H.
+  const first = out("first-alone.mov");
+  h.ffmpeg(["-i", made, "-map", "0:v", "-map", "0:a:0", "-c", "copy", first]);
+  const named = caption([saying("named.mov", [[1, "mhm1"], [2, "mhm1"]]), "--words", words, "--style", "line", "--out", out("named")]);
+  assert.deepEqual(named.output.audio, [kept]);
+  assert.ok(named.notes.includes("Sound tracks 2 and 3 of the video (mhm1) are not in captioned.mp4, as this ffmpeg has no decoder for them."), named.notes.join(" | "));
+  assert.equal(h.audioMd5(path.join(out("named"), "captioned.mp4")), h.audioMd5(first));
+  // One it does decode, whose sound begins behind more of the picture than ffprobe reads, is no such track.
+  const late = out("late.mkv");
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=640x640:r=30:d=4,noise=alls=80:allf=t:all_seed=5", "-f", "lavfi", "-i", "sine=r=48000:d=4", "-itsoffset", "3", "-f", "lavfi", "-i", "sine=f=880:r=48000:d=1", "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "8", "-pix_fmt", "yuv420p", "-c:a:0", "aac", "-c:a:1", "wavpack", late]);
+  assert.ok(h.probe(late).streams.filter((s) => s.codec_type === "audio" && !s.sample_fmt).length === 1, "ffprobe says how the late track's samples come");
+  const slow = caption([late, "--words", words, "--style", "line", "--out", out("late")]);
+  assert.deepEqual(slow.output.audio, [kept, { ...kept, copied: false, from: "wavpack" }]);
+  assert.ok(!slow.notes.some((note) => /decoder/.test(note)), slow.notes.join(" | "));
+});
+
 test("the captioned video keeps each sound track's language and the chapters, leaves out the file's own tags, its cover picture, its other tracks and the files attached to it, and says so", { skip }, () => {
   const folder = out("tagged");
   fs.mkdirSync(folder, { recursive: true });

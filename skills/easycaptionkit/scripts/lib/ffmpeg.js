@@ -339,6 +339,20 @@ function tagSeconds(tags) {
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
 }
 
+// Whether this ffmpeg decodes a sound track of a file. ffprobe says in which form its
+// samples come where it does. It says none of a track in a form that has no decoder, as
+// an iPhone writes its spatial sound beside the same sound in stereo, which ffmpeg 9
+// names all the same, and none of one whose sound begins far into the file, as DTS or
+// WavPack can. ffmpeg ends at once at the first, and reads the second.
+async function decodes(bins, input, s) {
+  if (/^(?:none|unknown)?$/.test(s.codec_name || "")) return false;
+  if (!/^(?:unknown)?$/.test(s.sample_fmt || "") || !(Number(s.channels) > 0)) return true;
+  const tried = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "error", ...opening(input), "-map", `0:${s.index}`, "-frames:a", "1", "-f", "null", "-"]).catch(() => null);
+  return !tried || !/\bno decoder found for: |^Decoder \(codec \S+\) not found for /m.test(tried.own);
+}
+// Such a track's form by the four letters the file has for it, else ffmpeg's name of it.
+const formOf = (s) => (/^[\w-]{4}$/.test(s.codec_tag_string || "") ? s.codec_tag_string : /^(?:none|unknown)?$/.test(s.codec_name || "") ? "" : s.codec_name);
+
 // The first video stream as it is shown: turned upright when the file says
 // it is rotated, and with square pixels. Its frame rate, the length the
 // file states (0 where it states none), color and sound. Its kind is told by
@@ -400,9 +414,14 @@ async function probe(file, bins, kind = null) {
   const streamStart = Number(video.start_time);
   const stated = own > 0 ? (Number.isFinite(streamStart) ? streamStart : fileStart) + own - fileStart : Number(info.format && info.format.duration) || 0;
   const duration = stated > 0 ? stated : 0;
-  const audio = streams
-    .filter((s) => s.codec_type === "audio")
+  // A sound track this ffmpeg has no decoder for is left out beside one it has:
+  // it can only be copied, and MP4 players do not take it.
+  const sounds = streams.filter((s) => s.codec_type === "audio");
+  const read = [];
+  for (const s of sounds) if (await decodes(bins, { file: whole, format, skip }, s)) read.push(s);
+  const audio = (read.length ? read : sounds)
     .map((s) => ({ index: s.index, codec: s.codec_name || "", channels: Number(s.channels) || 0, rate: Number(s.sample_rate) || 0, layout: s.channel_layout || "" }));
+  const unread = read.length ? sounds.flatMap((s, n) => (read.includes(s) ? [] : [{ track: n + 1, form: formOf(s) }])) : [];
   const tb = /^(\d+)\/(\d+)$/.exec(video.time_base || "");
   const chapters = Array.isArray(info.chapters) ? info.chapters.length : 0;
   return {
@@ -465,6 +484,7 @@ async function probe(file, bins, kind = null) {
       subtitles: streams.filter((st) => st.codec_type === "subtitle").length,
       data: streams.filter((st) => st.codec_type === "data" && !(chapters && st.codec_tag_string === "text")).length,
       attachments: streams.filter((st) => st.codec_type === "attachment").length,
+      sounds: unread,
     },
   };
 }

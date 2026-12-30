@@ -1413,6 +1413,7 @@ async function captionVideo(videoFile, options) {
   if (!video.audio.length) notes.push("The video has no sound.");
   const color = ffmpeg.colorOf(video, caps.colorNames);
   if (color.kept) notes.push(`The video's color matrix is ${MATRICES[color.kept] || color.kept}, which ffmpeg converts no colors into, so captioned.mp4 keeps it, and the captions' colors are coded in ${MATRICES[color.matrix]}: a player that follows the video's matrix shows the captions in other colors.`);
+  notes.push(...unreadSound(video));
   const lost = leftOut(video);
   if (lost) notes.push(lost);
   const timeline = timelineBeside(videoFile);
@@ -1683,6 +1684,16 @@ function leftOut(v) {
   if (!parts.length) return "";
   const kept = ["the picture", ...(v.audio.length ? [v.audio.length === 1 ? "the sound with its language" : "each sound track with its language"] : []), ...(v.chapters ? ["the chapters"] : [])];
   return `captioned.mp4 keeps ${list(kept)}, and leaves out ${list(parts)}.`;
+}
+
+// What is said of the sound tracks this ffmpeg has no decoder for, beside others
+// that captioned.mp4 has.
+function unreadSound(v) {
+  const tracks = (v.left && v.left.sounds) || [];
+  if (!tracks.length) return [];
+  const one = tracks.length === 1;
+  const forms = [...new Set(tracks.map(({ form }) => form).filter(Boolean))];
+  return [`Sound ${one ? "track" : "tracks"} ${list(tracks.map(({ track }) => track))} of the video${forms.length ? ` (${list(forms)})` : ""} ${one ? "is" : "are"} not in captioned.mp4, as this ffmpeg has no decoder for ${one ? "it" : "them"}.${forms.includes("apac") ? " An iPhone writes its spatial sound so, beside the same sound in stereo, which captioned.mp4 has." : ""}`];
 }
 
 // A description of the result, each of its sound tracks with how it was
