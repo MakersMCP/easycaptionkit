@@ -392,8 +392,11 @@ async function probe(file, bins, kind = null) {
   rotation = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
   const sar = ratio(video.sample_aspect_ratio);
   const square = !(sar > 0) || Math.abs(sar - 1) < 0.01;
-  let width = Number(video.width);
-  let height = Number(video.height);
+  // What a file hides at the edges of its picture, as an iPhone's Live Photo does,
+  // ffmpeg cuts off by itself from 7.1 on, and its ffprobe names it from then on.
+  const hidden = (video.side_data_list || []).find((side) => side.side_data_type === "Frame Cropping") || {};
+  let width = Number(video.width) - (Number(hidden.crop_left) || 0) - (Number(hidden.crop_right) || 0);
+  let height = Number(video.height) - (Number(hidden.crop_top) || 0) - (Number(hidden.crop_bottom) || 0);
   if (!square) width = Math.round(width * sar);
   if (rotation === 90 || rotation === 270) [width, height] = [height, width];
   const avg = ratio(video.avg_frame_rate);
@@ -1526,9 +1529,10 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
 // so the run names both files by their whole paths: the captioned video
 // in the work folder and the frame there. `retag` gives setparams the tags
 // the scaler converts with, as burn does, `wide` the kind of colors it turns
-// into ordinary ones, and `untag`, last, the tags the picture written leaves out.
+// into ordinary ones, by a filter that takes even sides alone, and `untag`, last, the
+// tags the picture written leaves out.
 async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "", wide = null } = {}) {
-  const size = [...(width ? [`${width}:-2:flags=lanczos`] : []), ...(wide ? ["out_color_matrix=bt709:out_range=tv"] : [])].join(":");
+  const size = [...(width ? [`${wide ? width - (width % 2) : width}:-2:flags=lanczos`] : []), ...(wide ? ["out_color_matrix=bt709:out_range=tv"] : [])].join(":");
   const steps = [...(retag ? [`setparams=${retag}`] : []), ...(size ? [`scale=${size}`] : []), ...(wide ? [toBt709(wide)] : []), ...(untag ? [`setparams=${untag}`] : [])];
   const scale = steps.length ? ["-vf", steps.join(",")] : [];
   const result = await runToFile(bins.ffmpeg, ["-ss", Math.max(0, t).toFixed(3), ...opening({ file, ...OWN }), "-frames:v", "1", ...scale, "-q:v", "3", "-update", "1", output], { quiet: 60_000 });

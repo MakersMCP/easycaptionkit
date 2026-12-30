@@ -65,6 +65,49 @@ test("odd videos: rotated, odd sized, with wide pixels, at 29.97 fps, with a var
   }
 });
 
+// The part of its picture an MP4 or a MOV means to be shown stands in a box of the
+// picture's description. The index stands last, so no place in it moves.
+function showsPart(file, width, height) {
+  const bytes = fs.readFileSync(file);
+  const box = Buffer.alloc(40);
+  box.writeUInt32BE(40, 0);
+  box.write("clap", 4, "latin1");
+  [width, 1, height, 1, 0, 1, 0, 1].forEach((n, i) => box.writeInt32BE(n, 8 + 4 * i));
+  const inside = [];
+  let [from, to] = [0, bytes.length];
+  for (const name of ["moov", "trak", "mdia", "minf", "stbl", "stsd", "avc1"]) {
+    let at = from;
+    while (at < to && bytes.toString("latin1", at + 4, at + 8) !== name) at += bytes.readUInt32BE(at);
+    assert.ok(at < to, `${name} is in the file`);
+    inside.push(at);
+    [from, to] = [at + (name === "stsd" ? 16 : 8), at + bytes.readUInt32BE(at)];
+  }
+  for (const at of inside) bytes.writeUInt32BE(bytes.readUInt32BE(at) + box.length, at);
+  fs.writeFileSync(file, Buffer.concat([bytes.subarray(0, to), box, bytes.subarray(to)]));
+}
+
+test("a video that hides the edges of its picture, as an iPhone's Live Photo does, is captioned by what it shows", { skip }, () => {
+  const words = h.write("hidden.json", { words: [{ word: "Hidden", start: 0.1, end: 0.5 }, { word: "edges", start: 0.5, end: 0.9 }] });
+  const gray = (name, width, height) => {
+    const file = path.join(h.dir, name);
+    h.ffmpeg(["-f", "lavfi", "-i", `color=c=0x808080:s=${width}x${height}:r=25:d=1`, "-c:v", "libx264", "-pix_fmt", "yuv420p", file]);
+    return file;
+  };
+  const live = gray("live.mov", 720, 960);
+  showsPart(live, 600, 800);
+  for (const more of [[], ["--libass"]]) {
+    const folder = out(`hidden${more.join("")}`);
+    const c = caption([live, "--words", words, ...more, "--out", folder]);
+    // An ffmpeg from 7.1 on shows the part, one before it all of the picture.
+    const { width, height } = h.probe(path.join(folder, "captioned.mp4")).streams[0];
+    assert.ok(["600x800", "720x960"].includes(`${width}x${height}`), `${width}x${height}`);
+    assert.deepEqual([c.output.width, c.output.height], [width, height]);
+    const plain = out(`as-shown${more.join("")}`);
+    caption([gray("as-shown.mov", width, height), "--words", words, ...more, "--out", plain]);
+    assert.deepEqual(inkAt(path.join(folder, "captioned.mp4"), 0.3, width, height), inkAt(path.join(plain, "captioned.mp4"), 0.3, width, height), "the caption stands where it does on a video of that size");
+  }
+});
+
 test("an HLG video stays HDR, with the captions' white at the reference white for graphics, drawn by Chrome or by libass", { skip }, () => {
   const hlg = out("hlg.mp4");
   h.ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-vf", "format=yuv420p10le,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest", hlg]);

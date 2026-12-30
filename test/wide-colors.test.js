@@ -144,3 +144,30 @@ test("sheet.png shows a video in Display P3 in the colors it has, and its captio
     assert.ok(has([255, 90, 31]) > 40, `${extra.join("") || "Chrome"}: ${has([255, 90, 31])} pixels of the spoken word's orange`);
   }
 });
+
+test("a video in Display P3 whose sides are odd is captioned, with its pictures", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!hasChrome && !hasLibass && "needs Chrome or an ffmpeg with libass") }, () => {
+  const file = out("p3-odd.mp4");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x3478f6:s=361x641:r=25:d=1,format=yuv444p", "-vf", "setparams=color_primaries=smpte432:color_trc=iec61966-2-1:colorspace=bt709:range=tv", "-c:v", "libx264", "-preset", "ultrafast", "-color_primaries", "smpte432", "-color_trc", "iec61966-2-1", "-colorspace", "bt709", "-color_range", "tv", file]);
+  const words = h.write("odd-words.json", { words: [{ word: "Odd", start: 0.1, end: 0.8 }] });
+  for (const extra of [...(hasChrome ? [[]] : []), ...(hasLibass ? [["--libass"]] : [])]) {
+    const folder = out(`p3-odd${extra.join("")}`);
+    caption([file, "--words", words, "--out", folder, ...extra]);
+    const { width, height } = h.probe(path.join(folder, "captioned.mp4")).streams[0];
+    assert.deepEqual([width, height], [360, 640]);
+    for (const picture of ["sheet.png", "safe-zones.png"]) assert.ok(fs.statSync(path.join(folder, picture)).size > 0, picture);
+  }
+});
+
+test("a color libass cannot draw on a video is named, on one in wider colors too, and none it can", { skip: (!h.hasFfmpeg && "needs ffmpeg") || (!hasLibass && "needs an ffmpeg with libass") }, async () => {
+  const words = h.write("reach-words.json", { words: [{ word: "It", start: 0.1, end: 0.4 }, { word: "TILT", start: 0.4, end: 1.3 }] });
+  const kinds = { "Display P3, as the iOS Simulator records": "p3", "BT.2020 without HDR": "bt2020", "HLG, as an iPhone films": "hlg", "BT.709": "" };
+  const runs = Object.entries(kinds).map(([name, kind]) => ({ name, kind, folder: out(`reach-${kind || "bt709"}`) }));
+  await Promise.all(runs.map((r) => captioned([videoOf(r.name, KINDS[r.name].tags), "--words", words, "--highlight", "#00ff00", "--size", "14", "--libass", "--out", r.folder])));
+  for (const { name, kind, folder } of runs) {
+    const seen = seenIn(["-ss", "1", "-i", path.join(folder, "captioned.mp4")], /2020/.test(KINDS[name].tags[2]) ? "bt2020" : "bt709").color;
+    const want = kind ? asStored(kind, [0, 1, 0]).map((v) => 255 * v) : [0, 255, 0];
+    const off = Math.max(...seen.map((n, i) => Math.abs(n - want[i])));
+    const { notes } = JSON.parse(fs.readFileSync(path.join(folder, "captions.json"), "utf8"));
+    assert.equal(notes.some((note) => /libass cannot draw #00ff00 .* nearest it can draw/.test(note)), off > 5, `${name}: ${seen}, not ${want}: ${notes.join(" | ")}`);
+  }
+});

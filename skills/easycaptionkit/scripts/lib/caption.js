@@ -1490,8 +1490,9 @@ async function captionVideo(videoFile, options) {
       const made = await ffmpeg.burn({ bins, caps, video, output: out, ass: burnAss, assMatrix: draw.matrix, assFull: draw.full, fontsDir: fonts.dir, fill, onProgress: progress });
       // A lit color such a filter cannot give as the video's matrix codes it
       // comes out as the nearest it can draw.
-      const reach = draw.tint && !kind && style !== "line" ? ffmpeg.as601(look.highlight, color.matrix).shown : "";
-      if (reach && rgbOf(reach).some((c, i) => Math.abs(c - rgbOf(look.highlight)[i]) > 3)) notes.push(`This ffmpeg's ass filter converts every color as BT.601 does, so libass cannot draw ${look.highlight} as the video's ${MATRICES[color.matrix]} holds it: the lit word shows as ${reach}, the nearest it can draw. Leave out --libass to have Chrome draw it.`);
+      const own = kind ? hexStored(kind, look.highlight) : look.highlight;
+      const reach = draw.tint && style !== "line" ? ffmpeg.as601(own, color.matrix).shown : "";
+      if (reach && rgbOf(reach).some((c, i) => Math.abs(c - rgbOf(own)[i]) > 3)) notes.push(`This ffmpeg's ass filter converts every color as BT.601 does, so libass cannot draw ${look.highlight} as the video's ${MATRICES[color.matrix]} holds it: the lit word shows ${kind ? "the" : `as ${reach}, the`} nearest it can draw. Leave out --libass to have Chrome draw it.`);
       notes.push(...made.notes);
       sound = made.tracks;
       frameTags = made.frameTags;

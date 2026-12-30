@@ -54,13 +54,17 @@ function inkAt(file, t, width, height) {
   const px = run.stdout;
   let left = width;
   let right = -1;
+  let top = -1;
+  let bottom = -1;
   for (let i = 0; i + 2 < px.length; i += 3) {
     if (Math.abs(px[i] - 128) + Math.abs(px[i + 1] - 128) + Math.abs(px[i + 2] - 128) < 40) continue;
     const x = (i / 3) % width;
     left = Math.min(left, x);
     right = Math.max(right, x);
+    bottom = Math.floor(i / 3 / width);
+    if (top < 0) top = bottom;
   }
-  return { left, right };
+  return { left, right, top, bottom };
 }
 
 // The types of a PNG's chunks, in order.
