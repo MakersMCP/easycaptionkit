@@ -1265,7 +1265,8 @@ function forAac(a, i) {
   return [`-filter:a:${i}`, [placed(a), a.channels === 1 ? "pan=mono|c0=c0" : `aformat=channel_layouts=${to}`].filter(Boolean).join(",")];
 }
 
-// Each sound stream kept as it is when MP4 players take it (AAC, MP3),
+// Each sound stream kept as it is where it is AAC, as Apple's players find no
+// sound in an MP4 whose sound is an MP3,
 // else made AAC at the same rate: { args, notes, tracks, inputs, graph }, with how each
 // track was written, in the order they are, as { copied, from }, from the
 // codec it had. Several that a player gives together are one, first, made by
@@ -1299,7 +1300,7 @@ function audioArgs(v, caps, first = 1) {
   for (const a of one ? v.audio.filter((a) => !one.tracks.includes(a)) : v.audio) {
     const i = tracks.length;
     args.push("-map", `0:${a.index}`);
-    if (["aac", "mp3"].includes(a.codec)) {
+    if (a.codec === "aac") {
       // A copy passes over every packet until the first one marked as a key
       // one, and some files mark none of their sound.
       args.push(`-c:a:${i}`, "copy", `-copyinkf:a:${i}`);
@@ -1309,7 +1310,7 @@ function audioArgs(v, caps, first = 1) {
       const wide = wideOf(a);
       const bitrate = wide > 2 ? "384k" : wide === 1 ? "128k" : "192k";
       args.push(...forAac(a, i), `-c:a:${i}`, "aac", `-aac_coder:a:${i}`, "twoloop", `-b:a:${i}`, bitrate);
-      notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since MP4 players do not take ${a.codec}.`);
+      notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since ${a.codec === "mp3" ? "QuickTime Player and an iPhone play no mp3 in an MP4" : `MP4 players do not take ${a.codec}`}.`);
       tracks.push({ copied: false, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     }
   }

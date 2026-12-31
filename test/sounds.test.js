@@ -506,6 +506,23 @@ test("a sound that is made AAC is written by the coder ffmpeg took before 9.1, w
   assert.ok(level(file, VOICE, { track: 1 }) > 0.01);
 });
 
+test("a sound in MP3 becomes AAC, as Apple's players find none in an MP4 that holds one", { skip }, () => {
+  const video = path.join(dir, "layer3.mkv");
+  ffmpeg(["-i", film("layer3.mp4"), "-map", "0:v", "-map", "0:a:1", "-c:v", "copy", "-c:a", "libmp3lame", "-b:a", "128k", video]);
+  const other = path.join(dir, "layer3-of-two.mkv");
+  ffmpeg(["-i", film("layer3.mp4"), "-map", "0:v", "-map", "0:a:0", "-map", "0:a:1", "-c:v", "copy", "-c:a:0", "copy", "-c:a:1", "libmp3lame", "-b:a:1", "128k", other]);
+  const { file, sounds, report, notes } = run(video);
+  assert.deepEqual(sounds.map((s) => s.codec_name), ["aac"]);
+  assert.deepEqual(report.output.audio, [{ codec: "aac", channels: 1, rate: 44100, copied: false, from: "mp3" }]);
+  assert.deepEqual(notes, ["The sound (mp3) was made AAC at 128k, at the same rate, since QuickTime Player and an iPhone play no mp3 in an MP4."]);
+  near(db(level(file, VOICE)), db(level(video, VOICE)), 0.3, "the voice");
+  near(begin(file, VOICE), begin(video, VOICE), 0.011, "its begin");
+  // Beside another it stays a track of its own, as in the video, and the other is copied.
+  const two = run(other);
+  assert.deepEqual(two.sounds.map((s) => s.codec_name), ["aac", "aac"]);
+  assert.deepEqual(two.report.output.audio.map((a) => a.copied), [true, false]);
+});
+
 test("a video with one sound track is read by the commands it was read by before, and nothing is said of tracks", { skip }, async () => {
   const { audioArgs, readVideo } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const video = film("only.mp4", { sounds: [VOICE] });
