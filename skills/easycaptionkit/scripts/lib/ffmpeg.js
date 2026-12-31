@@ -15,7 +15,7 @@ const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 const { kindOf, isHdr, toBt709 } = require("./hdr");
 const { storedTable, storedName, toStored } = require("./videocolor");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, onTwoSides, HELD, Clock, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const { exe } = programs;
 
@@ -678,14 +678,14 @@ function oneSound(v, { tracks, seconds }, first) {
   return { inputs: apart ? tracks.flatMap(() => opening(v)) : [], from, graph };
 }
 
-// How loud each of several sound tracks is, in LUFS, null for one in which nothing is
-// heard, and the true peak of them as one, in dBTP, over their first `seconds`:
+// How loud each of several sound tracks is in the video, in LUFS, null for one in which
+// nothing is heard, and the true peak of them as one, in dBTP, over their first `seconds`:
 // { levels, peak }, from one pass over the file.
 async function loudnessOf(v, tracks, seconds, bins) {
   const { inputs, from, graph } = oneSound(v, { tracks, seconds }, 0);
   const meters = [
     `${graph};[one]ebur128=framelog=verbose:peak=true[sum]`,
-    ...tracks.map((a, n) => `[${from[n]}:${a.index}]atrim=end=${seconds.toFixed(6)},${onTwoSides(a)},${TO_METER},ebur128=framelog=verbose[m${n}]`),
+    ...tracks.map((a, n) => `[${from[n]}:${a.index}]atrim=end=${seconds.toFixed(6)},${onTwoSides({ ...a, side: null })},${TO_METER},ebur128=framelog=verbose[m${n}]`),
   ].join(";");
   const maps = ["sum", ...tracks.map((_, n) => `m${n}`)].flatMap((name) => ["-map", `[${name}]`]);
   stillGiven();
@@ -794,6 +794,7 @@ async function packetsOf(v, bins) {
   let before = false;
   const ends = new Map();
   const spans = new Map();
+  const clocks = new Map(v.audio.map(({ index, codec, rate }) => [index, new Clock({ codec, rate })]));
   const lines = byLine((line) => {
     const [stream, pts, dts, dur, flags] = line.split(",");
     if (!/^\d+$/.test(stream || "")) return;
@@ -808,6 +809,7 @@ async function packetsOf(v, bins) {
     if (!Number.isFinite(t)) return;
     if (i !== v.index) {
       ends.set(i, Math.max(ends.get(i), t + (length > 0 ? length : 0)));
+      if (clocks.has(i)) clocks.get(i).take(t, length);
       const { begin = t, at = t, pause = 0 } = spans.get(i) || {};
       spans.set(i, { begin, at: t, pause: Math.max(pause, t - at) });
     } else {
@@ -822,6 +824,9 @@ async function packetsOf(v, bins) {
   lines.end();
   stillGiven();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
+  // How a sound track that lacks some of itself is kept beside the picture where it is
+  // made anew.
+  for (const a of v.audio) a.fill = clocks.get(a.index).fill();
   // What stands beside a packet of an MP4 or a MOV is not always how long its
   // picture is shown.
   if (last && v.format === "mov") last.dur = lastStands({ at: last.pts, own: last.dur, tail, before }, indexSays(statedEnd, v)) || last.dur;
@@ -1261,7 +1266,9 @@ function audioArgs(v, caps, first = 1) {
   if (one) {
     if (!caps.aac) throw new Error("The video's sound tracks play together, and this ffmpeg has no AAC encoder to write them as one. Give the number of one of them, as --sound-tracks 1");
     const { inputs, graph } = oneSound(v, one, first);
-    made = { inputs, graph: `;${graph};[one]volume=${one.gain.toFixed(2)}dB[sound]` };
+    // The two sides of a track added can go over full scale too, for a moment.
+    const held = one.tracks.length === 1 && one.tracks[0].side !== "against" ? `,${HELD}` : "";
+    made = { inputs, graph: `;${graph};[one]volume=${one.gain.toFixed(2)}dB${held}[sound]` };
     args.push("-map", "[sound]", "-c:a:0", "aac", "-aac_coder:a:0", "twoloop", "-b:a:0", "256k", "-disposition:a:0", "default");
     // Their language, where they all state the same: three letters and no more.
     const [language] = one.tracks.map((a) => a.language);

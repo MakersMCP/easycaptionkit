@@ -117,7 +117,7 @@ test("a voice on one side alone is on both in captioned.mp4, as loud as it was, 
   for (const [name, left, right, wanted, codec, from] of [
     ["left.mp4", voice, "0", `The sound is on the left side alone, ${single}`],
     ["right.mov", "0.0003*(2*random(0)-1)", voice, `The sound is on the right side alone, ${single}`, ["-c:a", "pcm_s16le"], "pcm_s16le"],
-    ["against.mkv", voice, `-${voice}`, "The two sides of the sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker nothing of it is heard. captioned.mp4 has it on both."],
+    ["against.mkv", voice, `-${voice}`, "The two sides of the sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker little or nothing of it is heard. captioned.mp4 has it on both."],
   ]) {
     const { file, report, sounds } = run(sides(name, left, right, codec));
     assert.deepEqual(report.notes.filter((note) => /side/.test(note)), [wanted]);
@@ -130,6 +130,12 @@ test("a voice on one side alone is on both in captioned.mp4, as loud as it was, 
     assert.ok(apart < 0.003, `${name}: the sides differ by ${apart}`);
     near(begin(file, VOICE), 0.01, 0.02, "it begins where it did");
   }
+  // A beep of the computer's on both sides, for a moment, is not cut off at full scale.
+  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.015)";
+  const loud = heard(run(sides("beep.mp4", `0.5*sin(2*PI*1000*t)+${beep}`, beep)).file);
+  const top = (from, to) => loud.subarray(2 * Math.round(48000 * from), 2 * Math.round(48000 * to)).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
+  assert.ok(top(1.9, 2.1) > 0.7 && top(1.9, 2.1) < 0.95, `the beep reaches ${top(1.9, 2.1)}`);
+  near(top(3, 3.5), 0.5, 0.03, "the voice after it");
   // One with a quieter side is copied, as any other.
   const quieter = sides("quieter.mp4", voice, `0.2*${voice}`);
   const { file, report } = run(quieter);
@@ -144,9 +150,32 @@ test("of two sound tracks the one on one side alone is on both, beside the other
   both(made);
   assert.equal(sounds.length, 1);
   const said = report.notes.filter((note) => /sound track/i.test(note));
-  // A tone of 0.25 on both sides: -12 LUFS a side, 3 more for the two.
-  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(said[0])[1]) + 12) < 1.2, said[0]);
+  // As loud as the video has it, a tone of 0.25 on one side: 3 LUFS less than on both.
+  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(said[0])[1]) + 15) < 1.2, said[0]);
   assert.equal(said[1], "Sound track 2 is on the right side alone, as a microphone on one input of an audio interface is recorded. captioned.mp4 has it on both.");
+});
+
+test("a sound track that lacks a few packets stays beside the picture where it is made one with another", { skip }, () => {
+  // A tone for a second, then some hundredths of nothing, not even silence, then a voice half a second on.
+  const part = (name, sound) => {
+    ffmpeg(["-f", "lavfi", "-i", `aevalsrc=${sound}`, "-c:a", "aac", "-b:a", "128k", path.join(dir, name)]);
+    return `file '${path.join(dir, name)}'`;
+  };
+  const list = path.join(dir, "hole.txt");
+  fs.writeFileSync(list, [part("hole-a.m4a", "0.2*sin(2*PI*300*t):s=48000:d=1"), "duration 1.08", part("hole-b.m4a", "0.25*sin(2*PI*1000*t)*gte(t\\,0.5):s=48000:d=2.5")].join("\n"));
+  const file = path.join(dir, "hole.mp4");
+  ffmpeg(["-i", film("hole-first.mp4"), "-f", "concat", "-safe", "0", "-i", list, "-map", "0:v", "-map", "0:a:0", "-map", "1:a", "-c", "copy", file]);
+  // Where the voice is by the times of its packets, and where ffmpeg has it that lets a
+  // tenth of a second go.
+  const [held, loose] = [":min_hard_comp=0.001", ""].map((most, n) => {
+    const wav = path.join(dir, `hole-${n}.wav`);
+    ffmpeg(["-i", file, "-map", "0:a:1", "-af", `aresample=48000:async=1:first_pts=0${most}`, wav]);
+    return begin(wav, VOICE);
+  });
+  assert.ok(held - loose > 0.035, `${held}, ${loose}`);
+  const { file: made, sounds } = run(file, { "sound-tracks": "1,2" });
+  assert.equal(sounds.length, 1);
+  near(begin(made, VOICE), held, 0.011, "the voice begins where it did");
 });
 
 test("a track whose times jump, as in a damaged file, is heard as far as the picture goes, and captioned.mp4 is no longer than that", { skip }, () => {

@@ -1672,15 +1672,16 @@ function onNoFrame(cues, times, step) {
   return times.length ? cues.filter((cue) => first(cue.end) <= first(cue.start)).map((cue) => cue.n) : [];
 }
 
-// What a run says of the sound of the video given: which of several tracks
-// captioned.mp4 has, whether as the run was asked or as a player plays them, how
-// loud each of those played together is, which of them jumps hours on and is not
-// heard to its end, and which hold nothing, which nobody is sent to.
-// The notes on its sound tracks that are on one side alone, or whose sides take each other away.
+// The notes on the video's sound tracks that are on one side alone, or whose sides take
+// each other away.
 function sidesNotes({ one, every = [] }) {
   return (one ? one.tracks : []).filter(({ side }) => side).map(({ side, track }) => sideWords(side, every.length > 1 ? `sound track ${track}` : "the sound", "captioned.mp4 has it on both."));
 }
 
+// What a run says of the sound of the video given: which of several tracks
+// captioned.mp4 has, whether as the run was asked or as a player plays them, how
+// loud each of those played together is, which of them jumps hours on and is not
+// heard to its end, and which hold nothing, which nobody is sent to.
 function tracksNotes(v) {
   const { there = v.audio, every = there, played = there, asked, levels, one, late } = v;
   const all = every.length;
