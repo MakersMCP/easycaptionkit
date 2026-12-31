@@ -100,12 +100,13 @@ file, also one whose name starts with a dash.
 
 The captions are drawn by Chrome (or ffmpeg's libass with --libass) and
 laid over the video by ffmpeg in one encode; the sound is copied, or made
-AAC when MP4 players do not take it or a player gives several sound tracks
-together, as a Mac's recorder can write the computer's sound and the
-microphone, which captioned.mp4 has as one. A run replaces the files an
-earlier run wrote in --out, and stops before any work when the folder holds
-a file by one of those names that easycaptionkit did not write or that
-changed since, or a words.json fixed by hand that the run does not read.
+AAC when MP4 players do not take it, when it is on one side alone, or when a
+player gives several sound tracks together, as a Mac's recorder can write
+the computer's sound and the microphone, which captioned.mp4 has as one. A
+run replaces the files an earlier run wrote in --out, and stops before any
+work when the folder holds a file by one of those names that easycaptionkit
+did not write or that changed since, or a words.json fixed by hand that the
+run does not read.
 A subtitles run also stops at a folder that holds the captioned video of
 an earlier run.
 

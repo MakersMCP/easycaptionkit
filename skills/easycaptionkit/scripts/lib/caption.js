@@ -12,7 +12,7 @@ const crypto = require("node:crypto");
 const { loadWords, clockTime, startedBy, handFixed, wordsSha256, FORMATS, MOST_OPENED, DEEPEST } = require("./words");
 const { cjkLanguage, arabicIn, scriptsIn } = require("./text");
 const { UNSHOWN } = require("./unseen");
-const { tracksWords, lateWords } = require("./tracks");
+const { sideWords, tracksWords, lateWords } = require("./tracks");
 const { buildCues, states: makeStates, readingSpeed } = require("./cues");
 const { srt, vtt, ass, assFont, facesAt, kitLetters, estimatedScales, shrunkOf, assLetters, SRT_SPECIAL } = require("./subtitles");
 const { machineLetters, chromeBoxes, boxesIn } = require("./boxes");
@@ -1371,6 +1371,8 @@ async function captionVideo(videoFile, options) {
   if (chrome) await chrome;
   const bins = { ffmpeg: tools.ffmpeg, ffprobe: tools.ffprobe, places: tools.places };
   const [video, caps] = await Promise.all([ffmpeg.readVideo(videoFile, bins, { asked: options.soundTracks || null, log }), ffmpeg.capabilities(bins, tools.version)]);
+  // Without an AAC encoder a sound on one side alone goes in as it is.
+  if (!caps.aac && video.one && video.one.tracks.length === 1) video.one = null;
   notStill(video, videoFile);
   if (!caps.encoder) throw new Error("This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
   // Chrome's way last, for where it starts, as for the font files libass
@@ -1413,7 +1415,7 @@ async function captionVideo(videoFile, options) {
     const changed = [...(format.bits > bits && !video.hdr ? [[`${format.bits}-bit`, `${bits}-bit`]] : []), ...(format.chroma && format.chroma !== "4:2:0" ? [[format.chroma, "4:2:0"]] : [])];
     if (changed.length) notes.push(`The video is ${changed.map((c) => c[0]).join(" ")}; it was written as ${changed.map((c) => c[1]).join(" ")}, which every app takes.`);
   }
-  notes.push(...tracksNotes(video));
+  notes.push(...tracksNotes(video), ...sidesNotes(video));
   const color = ffmpeg.colorOf(video, caps.colorNames);
   if (color.kept) notes.push(`The video's color matrix is ${MATRICES[color.kept] || color.kept}, which ffmpeg converts no colors into, so captioned.mp4 keeps it, and the captions' colors are coded in ${MATRICES[color.matrix]}: a player that follows the video's matrix shows the captions in other colors.`);
   notes.push(...unreadSound(video));
@@ -1672,6 +1674,11 @@ function onNoFrame(cues, times, step) {
 // captioned.mp4 has, whether as the run was asked or as a player plays them, how
 // loud each of those played together is, which of them jumps hours on and is not
 // heard to its end, and which hold nothing, which nobody is sent to.
+// The notes on its sound tracks that are on one side alone, or whose sides take each other away.
+function sidesNotes({ one, every = [] }) {
+  return (one ? one.tracks : []).filter(({ side }) => side).map(({ side, track }) => sideWords(side, every.length > 1 ? `sound track ${track}` : "the sound", "captioned.mp4 has it on both."));
+}
+
 function tracksNotes(v) {
   const { there = v.audio, every = there, played = there, asked, levels, one, late } = v;
   const all = every.length;

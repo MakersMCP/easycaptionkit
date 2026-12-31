@@ -105,6 +105,50 @@ const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}
 // A track as JSON names it, once made.
 const ONE = { codec: "aac", channels: 2, rate: 48000, copied: false, tracks: [1, 2] };
 
+test("a voice on one side alone is on both in captioned.mp4, as loud as it was, and one whose sides take each other away too", { skip }, () => {
+  const voice = "0.25*sin(2*PI*1000*t)";
+  const sides = (name, left, right, codec = ["-c:a", "aac", "-b:a", "160k"]) => {
+    const file = path.join(dir, name);
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=10:d=4", "-f", "lavfi", "-i", `aevalsrc=${left}|${right}:s=48000:d=4`, "-map", "0:v", "-map", "1:a", ...PICTURE, ...codec, file]);
+    return file;
+  };
+  const single = "as a microphone on one input of an audio interface is recorded. captioned.mp4 has it on both.";
+  // An open input hisses, 73 dB under full scale, and a camera writes its sound as PCM.
+  for (const [name, left, right, wanted, codec, from] of [
+    ["left.mp4", voice, "0", `The sound is on the left side alone, ${single}`],
+    ["right.mov", "0.0003*(2*random(0)-1)", voice, `The sound is on the right side alone, ${single}`, ["-c:a", "pcm_s16le"], "pcm_s16le"],
+    ["against.mkv", voice, `-${voice}`, "The two sides of the sound take each other away, as a cable wired the other way round gives them: on a phone's one speaker nothing of it is heard. captioned.mp4 has it on both."],
+  ]) {
+    const { file, report, sounds } = run(sides(name, left, right, codec));
+    assert.deepEqual(report.notes.filter((note) => /side/.test(note)), [wanted]);
+    assert.deepEqual(sounds.map((s) => [s.codec_name, s.channels, s.disposition.default]), [["aac", 2, 1]]);
+    assert.deepEqual(report.output.audio, [{ codec: "aac", channels: 2, rate: 48000, copied: false, from: from || "aac" }]);
+    for (const side of [0, 1]) near(db(level(file, VOICE, { side })), db(0.25), 0.3, `${name}, side ${side}`);
+    const x = heard(file);
+    const apart = x.reduce((most, v, i) => (i % 2 ? most : Math.max(most, Math.abs(v - x[i + 1]))), 0);
+    // The encoder writes what hisses as noise, and a decoder makes one for each side.
+    assert.ok(apart < 0.003, `${name}: the sides differ by ${apart}`);
+    near(begin(file, VOICE), 0.01, 0.02, "it begins where it did");
+  }
+  // One with a quieter side is copied, as any other.
+  const quieter = sides("quieter.mp4", voice, `0.2*${voice}`);
+  const { file, report } = run(quieter);
+  assert.deepEqual(report.notes.filter((note) => /side/.test(note)), []);
+  assert.equal(audioMd5(file), audioMd5(quieter));
+});
+
+test("of two sound tracks the one on one side alone is on both, beside the other as it is", { skip }, () => {
+  const file = path.join(dir, "one-of-two.mp4");
+  ffmpeg(["-i", film("two-first.mp4"), "-f", "lavfi", "-i", "aevalsrc=0|0.25*sin(2*PI*1000*t):s=48000:d=4", "-map", "0:v", "-map", "0:a:0", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", file]);
+  const { file: made, report, sounds } = run(file, { "sound-tracks": "1,2" });
+  both(made);
+  assert.equal(sounds.length, 1);
+  const said = report.notes.filter((note) => /sound track/i.test(note));
+  // A tone of 0.25 on both sides: -12 LUFS a side, 3 more for the two.
+  assert.ok(Math.abs(Number(/and 2 \(stereo, (\S+) LUFS/.exec(said[0])[1]) + 12) < 1.2, said[0]);
+  assert.equal(said[1], "Sound track 2 is on the right side alone, as a microphone on one input of an audio interface is recorded. captioned.mp4 has it on both.");
+});
+
 test("a track whose times jump, as in a damaged file, is heard as far as the picture goes, and captioned.mp4 is no longer than that", { skip }, () => {
   // By hours, by the minutes a computer slept, and in a file whose index says nothing of it.
   for (const [video, more] of [[film("jump.mp4", { jump: 7200 })], [film("jump-11.mp4", { jump: 660 })], [film("jump-11.mkv", { jump: 660 }), { "sound-tracks": "1,2" }]]) {
@@ -367,7 +411,7 @@ test("a video with one sound track is read by the commands it was read by before
   const v = await readVideo(video, bins, { asked: null });
   assert.deepEqual(audioArgs(v, { aac: true }), { args: ["-map", "0:1", "-c:a:0", "copy", "-copyinkf:a:0"], notes: [], tracks: [{ copied: true, from: "aac" }], inputs: [], graph: "" });
   assert.deepEqual(run(video).notes, []);
-  // Nor where one of two is heard, as they lay: no pass over the sound, and the same copies.
-  const off = await readVideo(film("off-args.mp4", { on: [true, false] }), bins, { asked: null });
+  // One of two channels is listened to, whether it is on both, and the same copies go in, as they lay.
+  const off = await readVideo(film("off-args.mp4", { on: [true, false] }), { ...bins, ffmpeg: "ffmpeg" }, { asked: null });
   assert.deepEqual(audioArgs(off, { aac: true }).args, ["-map", "0:1", "-c:a:0", "copy", "-copyinkf:a:0", "-map", "0:2", "-c:a:1", "copy", "-copyinkf:a:1"]);
 });

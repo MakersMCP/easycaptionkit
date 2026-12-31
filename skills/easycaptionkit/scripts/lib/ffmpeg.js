@@ -15,7 +15,7 @@ const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 const { kindOf, isHdr, toBt709 } = require("./hdr");
 const { storedTable, storedName, toStored } = require("./videocolor");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const { exe } = programs;
 
@@ -589,7 +589,8 @@ function refuseTracks(tracks, asked, file) {
 // tracks that stand for one another, and a player would give them all together. Of
 // several, one whose times jump (`spans`) to long after where the picture (`shown`) and
 // the others end is heard as far as those go, and `ends` says so from then on: `late`,
-// { tracks, till }.
+// { tracks, till }. A track heard on one side alone, or whose sides take each other
+// away, has its `side`, and is written on both, as `one` where it is the only one.
 async function soundsOf(v, there, ends, bins, { asked = null, shown = null, spans = new Map(), log = () => {} }) {
   const played = asked ? there.filter((a) => asked.includes(a.track - 1)) : playedOf(v, there);
   const rest = asked ? [] : there.filter((a) => !played.includes(a));
@@ -597,26 +598,45 @@ async function soundsOf(v, there, ends, bins, { asked = null, shown = null, span
   let levels = null;
   let one = null;
   let late = null;
-  if (played.length > 1) {
-    log(`Listening to the video's ${played.length} sound tracks`);
+  if (played.length) {
+    if (played.length > 1) log(`Listening to the video's ${played.length} sound tracks`);
     // On the clock ffmpeg gives the file, which starts at 0 where it starts.
     const past = soundEnd(played.map(({ index }) => {
       const { begin = 0, pause = 0 } = spans.get(index) || {};
       return { begin: begin - v.start, end: ends.get(index) - v.start, pause };
     }), shown);
-    if (past.late.length) late = { tracks: past.late.map((n) => played[n].track), till: past.end };
-    for (const n of past.late) ends.set(played[n].index, past.end + v.start);
     const till = (tracks) => Math.max(0, ...tracks.map((a) => ends.get(a.index) - v.start)) || v.duration;
-    const said = await loudnessOf(v, played, till(played), bins);
-    levels = said.levels;
-    if (levels.some((level) => level !== null)) heard = played.filter((_, n) => levels[n] !== null);
-    // Added as they are they can go over full scale: the sum's true peak goes
-    // to 1 dB under it at most.
-    if (heard.length > 1) one = { tracks: heard, seconds: till(heard), gain: Math.min(0, -1 - said.peak) };
+    if (played.length > 1) {
+      if (past.late.length) late = { tracks: past.late.map((n) => played[n].track), till: past.end };
+      for (const n of past.late) ends.set(played[n].index, past.end + v.start);
+      await findSides(v, played, till(played), bins);
+      const said = await loudnessOf(v, played, till(played), bins);
+      levels = said.levels;
+      if (levels.some((level) => level !== null)) heard = played.filter((_, n) => levels[n] !== null);
+      // Added as they are they can go over full scale: the sum's true peak goes
+      // to 1 dB under it at most.
+      if (heard.length > 1) one = { tracks: heard, seconds: till(heard), gain: Math.min(0, -1 - said.peak) };
+      // One track whose times jump is copied as it is, and nothing of it made anew.
+    } else if (!past.late.length) await findSides(v, played, till(played), bins);
+    if (heard.length === 1 && heard[0].side) one = { tracks: heard, seconds: till(heard), gain: 0 };
   }
   const audio = there.filter((a) => heard.includes(a) || rest.includes(a));
   const written = one ? [null, ...rest] : audio;
   return { audio, every: v.audio, there, played, asked, levels, one, late, off: written.map((a, i) => (a && a.on && !heard.includes(a) ? i : -1)).filter((i) => i >= 0) };
+}
+
+// Gives each of some sound tracks of two channels its `side`, where it is on one of the two
+// alone or they take each other away (tracks.js sideOf()), over the first `seconds`. No
+// reading that fails stops a run for it: such a track is heard as it is.
+async function findSides(v, tracks, seconds, bins) {
+  for (const a of tracks) {
+    if (a.channels !== 2) continue;
+    stillGiven();
+    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...opening(v), "-map", `0:${a.index}`, "-af", `atrim=end=${seconds.toFixed(6)},${SIDES}`, "-f", "null", "-"], { onStdout: () => {} });
+    stillGiven();
+    const levels = result.code === 0 ? sidesSaid(result.stderr) : [];
+    if (levels.length === 4) a.side = sideOf(levels);
+  }
 }
 
 // What the index of an MP4 or a MOV says of its tracks, as one of the readers of
@@ -1229,7 +1249,8 @@ function audioArgs(v, caps, first = 1) {
     // Their language, where they all state the same: three letters and no more.
     const [language] = one.tracks.map((a) => a.language);
     if (/^[a-z]{3}$/.test(language) && one.tracks.every((a) => a.language === language)) args.push("-metadata:s:a:0", `language=${language}`);
-    tracks.push({ copied: false, tracks: one.tracks.map((a) => a.track) });
+    const numbers = one.tracks.map((a) => a.track);
+    tracks.push({ copied: false, ...(numbers.length > 1 ? { tracks: numbers } : { from: one.tracks[0].codec, ...(asked ? { tracks: numbers } : {}) }) });
   }
   for (const a of one ? v.audio.filter((a) => !one.tracks.includes(a)) : v.audio) {
     const i = tracks.length;
