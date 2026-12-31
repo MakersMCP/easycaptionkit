@@ -422,7 +422,7 @@ async function probe(file, bins, kind = null) {
   const duration = stated > 0 ? stated : 0;
   // Every sound track by its number in the file, counted from 1, and whether the file
   // has it on. One this ffmpeg has no decoder for is left out beside one it has: it can
-  // only be copied, and MP4 players do not take it.
+  // only be copied, and no player reads it.
   const sounds = streams
     .filter((s) => s.codec_type === "audio")
     .map((s, n) => ({ index: s.index, track: n + 1, codec: s.codec_name || "", samples: /^(?:unknown)?$/.test(s.sample_fmt || "") ? null : s.sample_fmt, channels: Number(s.channels) || 0, rate: Number(s.sample_rate) || 0, layout: s.channel_layout || "", on: Boolean(s.disposition && s.disposition.default), language: (s.tags && s.tags.language) || "", form: formOf(s) }));
@@ -518,9 +518,10 @@ async function probe(file, bins, kind = null) {
 // file states for it, or further where its frames do, and where the sound
 // runs on more than half a second past it, the captions go on to the end
 // of the sound. { ...probe, duration, frames, times, picture: { start,
-// end, last, stands, still }, sound, soundPast, notes }: times are the
+// end, last, stands, still, brief }, sound, soundPast, notes }: times are the
 // frames', last is where the last frame starts, stands how long the file says
-// it is shown, 0 where it does not say, and still is matroskaEnd()'s.
+// it is shown, 0 where it does not say, still is matroskaEnd()'s, and brief the
+// seconds it is given where the file leaves it none.
 // A run that writes the video gives `sounds`, { asked, log }, and gets soundsOf()'s
 // tracks beside them, with those captioned.mp4 has as its audio.
 async function readVideo(file, bins, sounds = null) {
@@ -543,7 +544,12 @@ async function readVideo(file, bins, sounds = null) {
   const lastStart = times[times.length - 1];
   const step = times.length > 1 ? (lastStart - first) / (times.length - 1) : 1 / v.fps;
   const zero = Math.min(v.start, first);
-  const framesEnd = lastStart + (own.last.dur > 0 ? own.last.dur : step) - zero;
+  // A recorder that names no rate says nothing of how long its last frame is shown, and
+  // ffprobe gives it no length or makes up a thousandth of a second. It gets a step of the
+  // video's, a tenth of a second at most (burn()): a player shows no frame at the end of a
+  // silent video that stands for no time there.
+  const brief = v.statedBy !== "stream" && times.length > 1 && step > 0.0015 && !(own.last.dur > 0.0015) ? Math.min(step, 0.1) : 0;
+  const framesEnd = lastStart + (brief || (own.last.dur > 0 ? own.last.dur : step)) - zero;
   const { audio } = chosen || { audio: there };
   let sound = 0;
   for (const a of audio) sound = Math.max(sound, ends.get(a.index) - zero);
@@ -571,7 +577,7 @@ async function readVideo(file, bins, sounds = null) {
   const said = own.last.dur > 0 ? own.last.dur : 0;
   const stands = v.format === "matroska" && stated > 0 ? Math.min(said, Math.max(0, stated - last)) : said;
   if (!(v.duration > 0)) notes.push(`The video states no length, as a recording a browser saved often does, so its length was read from its frames: ${end.toFixed(2)} s.`);
-  return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last, stands }, soundPast, notes };
+  return { ...found, duration: soundPast ? sound : end, picture: { start: first - zero, end, last, stands, brief }, soundPast, notes };
 }
 
 // ─── its sound tracks ─────────────────────────────────────────────────────
@@ -1016,7 +1022,7 @@ const round3 = (value) => Math.round(value * 1000) / 1000;
 // H.264 encoder, no overlay filter or no libass.
 async function capabilities(bins, version) {
   const asked = (args, what) => programs.probe(FFMPEG, bins.places.ffmpeg, ["-hide_banner", ...args], what);
-  const [filters, encoders] = await Promise.all([asked(["-filters"], "its filters"), asked(["-encoders"], "its encoders")]);
+  const [filters, encoders, setts] = await Promise.all([asked(["-filters"], "its filters"), asked(["-encoders"], "its encoders"), asked(["-h", "bsf=setts"], "about its setts filter")]);
   // 4.4 is the oldest ffmpeg the kit is tried on: Ubuntu 22.04's. A build
   // from git says no number and is newer.
   const v = /ffmpeg version n?(\d+)\.(\d+)/.exec(version);
@@ -1037,6 +1043,8 @@ async function capabilities(bins, version) {
   return {
     // -fps_mode came in 5.1, in the place of -vsync.
     fpsMode: atLeast(5, 1),
+    // Whether it can be told how long a frame of the file it writes is shown: 4.4 cannot.
+    setsLength: /^ +-duration /m.test(setts),
     // What leaves out a turn that the picture's frames alone name (see burn()). 6.1 builds
     // the filter graph again, whatever -reinit_filter says, at each frame that begins or
     // ceases to name one: with a turn of 0 given for the whole picture, every frame names that.
@@ -1306,11 +1314,11 @@ function audioArgs(v, caps, first = 1) {
       args.push(`-c:a:${i}`, "copy", `-copyinkf:a:${i}`);
       tracks.push({ copied: true, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     } else {
-      if (!caps.aac) throw new Error(`The sound is ${a.codec}, which MP4 players do not take, and this ffmpeg has no AAC encoder to convert it`);
+      if (!caps.aac) throw new Error(`The sound is ${a.codec}, of which only AAC is copied, and this ffmpeg has no AAC encoder to make it so`);
       const wide = wideOf(a);
       const bitrate = wide > 2 ? "384k" : wide === 1 ? "128k" : "192k";
       args.push(...forAac(a, i), `-c:a:${i}`, "aac", `-aac_coder:a:${i}`, "twoloop", `-b:a:${i}`, bitrate);
-      notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since ${a.codec === "mp3" ? "QuickTime Player and an iPhone play no mp3 in an MP4" : `MP4 players do not take ${a.codec}`}.`);
+      notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, ${a.codec === "mp3" ? "since QuickTime Player and an iPhone play no mp3 in an MP4" : "as only AAC is copied"}.`);
       tracks.push({ copied: false, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     }
   }
@@ -1524,6 +1532,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   // An HDR video stays HDR where x264 writes 10 bits.
   const deep = v.hdr && caps.tenBit;
   const kind = kindOfColors(v);
+  const { brief = 0 } = v.picture || {};
   // A picture that changes its size, its pixel format or its color tags on the way, as
   // a recorded call's does or two clips joined as they are, has ffmpeg build the filter
   // graph again from that frame on. Chrome's captions, read to their end long before,
@@ -1577,6 +1586,9 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
     // onto a grid of the frame rate, which a variable rate is not on. Or,
     // where it was given frames at a steady rate, at that rate.
     ...(fill ? ["-r", fill.rate, ...(caps.fpsMode ? ["-fps_mode:v", "cfr"] : ["-vsync", "cfr"])] : v.timeBase ? ["-enc_time_base:v", v.timeBase, ...(caps.fpsMode ? ["-fps_mode:v", "vfr"] : ["-vsync", "vfr"])] : []),
+    // The last frame's length, where the file leaves it none (readVideo()): by itself
+    // ffmpeg gives it what it takes for a frame's, down to a thousandth of a second.
+    ...(!fill && brief && caps.setsLength ? ["-bsf:v", `setts=pts=PTS:dts=DTS:duration='if(eq(NEXT_PTS,NOPTS),${brief.toFixed(6)}/TB,DURATION)'`] : []),
     "-pix_fmt", deep ? "yuv420p10le" : "yuv420p",
     // The file's own tags go (a phone's say where it was recorded); each
     // sound track keeps its own, its language among them, and the

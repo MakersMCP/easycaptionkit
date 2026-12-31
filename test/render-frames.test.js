@@ -289,6 +289,25 @@ test("a recording that ends with its last screen, by a length that ends where th
   }
 });
 
+test("the last frame of a silent recording that says nothing of how long it is shown stands for a step in captioned.mp4, so a player ends on it", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
+  if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
+  // ffmpeg 4.4 has no way to say it.
+  const says = /^ +-duration /m.test(spawnSync("ffmpeg", ["-hide_banner", "-h", "bsf=setts"], { encoding: "utf8" }).stdout);
+  const words = h.write("stands-a-step.json", { words: [{ word: "Ready", start: 0.5, end: 1 }] });
+  for (const name of ["a-step.mkv", "a-step.webm"]) {
+    const file = saysLength(forgetsRate(recording(name, "N*70+10*mod(N,3)+7*mod(N,5)", 0)), 3.238);
+    const c = caption([file, "--words", words, "--libass", "--style", "line", "--out", out(`${name}-out`)], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+    const captioned = path.join(out(`${name}-out`), "captioned.mp4");
+    assert.equal(numbersOf(captioned).at(-1), FRAMES - 1, name);
+    const packets = spawnSync("ffprobe", ["-v", "error", "-select_streams", "v", "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", captioned], { encoding: "utf8" }).stdout.trim().split("\n").map((row) => row.split(",").map(Number));
+    assert.equal(packets.length, FRAMES, name);
+    const [at, lasts] = packets.at(-1);
+    assert.ok(Math.abs(at - 3.237) < 0.002, `${name}: ${at}`);
+    if (says) assert.ok(lasts > 0.06 && lasts <= 0.1, `${name}: ${lasts}`);
+    assert.ok(Math.abs(c.video.duration - (3.237 + (3.237 / (FRAMES - 1)))) < 0.002, `${name}: ${c.video.duration}`);
+  }
+});
+
 test("a recording whose last picture is stored ahead of one shown before it ends with it, on ffmpeg 9.1 too, and made again by ffmpeg", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {
   if (!/ ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout)) return this.skip("this ffmpeg has no libass");
   // As ffmpeg writes one it left the repeated pictures out of: the last comes at 11.96 s,
@@ -722,7 +741,7 @@ test("a sound track that holds nothing, as where no sound came to a recorder, is
   h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=320x640:r=30:d=2", "-f", "lavfi", "-i", "sine=r=48000:d=2", "-map", "0", "-map", "1", "-map", "1", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a:0", "aac", "-c:a:1", "pcm_s16le", two]);
   const heard = caption([emptied(two), "--words", words, "--style", "line", "--out", out("one-heard")]);
   assert.deepEqual(heard.output.audio, [{ codec: "aac", channels: 1, rate: 48000, copied: false, from: "pcm_s16le" }]);
-  assert.ok(heard.notes.includes("The sound (pcm_s16le) was made AAC at 128k, at the same rate, since MP4 players do not take pcm_s16le."), heard.notes.join(" | "));
+  assert.ok(heard.notes.includes("The sound (pcm_s16le) was made AAC at 128k, at the same rate, as only AAC is copied."), heard.notes.join(" | "));
 });
 
 test("a sound track ffmpeg has no decoder for, as the spatial one an iPhone writes beside the stereo one, is left out of captioned.mp4 and told of, and the others are kept", { skip }, () => {
@@ -817,7 +836,7 @@ test("the captioned video keeps each sound track's language and the chapters, le
   assert.match(two.stdout, /\n {2}Video {5}captioned\.mp4, 360x640, [\d.]+ fps, 2\.\d\d s, sound copied as it was, track 2 \(ac3\) made AAC\n/);
   const twoJson = JSON.parse(fs.readFileSync(path.join(folder, "two-sounds", "captions.json"), "utf8"));
   assert.deepEqual(twoJson.output.audio, [{ codec: "aac", channels: 2, rate: 48000, copied: true }, { codec: "aac", channels: 6, rate: 48000, copied: false, from: "ac3" }]);
-  assert.ok(twoJson.notes.includes("Sound track 2 (ac3) was made AAC at 384k, at the same rate, since MP4 players do not take ac3."), twoJson.notes.join(" | "));
+  assert.ok(twoJson.notes.includes("Sound track 2 (ac3) was made AAC at 384k, at the same rate, as only AAC is copied."), twoJson.notes.join(" | "));
   assert.match(fs.readFileSync(path.join(folder, "two-sounds", "CAPTIONS.md"), "utf8"), /\| captioned\.mp4 \| 360x640, [\d.]+ fps, 2(?:\.\d+)? s, H\.264 \(\w+\), sound copied as it was, track 2 \(ac3\) made AAC \|/);
   // The first track has the packets it had. Decoded, they differ on ffmpeg 9, which takes off the AAC encoder's delay
   // and padding as each file states them, Matroska otherwise than MP4.

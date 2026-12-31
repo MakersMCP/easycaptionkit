@@ -100,7 +100,7 @@ file, also one whose name starts with a dash.
 
 The captions are drawn by Chrome (or ffmpeg's libass with --libass) and
 laid over the video by ffmpeg in one encode; the sound is copied, or made
-AAC when MP4 players do not take it, when it is on one side alone, when its
+AAC when it is of another kind, when it is on one side alone, when its
 two sides take each other away, or when a player gives several sound tracks
 together, as a Mac's recorder can write the computer's sound and the
 microphone, which captioned.mp4 has as one. A run replaces the files an
