@@ -18,6 +18,9 @@ const { out, files, caption, blackVideo, inkAt } = require("./render-helpers");
 // Chrome found the way the kit finds it.
 const skip = (!h.hasFfmpeg && "needs ffmpeg") || (!findChrome() && "needs Chrome");
 
+// Homebrew's ffmpeg has no libass.
+const ways = () => [[], ...(/ subtitles /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout) ? [["--libass"]] : [])];
+
 test("odd videos: rotated, odd sized, with wide pixels, at 29.97 fps, with a variable frame rate, 44.1 kHz mono, silent, soundless or with PCM sound, at a path with spaces and other letters", { skip }, () => {
   const words = h.write("odd.json", { words: h.evenWords("odd videos come out upright and whole", { start: 0.2, each: 0.2, gap: 0.05 }) });
   const odd = path.join(h.dir, "my clips", "çekim ünlü 日本");
@@ -95,7 +98,7 @@ test("a video that hides the edges of its picture, as an iPhone's Live Photo doe
   };
   const live = gray("live.mov", 720, 960);
   showsPart(live, 600, 800);
-  for (const more of [[], ["--libass"]]) {
+  for (const more of ways()) {
     const folder = out(`hidden${more.join("")}`);
     const c = caption([live, "--words", words, ...more, "--out", folder]);
     // An ffmpeg from 7.1 on shows the part, one before it all of the picture.
@@ -105,6 +108,25 @@ test("a video that hides the edges of its picture, as an iPhone's Live Photo doe
     const plain = out(`as-shown${more.join("")}`);
     caption([gray("as-shown.mov", width, height), "--words", words, ...more, "--out", plain]);
     assert.deepEqual(inkAt(path.join(folder, "captioned.mp4"), 0.3, width, height), inkAt(path.join(plain, "captioned.mp4"), 0.3, width, height), "the caption stands where it does on a video of that size");
+  }
+});
+
+test("a video that names no matrix is read by the lines it is stored with, as players read it, one that is stored lying or hides some of them too", { skip }, () => {
+  const words = h.write("lines.json", { words: [{ word: "Lines", start: 0.1, end: 0.8 }] });
+  const lying = h.video({ width: 960, height: 540, fps: 25, seconds: 1, sound: "none", rotate: 90 });
+  const bars = path.join(h.dir, "bars.mov");
+  h.ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=1280x720:r=25:d=1", "-c:v", "libx264", "-pix_fmt", "yuv420p", bars]);
+  showsPart(bars, 1280, 536);
+  // Chrome takes a matrix that is named alone for none, and goes by the lines then: those
+  // of captioned.mp4 are others, so it names the primaries and the transfer too.
+  const named = (file) => ["color_space", "color_primaries", "color_transfer"].map((name) => h.probe(file).streams[0][name] || "unknown").join(" ");
+  for (const [file, matrix] of [[lying, "smpte170m"], [bars, "bt709"]]) {
+    assert.equal(named(file), "unknown unknown unknown");
+    const folder = out(`lines-${matrix}`);
+    caption([file, "--words", words, "--out", folder]);
+    const made = path.join(folder, "captioned.mp4");
+    const lines = h.probe(made).streams[0].height;
+    assert.equal(named(made), (lines >= 720) === (matrix === "bt709") ? `${matrix} unknown unknown` : `${matrix} ${matrix} ${matrix}`, `${path.basename(file)}, ${lines} lines`);
   }
 });
 
@@ -126,7 +148,7 @@ test("captions stay to the end of a video whose picture changes its size or its 
   const tagged = part("tagged.ts", "360x640", ",setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv", ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv"]);
   for (const [name, parts] of [["grows", [small, big, small]], ["tags", [small, tagged, small]]]) {
     const file = joined(`${name}.ts`, parts);
-    for (const more of [[], ["--libass"]]) {
+    for (const more of ways()) {
       const what = `${name}${more.join("")}`;
       const folder = out(what);
       caption([file, "--words", words, ...more, "--out", folder]);
@@ -149,8 +171,7 @@ test("an HLG video stays HDR, with the captions' white at the reference white fo
   const hlg = out("hlg.mp4");
   h.ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=360x640:r=30:d=2", "-f", "lavfi", "-i", "sine=d=2", "-vf", "format=yuv420p10le,setparams=color_trc=arib-std-b67:color_primaries=bt2020:colorspace=bt2020nc", "-c:v", "libx264", "-preset", "veryfast", "-c:a", "aac", "-shortest", hlg]);
   const words = h.write("hlg.json", { words: h.evenWords("bright but not blinding", { start: 0.2 }) });
-  const libass = / subtitles /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
-  for (const extra of [[], ...(libass ? [["--libass"]] : [])]) {
+  for (const extra of ways()) {
     const folder = out(`hlg${extra.join("")}`);
     const c = caption([hlg, "--words", words, "--style", "line", "--out", folder, ...extra]);
     const v = h.probe(path.join(folder, "captioned.mp4")).streams.find((s) => s.codec_type === "video");

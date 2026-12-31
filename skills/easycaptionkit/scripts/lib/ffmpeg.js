@@ -1156,25 +1156,32 @@ function colorOf(v, names = {}) {
   const rgb = RGB_FORMATS.test(v.pixFmt || "") || v.color.space === "gbr";
   const space = rgb ? "" : v.color.space || "";
   // Where the matrix is not named: BT.2020 for BT.2020's colors or HDR,
-  // else as players take it for the size.
-  const size = /bt2020/.test(v.color.primaries || "") || v.hdr ? "bt2020" : v.height >= 720 ? "bt709" : "bt601";
+  // else as players take it for the lines the picture is stored with, also
+  // where it is turned as it is shown, or some of them are hidden.
+  const usual = ({ height }) => (height >= 720 ? "bt709" : "bt601");
+  const size = /bt2020/.test(v.color.primaries || "") || v.hdr ? "bt2020" : usual(v.stored || v);
   const matrix = rgb ? size : /bt2020/.test(space) ? "bt2020" : /bt709/.test(space) ? "bt709" : /smpte170m|bt470bg|bt601/.test(space) ? "bt601" : size;
   const range = !rgb && v.color.range === "pc" ? "pc" : "tv";
   const takes = (option, value) => Boolean(value) && value !== "unknown" && (names[option] && names[option].size ? names[option].has(value) : !/^reserved/.test(value));
   const stand = { bt709: "bt709", bt601: "smpte170m", bt2020: "bt2020nc" }[matrix];
   const odd = (option, value) => Boolean(value) && value !== "unknown" && !CONVERTED[option].has(value);
   const recoded = RECODED.has(space);
+  const unnamed = !rgb && (!space || space === "unknown");
+  // A player such as Chrome goes by the lines of a file that names the matrix
+  // alone. Where captioned.mp4 has others than the video is stored with, by
+  // which it would be read another way, it names the other two as well.
+  const all = unnamed && size !== "bt2020" && usual(v.out || v) !== size;
   const params = [];
   // The colorspace filter tags what it converts BT.709: a primaries or a
   // transfer the video does not name goes back to unknown.
   for (const [option, value] of [["color_primaries", v.color.primaries], ["color_trc", v.color.transfer]]) {
     if (takes(option, value)) params.push(`${option}=${value}`);
+    else if (all) params.push(`${option}=${stand}`);
     else if (recoded) params.push(`${option}=unknown`);
   }
   const kept = space && !recoded && odd("colorspace", space) && takes("colorspace", space) ? space : "";
   params.push(`colorspace=${kept || (takes("colorspace", space) && !recoded ? space : stand)}`);
   params.push(`range=${range}`);
-  const unnamed = !rgb && (!space || space === "unknown");
   const retag = [odd("color_primaries", v.color.primaries) && "color_primaries=unknown", odd("color_trc", v.color.transfer) && "color_trc=unknown", (odd("colorspace", space) || unnamed) && `colorspace=${stand}`, !rgb && !v.color.range && `range=${range}`].filter(Boolean).join(":");
   const input = /^reserved/.test(space) ? ["-colorspace", stand] : [];
   // Only the matrix changes: the primaries and the transfer it is told are
