@@ -1000,6 +1000,10 @@ async function capabilities(bins, version) {
   return {
     // -fps_mode came in 5.1, in the place of -vsync.
     fpsMode: atLeast(5, 1),
+    // What leaves out a turn that the picture's frames alone name (see burn()). 6.1 builds
+    // the filter graph again, whatever -reinit_filter says, at each frame that begins or
+    // ceases to name one: with a turn of 0 given for the whole picture, every frame names that.
+    noTurn: ["-noautorotate", ...(v && v[1] === "6" && v[2] === "1" ? ["-display_rotation", "0"] : [])],
     overlay: hasFilter("overlay"),
     libass: hasFilter("ass"),
     setparams,
@@ -1054,15 +1058,22 @@ const filterPath = (p, platform = process.platform) =>
 // which no scaler converts it with. `color` is colorOf's. A scale to the size
 // it has comes before the rest: it leaves a frame of that size as it is, and
 // brings one of another size or pixel format to the first one's (see burn()).
+// Where the picture loses the last column or row of an odd side, that is cut
+// off before anything of it is converted: halved to 4:2:0 at the odd size its
+// colors slide off beside its lines, and the colorspace filter takes no odd
+// size.
 function prepareChain(v, deep = false, color = colorOf(v)) {
   const odd = v.width !== v.out.width || v.height !== v.out.height;
   const kept = v.sar === 1 && !v.moved ? `${v.width}:${v.height}` : "";
   const before = kept && (color.recode || odd);
-  const steps = [...(before ? [`scale=${kept}`] : []), ...(color.recode ? [color.recode] : [])];
+  // A picture's frames can name a turn of their own, see burn().
+  const steps = v.moved ? [] : ["sidedata=mode=delete:type=DISPLAYMATRIX"];
+  if (before) steps.push(`scale=${kept}`, ...(/^yuv/.test(v.pixFmt || "") ? [`format=${v.pixFmt}`] : []));
+  if (odd && v.sar === 1) steps.push(`crop=${v.out.width}:${v.out.height}:0:0`);
+  if (color.recode) steps.push(color.recode);
   const how = color.rgb ? `out_color_matrix=${color.matrix}:out_range=tv` : color.range === "pc" ? "in_range=pc:out_range=pc" : "";
   if (v.sar !== 1) steps.push(`scale=${v.out.width}:${v.out.height}${how ? `:${how}` : ""},setsar=1`);
   else {
-    if (odd) steps.push(`crop=${v.out.width}:${v.out.height}:0:0`);
     const scale = [before ? "" : kept, how].filter(Boolean).join(":");
     if (scale) steps.push(`scale=${scale}`);
   }
@@ -1453,7 +1464,12 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   // prepareChain brings each frame to the first one's size. Where ffmpeg turns or cuts
   // the picture by itself the graph is built again as before: its filter for that reads
   // past the end of a frame smaller than the first, and ffmpeg crashes.
-  const inputs = [...color.input, ...(v.moved ? [] : ["-reinit_filter:v", "0"]), ...opening(v)];
+  // A turn that the picture's frames name and the file does not, a message in an H.264
+  // stream or the Exif of a motion JPEG, players leave out, and ffmpeg from 6.1 on
+  // follows: a damaged one in a recording of a TV channel turns the picture by any
+  // angle. It is left out here too, and prepareChain takes it off the frames, or
+  // captioned.mp4 would name it.
+  const inputs = [...color.input, ...(v.moved ? [] : ["-reinit_filter:v", "0", ...caps.noTurn]), ...opening(v)];
   // Tags the scaler converts with, before anything converts the picture.
   const retag = caps.setparams && color.retag ? `setparams=${color.retag}` : "";
   const first = `[0:${v.index}]${retag ? `${retag},` : ""}${fill ? fillChain(fill) : ""}${prepareChain(v, deep, color)}`;

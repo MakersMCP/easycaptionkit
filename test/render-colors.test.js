@@ -261,6 +261,12 @@ test("a YCgCo video's picture is converted to the matrix its captions take, whic
   near(pixelAt(file, 40, 40, "bt601", "tv"), [255, 210, 63], 5, "above");
   near(pixelAt(file, 40, 400, "bt601", "tv"), [26, 107, 69], 5, "below");
   assert.ok(!c.notes.some((n) => /color matrix is/.test(n)), c.notes.join(" | "));
+  // One with odd sides, which the colorspace filter takes only once they are even.
+  const odd = out("odd-ycgco.mkv");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=gray:s=362x642:r=25:d=1", "-vf", "format=yuv444p,crop=361:641:0:0:exact=1", "-c:v", "libx264", "-bsf:v", "h264_metadata=matrix_coefficients=8", odd]);
+  assert.equal(h.probe(odd).streams[0].color_space, "ycgco");
+  const { width, height } = caption([odd, "--words", h.write("odd-ycgco.json", { words: h.evenWords("odd", { start: 0.2 }) }), "--libass", "--out", out("odd-ycgco")], env).output;
+  assert.deepEqual([width, height], [360, 640]);
   // ICtCp: kept, and said.
   const ictcp = out("ictcp.mp4");
   h.ffmpeg(["-i", h.video({ width: 360, height: 640, seconds: 2 }), "-c", "copy", "-bsf:v", "h264_metadata=matrix_coefficients=14", ictcp]);

@@ -130,6 +130,44 @@ test("a video that names no matrix is read by the lines it is stored with, as pl
   }
 });
 
+test("a video whose frames alone say that it is turned is captioned as it is stored, as players show it", { skip }, () => {
+  const words = h.write("message.json", { words: [{ word: "Said", start: 0.1, end: 0.5 }, { word: "within", start: 0.5, end: 0.9 }] });
+  const plain = path.join(h.dir, "no-message.mp4");
+  // A white mark in one of its corners tells which way up it is.
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x808080:s=640x360:r=25:d=1", "-vf", "drawbox=x=0:y=0:w=48:h=24:color=white:t=fill", "-c:v", "libx264", "-g", "10", "-pix_fmt", "yuv420p", plain]);
+  // Each key frame names it, and no other does.
+  const turned = path.join(h.dir, "message.mp4");
+  h.ffmpeg(["-i", plain, "-c", "copy", "-bsf:v", "h264_metadata=display_orientation=insert:rotate=90", turned]);
+  assert.ok(!(h.probe(turned).streams[0].side_data_list || []).some((side) => side.rotation), "the file names no turn");
+  for (const more of ways()) {
+    const [a, b] = [plain, turned].map((file, i) => {
+      const folder = out(`message-${i}${more.join("")}`);
+      caption([file, "--words", words, ...more, "--out", folder]);
+      return path.join(folder, "captioned.mp4");
+    });
+    const { width, height, side_data_list: sides = [] } = h.probe(b).streams[0];
+    assert.deepEqual([width, height, sides.some((side) => side.rotation)], [640, 360, false]);
+    assert.deepEqual(inkAt(b, 0.7, 640, 360), inkAt(a, 0.7, 640, 360));
+  }
+});
+
+test("a picture that loses the last column of an odd side keeps its colors beside its lines, as one that has none too many", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
+  const words = h.write("side.json", { words: [{ word: "Side", start: 0.1, end: 0.8 }] });
+  // U and V of the first 200 lines of a frame, which no caption covers. In 4:4:4 the
+  // picture has a color for each column, one for two of them in the file.
+  const colors = [[641, 361], [640, 360]].map(([width, height]) => {
+    const file = path.join(h.dir, `side-${width}.mkv`);
+    h.ffmpeg(["-f", "lavfi", "-i", "color=c=0xff00ff:s=642x362:r=25:d=1", "-vf", `format=yuv444p,drawbox=x=568:y=0:w=80:h=362:color=0x00ffff:t=fill,crop=${width}:${height}:0:0:exact=1`, "-c:v", "ffv1", file]);
+    const folder = out(`side-${width}`);
+    caption([file, "--words", words, ...(findChrome() ? [] : ["--libass"]), "--out", folder]);
+    const run = spawnSync("ffmpeg", ["-v", "error", "-nostdin", "-ss", "0.4", "-i", path.join(folder, "captioned.mp4"), "-frames:v", "1", "-vf", "format=yuv420p", "-f", "rawvideo", "-"], { maxBuffer: 1 << 24 });
+    assert.equal(run.stdout.length, 640 * 360 * 1.5, String(run.stderr));
+    return [0, 1].flatMap((p) => [...run.stdout.subarray(640 * 360 + p * 320 * 180, 640 * 360 + p * 320 * 180 + 320 * 100)]);
+  });
+  const most = Math.max(...colors[0].map((value, i) => Math.abs(value - colors[1][i])));
+  assert.ok(most <= 12, `a color is off by ${most}`);
+});
+
 test("captions stay to the end of a video whose picture changes its size or its color tags on the way, as a recorded call's or that of two clips joined as they are, drawn by Chrome or by libass", { skip }, () => {
   const words = h.write("stays.json", { words: ["These", "stay", "until", "the", "end"].map((word, i) => ({ word, start: 0.1 + 0.56 * i, end: 0.6 + 0.56 * i })) });
   const part = (name, size, tags = "", asked = []) => {
@@ -195,12 +233,13 @@ test("a full range video, as some phones and screen recorders write it, stays in
   // The chain keeps the range: ffmpeg 4.4 took a full range 4:2:0 picture to TV range on its way to yuv420p.
   const { prepareChain } = require("../skills/easycaptionkit/scripts/lib/ffmpeg");
   const plainVideo = { sar: 1, width: 720, height: 1280, out: { width: 720, height: 1280 }, color: { range: "tv" } };
-  assert.equal(prepareChain(plainVideo), "scale=720:1280,format=yuv420p");
-  assert.equal(prepareChain({ ...plainVideo, color: { range: "pc" } }), "scale=720:1280:in_range=pc:out_range=pc,format=yuv420p");
-  assert.equal(prepareChain({ ...plainVideo, width: 721, color: { range: "pc" } }), "scale=721:1280,crop=720:1280:0:0,scale=in_range=pc:out_range=pc,format=yuv420p");
+  const own = "sidedata=mode=delete:type=DISPLAYMATRIX";
+  assert.equal(prepareChain(plainVideo), `${own},scale=720:1280,format=yuv420p`);
+  assert.equal(prepareChain({ ...plainVideo, color: { range: "pc" } }), `${own},scale=720:1280:in_range=pc:out_range=pc,format=yuv420p`);
+  assert.equal(prepareChain({ ...plainVideo, width: 721, pixFmt: "yuvj444p", color: { range: "pc" } }), `${own},scale=721:1280,format=yuvj444p,crop=720:1280:0:0,scale=in_range=pc:out_range=pc,format=yuv420p`);
   // Where ffmpeg turns or cuts the picture by itself, its frames come as they are.
   assert.equal(prepareChain({ ...plainVideo, moved: true, color: { range: "pc" } }), "scale=in_range=pc:out_range=pc,format=yuv420p");
-  assert.equal(prepareChain({ ...plainVideo, sar: 4 / 3, color: { range: "pc" } }), "scale=720:1280:in_range=pc:out_range=pc,setsar=1,format=yuv420p");
+  assert.equal(prepareChain({ ...plainVideo, sar: 4 / 3, color: { range: "pc" } }), `${own},scale=720:1280:in_range=pc:out_range=pc,setsar=1,format=yuv420p`);
   const full = out("full-range-src.mp4");
   // On one thread, as x264 makes another picture with the CPUs it is given and the load on them (16 encodes at once
   // gave 12 pictures, on one thread each one), so the source is the same on every machine and every run.
