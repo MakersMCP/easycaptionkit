@@ -422,7 +422,7 @@ async function probe(file, bins, kind = null) {
   const duration = stated > 0 ? stated : 0;
   // Every sound track by its number in the file, counted from 1, and whether the file
   // has it on. One this ffmpeg has no decoder for is left out beside one it has: it can
-  // only be copied, and no player reads it.
+  // only be copied, and only AAC is.
   const sounds = streams
     .filter((s) => s.codec_type === "audio")
     .map((s, n) => ({ index: s.index, track: n + 1, codec: s.codec_name || "", samples: /^(?:unknown)?$/.test(s.sample_fmt || "") ? null : s.sample_fmt, channels: Number(s.channels) || 0, rate: Number(s.sample_rate) || 0, layout: s.channel_layout || "", on: Boolean(s.disposition && s.disposition.default), language: (s.tags && s.tags.language) || "", form: formOf(s) }));
@@ -546,9 +546,9 @@ async function readVideo(file, bins, sounds = null) {
   const zero = Math.min(v.start, first);
   // A recorder that names no rate says nothing of how long its last frame is shown, and
   // ffprobe gives it no length or makes up a thousandth of a second. It gets a step of the
-  // video's, a tenth of a second at most (burn()): a player shows no frame at the end of a
-  // silent video that stands for no time there.
-  const brief = v.statedBy !== "stream" && times.length > 1 && step > 0.0015 && !(own.last.dur > 0.0015) ? Math.min(step, 0.1) : 0;
+  // video's, and where one was made up a tenth of a second at most (burn()): a player shows
+  // no frame at the end of a silent video that stands for no time there.
+  const brief = v.statedBy !== "stream" && times.length > 1 && step > 0.0015 && !(own.last.dur > 0.0015) ? (own.last.dur > 0 ? Math.min(step, 0.1) : step) : 0;
   const framesEnd = lastStart + (brief || (own.last.dur > 0 ? own.last.dur : step)) - zero;
   const { audio } = chosen || { audio: there };
   let sound = 0;

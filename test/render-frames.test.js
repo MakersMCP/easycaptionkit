@@ -306,6 +306,11 @@ test("the last frame of a silent recording that says nothing of how long it is s
     if (says) assert.ok(lasts > 0.06 && lasts <= 0.1, `${name}: ${lasts}`);
     assert.ok(Math.abs(c.video.duration - (3.237 + (3.237 / (FRAMES - 1)))) < 0.002, `${name}: ${c.video.duration}`);
   }
+  // Of a page that changes four times a second the last slide stands for as long as one does.
+  const slides = saysLength(forgetsRate(recording("slides.mkv", "N*250+11*mod(N*N,7)", 0)), 11.523);
+  const c = caption([slides, "--words", words, "--libass", "--style", "line", "--out", out("slides-out")], { env: { ...process.env, CHROME_PATH: "/nonexistent/chrome" } });
+  assert.ok(Math.abs(c.video.duration - (11.522 + 11.522 / (FRAMES - 1))) < 0.002, `slides: ${c.video.duration}`);
+  assert.equal(numbersOf(path.join(out("slides-out"), "captioned.mp4")).at(-1), FRAMES - 1);
 });
 
 test("a recording whose last picture is stored ahead of one shown before it ends with it, on ffmpeg 9.1 too, and made again by ffmpeg", { skip: !h.hasFfmpeg && "needs ffmpeg" }, function () {

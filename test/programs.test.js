@@ -985,8 +985,8 @@ function handedAt(folder, name, log) {
 // a list of its own, which can end with ".".
 test("every program a run starts, ffmpeg, ffprobe, fc-list, fc-match, ps, taskkill and Chrome, is handed PATH's absolute folders alone, so a program it starts by its name, put in the folder it starts in, never runs", { skip: !posix && "the programs here are shell scripts" }, () => {
   // On macOS the run lists the processes too, to end what an earlier Chrome left.
-  const ALL = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: process.platform === "darwin" ? 2 : 1, "taskkill.exe": 1 };
-  const NAMED = { ffmpeg: 4, ffprobe: 2, "google-chrome": 2 };
+  const ALL = { ffmpeg: 5, ffprobe: 2, "google-chrome": 2, "fc-list": 1, "fc-match": 1, ps: process.platform === "darwin" ? 2 : 1, "taskkill.exe": 1 };
+  const NAMED = { ffmpeg: 5, ffprobe: 2, "google-chrome": 2 };
   for (const lead of [...LEADS, "reach"]) {
     for (const absolute of [true, false]) {
       const p = startPlace();
