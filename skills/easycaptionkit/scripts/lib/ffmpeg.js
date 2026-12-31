@@ -15,7 +15,7 @@ const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 const { kindOf, isHdr, toBt709 } = require("./hdr");
 const { storedTable, storedName, toStored } = require("./videocolor");
-const { statedSound, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, onTwoSides, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
 
 const { exe } = programs;
 
@@ -619,22 +619,26 @@ async function soundsOf(v, there, ends, bins, { asked = null, shown = null, span
   return { audio, every: v.audio, there, played, asked, levels, one, late, off: written.map((a, i) => (a && a.on && !heard.includes(a) ? i : -1)).filter((i) => i >= 0) };
 }
 
+// What the index of an MP4 or a MOV says of its tracks, as one of the readers of
+// tracks.js takes it from there, or null.
+function indexSays(reader, v) {
+  let fd = null;
+  try {
+    fd = fs.openSync(v.file, "r");
+    return reader(fd);
+  } catch {
+    // Read as one that says nothing.
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 // The ones of `there` a player gives together, by what the index of an MP4 or a MOV
 // says. Any other kind of file says at most which one is meant, and gives that one,
 // or the first.
 function playedOf(v, there) {
-  let stated = null;
-  if (v.format === "mov" && v.sounds.length > 1) {
-    let fd = null;
-    try {
-      fd = fs.openSync(v.file, "r");
-      stated = statedSound(fd);
-    } catch {
-      // Read as one that says nothing.
-    } finally {
-      if (fd !== null) fs.closeSync(fd);
-    }
-  }
+  const stated = v.format === "mov" && v.sounds.length > 1 ? indexSays(statedSound, v) : null;
   const says = stated && stated.length === v.sounds.length ? ({ track }) => stated[track - 1] : ({ on }) => ({ on, group: 1 });
   return heardOf(there, there.map(says)).map((n) => there[n]);
 }
@@ -765,7 +769,8 @@ async function packetsOf(v, bins) {
   const times = numbers();
   let count = 0;
   let last = null;
-  let own = 0;
+  let tail = 0;
+  let before = false;
   const ends = new Map();
   const spans = new Map();
   const lines = byLine((line) => {
@@ -773,7 +778,9 @@ async function packetsOf(v, bins) {
     if (!/^\d+$/.test(stream || "")) return;
     const i = Number(stream);
     if (i !== v.index && !ends.has(i)) ends.set(i, -Infinity);
-    if (/D/.test(flags || "")) return;
+    const hidden = /D/.test(flags || "");
+    if (i === v.index && hidden) before = false;
+    if (hidden) return;
     const t = Number.isFinite(parseFloat(pts)) ? parseFloat(pts) : parseFloat(dts);
     const length = parseFloat(dur);
     if (i === v.index) count++;
@@ -784,8 +791,9 @@ async function packetsOf(v, bins) {
       spans.set(i, { begin, at: t, pause: Math.max(pause, t - at) });
     } else {
       times.push(t);
-      own = length;
-      if (!last || t >= last.pts) last = { pts: t, dur: length };
+      tail = length;
+      before = last !== null && t < last.pts;
+      if (!before) last = { pts: t, dur: length };
     }
   });
   stillGiven();
@@ -793,14 +801,9 @@ async function packetsOf(v, bins) {
   lines.end();
   stillGiven();
   if (result.code !== 0) throw new Error(`Cannot read the frames of ${path.basename(v.name)}: ${whyFailed(result, "ffprobe")}`);
-  // An MP4 or a MOV says of a packet how long it is until the next one is
-  // decoded. That is how long its picture is shown only where they are stored
-  // in the order they are shown in: of a recording that ffmpeg left the
-  // repeated frames out of, the last picture can be followed by one shown
-  // before it, and seconds stand beside it that are no time of its own. The
-  // file's last packet alone has its own length there, and the last picture
-  // stands no longer.
-  if (last && v.format === "mov" && own > 0 && last.dur > own) last.dur = own;
+  // What stands beside a packet of an MP4 or a MOV is not always how long its
+  // picture is shown.
+  if (last && v.format === "mov") last.dur = lastStands({ at: last.pts, own: last.dur, tail, before }, indexSays(statedEnd, v)) || last.dur;
   return { video: { times: times.done(), count, last }, ends, spans, broken: /^\[[^\]\n]*matroska,webm @ [^\]\n]+\] /m.test(result.own) };
 }
 
