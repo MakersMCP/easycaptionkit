@@ -135,8 +135,33 @@ test("a sound whose channels ffmpeg's converter or its AAC encoder has no place 
   let got = run(one.file);
   assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 1, 1)], [[["aac", 1]], [[0]]]);
   // Two of them, a left and a right one, are one sound in stereo.
-  got = run(made("named-pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]).file);
+  const pair = made("named-pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]).file;
+  got = run(pair);
   assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 2, 2)], [[["aac", 2]], [[0], [1]]]);
+  // One microphone on a recorder with two inputs: its voice on the left one, on the right next to nothing.
+  const hiss = path.join(dir, "named-hiss.mov");
+  ffmpeg(["-i", pair, "-map", "0", "-c:v", "copy", "-c:a", "pcm_s16le", "-filter:a:1", "volume=-34dB", "-disposition:a", "default", hiss]);
+  got = run(hiss);
+  assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 2, 2)], [[["aac", 2]], [[0, 1], []]]);
+  // A left and a right total, and the middle one beside its bass.
+  for (const [name, count, said, channels, are] of [["totals", 2, ":c=downmix", 2, [[0], [1]]], ["middle", 2, ":c=FC+LFE", 2, [[0, 1], []]]]) {
+    got = run(made(`${name}.mov`, [[count, said]]).file);
+    assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, channels, count)], [[["aac", channels]], are], name);
+  }
+  // An AC-3's two at the sides, which no AAC holds by a number, are the two behind beside a
+  // middle one that is silent, and of four in use without a name none is lost.
+  for (const [name, wide, said, layout, names] of [["sides", 4, ":c=quad(side)", "5.0"], ["corners", 4, ":c=quad", "5.0"], ["five", 5, ":c=5.0(side)", "5.0"], ["six", 6, ":c=5.1(side)", "5.1"], ["numbered", 6, ":c=5.1", "7.1", [1, 2, 65537, 65538, 65539, 65540]]]) {
+    const film = made(`${name}.mov`, [[wide, said]], names);
+    if (names && !/UNK/.test(film.layouts[0])) continue;
+    got = run(film.file);
+    assert.deepEqual([got.sounds.map((s) => s.channel_layout), where(got.file, got.sounds[0].channels, names ? 6 : 3)], [[layout], names ? [[0], [1], [4], [5], [6], [7]] : [[0], [1], [wide === 4 ? 3 : 2]]], name);
+  }
+  // Two sides that are alike with the bass alone beside them: in an AAC of these three
+  // ffmpeg's encoder loses one of the two for moments.
+  const alike = path.join(dir, "alike.mov");
+  ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=10:d=4", "-f", "lavfi", "-i", "aevalsrc=0.1*sin(2*PI*300*t)|0.1*sin(2*PI*300*t)|0:s=48000:d=4:c=2.1", ...PICTURE, "-c:a", "pcm_s16le", alike]);
+  got = run(alike);
+  assert.deepEqual([got.sounds.map((s) => s.channel_layout), where(got.file, 6, 1)], [["5.1"], [[0, 1]]]);
   // ffmpeg before 7 knows no such names. What iMovie makes of a MiniDV tape has two
   // channels that are not in use beside the left and the right one.
   const tape = made("tape.mov", [[4, ""]], [1, 2, 0, 0]);

@@ -15,8 +15,8 @@ const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 const { kindOf, isHdr, toBt709 } = require("./hdr");
 const { storedTable, storedName, toStored } = require("./videocolor");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, placed, wideOf, AAC_TAKES, aacTakes, ownSide, onTwoSides, HELD, Clock, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
-const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole, madeWhole } = require("./fields");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, placed, wideOf, AAC_KEEPS, aacKeeps, ownSide, lopsided, onTwoSides, HELD, Clock, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { fieldsFound, linesTurned, madeWhole } = require("./fields");
 
 const { exe } = programs;
 
@@ -392,6 +392,7 @@ async function probe(file, bins, kind = null) {
   // It is counted against the clock there, and with it in the older tag.
   let clockwise = -rotation;
   if (!rotation && video.tags && video.tags.rotate) rotation = clockwise = Number(video.tags.rotate) || 0;
+  clockwise = linesTurned(video.side_data_list, clockwise);
   rotation = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
   const sar = ratio(video.sample_aspect_ratio);
   const square = !(sar > 0) || Math.abs(sar - 1) < 0.01;
@@ -631,17 +632,23 @@ async function soundsOf(v, there, ends, bins, { asked = null, shown = null, span
 }
 
 // Gives each of some sound tracks of two channels its `side`, where it is on one of the two
-// alone or they take each other away (tracks.js sideOf()), over the first `seconds`. No
-// reading that fails stops a run for it: such a track is heard as it is.
+// alone or they take each other away (tracks.js sideOf()), and says of a left and a right
+// one that they belong on `both` where one of them holds next to nothing (lopsided()), over
+// the first `seconds`. No reading that fails stops a run for it: such a track is heard as
+// it is.
 async function findSides(v, tracks, seconds, bins) {
-  for (const a of tracks) {
-    if (wideOf(a) !== 2) continue;
+  const loud = tracks.map(() => NaN);
+  for (const [n, a] of tracks.entries()) {
+    const own = ownSide(a, tracks);
+    if (!own && wideOf(a) !== 2) continue;
     stillGiven();
-    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...opening(v), "-map", `0:${a.index}`, "-af", [placed(a), `atrim=end=${seconds.toFixed(6)}`, SIDES].filter(Boolean).join(","), "-f", "null", "-"], { onStdout: () => {} });
+    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...opening(v), "-map", `0:${a.index}`, "-af", [placed(a), `atrim=end=${seconds.toFixed(6)}`, own && onTwoSides({ channels: 1 }), SIDES].filter(Boolean).join(","), "-f", "null", "-"], { onStdout: () => {} });
     stillGiven();
     const levels = result.code === 0 ? sidesSaid(result.stderr) : [];
-    if (levels.length === 4) a.side = sideOf(levels);
+    if (levels.length === 4 && own) loud[n] = levels[0];
+    else if (levels.length === 4) a.side = sideOf(levels);
   }
+  for (const a of lopsided(tracks, loud)) a.both = true;
 }
 
 // What the index of an MP4 or a MOV says of its tracks, as one of the readers of
@@ -689,7 +696,7 @@ async function loudnessOf(v, tracks, seconds, bins) {
   const { inputs, from, graph } = oneSound(v, { tracks, seconds }, 0);
   const meters = [
     `${graph};[one]ebur128=framelog=verbose:peak=true[sum]`,
-    ...tracks.map((a, n) => `[${from[n]}:${a.index}]${[placed(a), `atrim=end=${seconds.toFixed(6)}`, onTwoSides({ ...a, side: null, own: ownSide(a, tracks) }), TO_METER, "ebur128=framelog=verbose"].filter(Boolean).join(",")}[m${n}]`),
+    ...tracks.map((a, n) => `[${from[n]}:${a.index}]${[placed(a), `atrim=end=${seconds.toFixed(6)}`, onTwoSides({ ...a, side: null, own: ownSide({ ...a, both: false }, tracks) }), TO_METER, "ebur128=framelog=verbose"].filter(Boolean).join(",")}[m${n}]`),
   ].join(";");
   const maps = ["sum", ...tracks.map((_, n) => `m${n}`)].flatMap((name) => ["-map", `[${name}]`]);
   stillGiven();
@@ -1076,18 +1083,17 @@ const filterPath = (p, platform = process.platform) =>
     .replace(/[\\': \t\n\r]/g, "\\$&")
     .replace(/[\\'[\],; \t\n\r]/g, "\\$&");
 
-// Whether a picture is interlaced, as a camcorder's or a TV channel's can be: each of
-// its frames two fields of every other line, taken one after the other (fields.js).
-async function twoFields(v, bins) {
-  const named = fieldsNamed(v);
-  if (named === false) return false;
-  const look = (level, how) => run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", level, "-noautorotate", ...opening(v), "-map", `0:${v.index}`, ...how], { quiet: 60_000 });
-  if (named === null && !firstHasTwo((await look("error", FIRST)).stdout)) return false;
-  return !framesWhole((await look("info", LOOK)).stderr);
-}
+// What the frames of a picture need to be whole ones, where it is interlaced, as a
+// camcorder's or a TV channel's can be, each of them two fields of every other line, taken
+// one after the other (fields.js); else null.
+const twoFields = (v, bins) =>
+  fieldsFound(v, async (how, level) => {
+    const { stdout, stderr } = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", level, "-noautorotate", ...opening(v), "-map", `0:${v.index}`, ...how], { quiet: 60_000 });
+    return `${stdout}\n${stderr}`;
+  });
 
 // What makes a whole picture of each frame of such a video, which captioned.mp4 holds.
-const fieldsChain = (v) => (v.interlaced ? `${v.moved ? "" : `scale=${v.stored.width}:${v.stored.height}:interl=-1,`}${madeWhole(v.clockwise)},` : "");
+const fieldsChain = (v) => (v.interlaced ? `${madeWhole(v.clockwise, { ...v.interlaced, scaled: () => (v.moved ? "" : `scale=${v.stored.width}:${v.stored.height}:interl=-1,`) })},` : "");
 
 // The video's picture made ready for the captions: square pixels, an even
 // size (H.264 in 4:2:0 needs one) and 4:2:0, in 8 bits, or 10 for HDR.
@@ -1246,12 +1252,17 @@ function colorOf(v, names = {}) {
   return { matrix, range, params: params.join(":"), retag, input, rgb, recode, kept, stand, header };
 }
 
-// A track whose channels ffmpeg's AAC encoder does not take as they are named is brought to
-// the nearest of those it takes, which for the six of a film is the same ones in its own
-// order. What goes before it, as options of output `i`.
+// A track whose channels no AAC holds by a number (tracks.js AAC_KEEPS) is brought to the
+// nearest of those that have all of them: two at the sides are those behind there, and what
+// the track has not is silent. Versions of ffmpeg choose differently out of a list of all.
+// What goes before the encoder, as options of output `i`.
 function forAac(a, i) {
-  if (aacTakes(a)) return [];
-  return [`-filter:a:${i}`, [placed(a), a.channels === 1 ? "pan=mono|c0=c0" : `aformat=channel_layouts=${AAC_TAKES}`].filter(Boolean).join(",")];
+  const said = (/channel_layout=(\S+)$/.exec(placed(a)) || [, a.layout || ""])[1];
+  if (aacKeeps({ layout: said })) return [];
+  const bass = /LFE|^\d+\.[1-9]/.test(said);
+  const four = /^quad|^5\.0|^FL\+FR(?:\+FC)?\+(?:BL\+BR|SL\+SR)$/.test(said);
+  const to = bass ? "5.1|7.1" : four ? "5.0" : /^3\.0\(back\)$|^FL\+FR\+BC$/.test(said) ? "4.0" : AAC_KEEPS.join("|");
+  return [`-filter:a:${i}`, [placed(a), a.channels === 1 ? "pan=mono|c0=c0" : `aformat=channel_layouts=${to}`].filter(Boolean).join(",")];
 }
 
 // Each sound stream kept as it is when MP4 players take it (AAC, MP3),

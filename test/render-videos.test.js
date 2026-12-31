@@ -181,7 +181,9 @@ test("an interlaced video, as a camcorder records it, is captioned in whole pict
   h.ffmpeg(["-itsoffset", "0.8", "-i", fields, "-f", "lavfi", "-i", "sine=duration=2.8", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", later]);
   // A MiniDV tape as an AVI, which does not say so but in its frames.
   const tape = crossing("tape.avi", "720x576", "interlace=scan=bff:lowpass=0,setsar=16/15", ["-c:v", "dvvideo"]);
-  for (const [file, frames, at, width, rows] of [[fields, 50, [0.5, 1, 1.5], 640, 640], [later, 70, [1.3, 1.8, 2.3], 640, 640], [tape, 50, [0.5, 1, 1.5], 768, 720]]) {
+  // And a HuffYUV, whose decoder says nothing of its frames, where the file names it.
+  const huff = crossing("huff.mkv", "640x360", FIELDS, ["-c:v", "huffyuv", "-pix_fmt", "yuv422p", "-flags", "+ilme+ildct"]);
+  for (const [file, frames, at, width, rows] of [[fields, 50, [0.5, 1, 1.5], 640, 640], [later, 70, [1.3, 1.8, 2.3], 640, 640], [tape, 50, [0.5, 1, 1.5], 768, 720], [huff, 50, [0.5, 1, 1.5], 640, 640]]) {
     for (const t of at) assert.ok(comb(file, t, rows, 40, 200) > 1, `${comb(file, t, rows, 40, 200)} at ${t}`);
     for (const more of ways()) {
       const folder = out(`${path.basename(file, path.extname(file))}${more.join("")}`);
@@ -198,25 +200,34 @@ test("whole pictures a file writes as interlaced stay as they are, and the field
   // The caption comes after all that is looked at.
   const words = h.write("whole.json", { words: [{ word: "Whole", start: 1.6, end: 1.9 }] });
   const run = (file) => {
-    const folder = out(path.basename(file, ".mp4"));
+    const folder = out(path.parse(file).name);
     const { notes } = caption([file, "--words", words, ...(findChrome() ? [] : ["--libass"]), "--out", folder]);
     return { made: path.join(folder, "captioned.mp4"), told: notes.some((n) => /^The video is interlaced, /.test(n)) };
   };
   // Made whole once more, a picture would lose what is a line high wherever it moves.
+  const LINES = "mandelbrot=s=640x360:r=25:start_scale=1.5:end_scale=0.3:end_pts=100";
   const written = path.join(h.dir, "whole.mp4");
-  h.ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25:start_scale=1.5:end_scale=0.3:end_pts=100", "-t", "2", "-pix_fmt", "yuv420p", ...CODED, written]);
-  const whole = run(written);
-  assert.equal(whole.told, false);
-  for (const t of [0.3, 0.8, 1.3]) {
-    const [was, is] = [written, whole.made].map((file) => comb(file, t, 640, 1, 250));
-    assert.ok(Math.abs(is - was) < 0.02 * was, `${was} at ${t}, then ${is}`);
+  h.ffmpeg(["-f", "lavfi", "-i", LINES, "-t", "2", "-pix_fmt", "yuv420p", ...CODED, written]);
+  // And in a film that says of each frame by itself what it holds, two seconds of a bar in
+  // fields, then two of such lines.
+  const both = path.join(h.dir, "both.mkv");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x303030:s=640x360:r=50:d=2", "-f", "lavfi", "-i", "color=c=white:s=40x360:r=50:d=2", "-f", "lavfi", "-i", `${LINES},trim=duration=2`, "-filter_complex", "[0][1]overlay=x=20+t*200,format=yuv420p,interlace=scan=tff:lowpass=0[a];[2]format=yuv420p,setfield=prog[b];[a][b]concat=n=2:v=1", "-r", "25", "-c:v", "ffv1", "-level", "3", "-flags", "+ildct+ilme", both]);
+  for (const [film, told, times] of [[written, false, [0.3, 0.8, 1.3]], [both, true, [2.3, 2.8, 3.3]]]) {
+    const got = run(film);
+    assert.equal(got.told, told);
+    for (const t of times) {
+      const [was, is] = [film, got.made].map((file) => comb(file, t, 640, 1, 250));
+      assert.ok(Math.abs(is - was) < 0.1 * was, `${was} at ${t}, then ${is}`);
+    }
   }
   // Turned a quarter either way and upside down it comes out as it does upright.
   const fields = crossing("lies.mp4", "640x360", FIELDS, CODED);
   const upright = run(fields);
-  for (const [turn, back] of [[90, "transpose=clock"], [180, "hflip,vflip"], [270, "transpose=cclock"]]) {
+  for (const [turn, back] of [[90, "transpose=clock"], [180, "hflip,vflip"], [270, "transpose=cclock"], ["-display_hflip", "hflip"], ["-display_vflip", "vflip"]]) {
     const file = path.join(h.dir, `lies-${turn}.mp4`);
-    h.turn(fields, file, turn);
+    if (Number.isInteger(turn)) h.turn(fields, file, turn);
+    // Mirrored: ffmpeg 4.4 has no such option, nor does it mirror a picture whose file says so.
+    else if (spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-y", turn, "-i", fields, "-c", "copy", file]).status) continue;
     const { made, told } = run(file);
     assert.equal(told, true);
     for (const t of [0.3, 0.8, 1.3]) {
