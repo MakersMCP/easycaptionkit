@@ -438,6 +438,7 @@ async function probe(file, bins, kind = null) {
     // The stream's time base, which every frame's time is a whole number of.
     timeBase: tb && Number(tb[1]) > 0 && Number(tb[2]) > 0 ? `${tb[1]}:${tb[2]}` : "",
     codec: video.codec_name || "",
+    fieldOrder: video.field_order || "",
     stored: { width: Number(video.width), height: Number(video.height) },
     width,
     height,
@@ -1066,6 +1067,22 @@ const filterPath = (p, platform = process.platform) =>
     .replace(/[\\': \t\n\r]/g, "\\$&")
     .replace(/[\\'[\],; \t\n\r]/g, "\\$&");
 
+// Whether a picture is interlaced, as a camcorder's or a TV channel's can be: each of
+// its frames two fields of every other line, taken one after the other. ffprobe 4.4 says
+// nothing of an H.264 in an MP4 or a MOV, and none does where each field is a picture of
+// its own, so there the first frame tells.
+async function twoFields(v, bins) {
+  if (v.fieldOrder || v.codec !== "h264") return /^(tt|bb|tb|bt)$/.test(v.fieldOrder);
+  const { stdout } = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "error", ...opening(v), "-map", `0:${v.index}`, "-vf", "trim=end_frame=1,select='not(eq(interlace_type,PROGRESSIVE))'", "-f", "framecrc", "-"], { quiet: 60_000 });
+  return /^0,/m.test(stdout);
+}
+
+// captioned.mp4 holds whole pictures, and a player leaves those as they are, so without
+// this each edge that moves in an interlaced video would show the lines of both fields.
+// It comes before the frames of a steady rate: a frame beside a copy of itself passes for
+// a still one, whose two fields go together.
+const fieldsChain = (v) => (v.interlaced ? `${v.moved ? "" : `scale=${v.stored.width}:${v.stored.height}:interl=-1,`}bwdif=mode=send_frame:parity=auto:deint=interlaced,` : "");
+
 // The video's picture made ready for the captions: square pixels, an even
 // size (H.264 in 4:2:0 needs one) and 4:2:0, in 8 bits, or 10 for HDR.
 // ffmpeg has already turned a rotated video upright by then. A picture in
@@ -1493,7 +1510,7 @@ async function burn({ bins, caps, video: v, output, overlay = null, ass = null, 
   const inputs = [...color.input, ...(v.moved ? [] : ["-reinit_filter:v", "0", ...caps.noTurn]), ...opening(v)];
   // Tags the scaler converts with, before anything converts the picture.
   const retag = caps.setparams && color.retag ? `setparams=${color.retag}` : "";
-  const first = `[0:${v.index}]${retag ? `${retag},` : ""}${fill ? fillChain(fill) : ""}${prepareChain(v, deep, color)}`;
+  const first = `[0:${v.index}]${retag ? `${retag},` : ""}${fieldsChain(v)}${fill ? fillChain(fill) : ""}${prepareChain(v, deep, color)}`;
   let graph;
   // The animated PNG goes by its name, with ffmpeg in its folder, so
   // nothing in the folder's path (a % that names a numbered sequence, say)
@@ -1603,4 +1620,4 @@ async function frameAt(bins, file, t, output, { width = 0, retag = "", untag = "
   return output;
 }
 
-module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, audioArgs, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, kindOfColors, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };
+module.exports = { FFMPEG, FFPROBE, ready, readyProbe, onPath: programs.onPath, OWN, probe, readVideo, twoFields, packetsOf, frameTimes, rateOf, steadyRate, fillFor, capabilities, audioArgs, burn, frameAt, run, runToFile, whyFailed, optionNames, colorOf, prepareChain, filterPath, libassFilter, kindOfColors, fineBase, matrixLine, as601, libassFollows, libassUnopened, unopenedOf, assColors, pixelFormat };

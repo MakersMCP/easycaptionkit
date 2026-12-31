@@ -151,6 +151,36 @@ test("a video whose frames alone say that it is turned is captioned as it is sto
   }
 });
 
+// How far the rows of a picture from `from` to `to` stand from those above and below
+// them, as the lines of two fields do at an edge that moves.
+function comb(file, t, width, from, to) {
+  const { stdout } = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 26 });
+  let sum = 0;
+  for (let i = from * width; i < to * width; i++) sum += Math.abs(2 * stdout[i] - stdout[i - width] - stdout[i + width]);
+  return sum / (to - from) / width;
+}
+
+test("an interlaced video, as a camcorder records it, is captioned in whole pictures, one for each of its frames", { skip }, () => {
+  const words = h.write("fields.json", { words: [{ word: "Two", start: 0.2, end: 0.8 }, { word: "fields", start: 0.8, end: 1.5 }] });
+  // A white bar goes across, a little further in the second field of each frame.
+  const fields = path.join(h.dir, "fields.mp4");
+  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x303030:s=640x360:r=50:d=2", "-f", "lavfi", "-i", "color=c=white:s=40x200:r=50:d=2", "-filter_complex", "[0][1]overlay=x=60+t*200:y=20,format=yuv420p,interlace=scan=tff:lowpass=0", "-r", "25", "-c:v", "libx264", "-flags", "+ilme+ildct", "-x264-params", "tff=1", fields]);
+  // The same with its sound 0.8 s before its picture, so its frames are given at a steady rate.
+  const later = path.join(h.dir, "fields-later.mp4");
+  h.ffmpeg(["-itsoffset", "0.8", "-i", fields, "-f", "lavfi", "-i", "sine=duration=2.8", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", later]);
+  for (const [file, frames, at] of [[fields, 50, [0.5, 1, 1.5]], [later, 70, [1.3, 1.8, 2.3]]]) {
+    for (const t of at) assert.ok(comb(file, t, 640, 40, 200) > 1, `${comb(file, t, 640, 40, 200)} at ${t}`);
+    for (const more of ways()) {
+      const folder = out(`${path.basename(file, ".mp4")}${more.join("")}`);
+      const { notes } = caption([file, "--words", words, ...more, "--out", folder]);
+      assert.ok(notes.some((n) => /^The video is interlaced, /.test(n)), notes.join("\n"));
+      const made = path.join(folder, "captioned.mp4");
+      assert.equal(Number(h.probe(made).streams[0].nb_frames), frames);
+      for (const t of at) assert.ok(comb(made, t, 640, 40, 200) < 0.1, `${comb(made, t, 640, 40, 200)} at ${t}`);
+    }
+  }
+});
+
 test("a picture that loses the last column of an odd side keeps its colors beside its lines, as one that has none too many", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
   const words = h.write("side.json", { words: [{ word: "Side", start: 0.1, end: 0.8 }] });
   // U and V of the first 200 lines of a frame, which no caption covers. In 4:4:4 the

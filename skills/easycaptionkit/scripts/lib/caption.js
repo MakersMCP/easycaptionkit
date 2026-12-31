@@ -1373,6 +1373,7 @@ async function captionVideo(videoFile, options) {
   const [video, caps] = await Promise.all([ffmpeg.readVideo(videoFile, bins, { asked: options.soundTracks || null, log }), ffmpeg.capabilities(bins, tools.version)]);
   // Without an AAC encoder a sound on one side alone goes in as it is.
   if (!caps.aac && video.one && video.one.tracks.length === 1) video.one = null;
+  video.interlaced = await ffmpeg.twoFields(video, bins);
   notStill(video, videoFile);
   if (!caps.encoder) throw new Error("This ffmpeg has no H.264 encoder (libx264, VideoToolbox, OpenH264 or Media Foundation), so it cannot write the captioned MP4");
   // Chrome's way last, for where it starts, as for the font files libass
@@ -1404,6 +1405,7 @@ async function captionVideo(videoFile, options) {
   log(`Cut ${words.length === 1 ? "it" : "them"} into ${count(cues.length, "caption", "captions")}`);
   notes.push(...specialNote(cues));
   if (video.rotation) notes.push(`The video is stored turned ${video.rotation} degrees; it was captioned upright, as players show it, and written upright.`);
+  if (video.interlaced) notes.push("The video is interlaced, with two fields in each frame, as camcorders and TV channels have it; each frame was made into one whole picture.");
   if (video.sar !== 1) notes.push(`The video's pixels are not square (${video.sar.toFixed(3)}:1); it was scaled to ${width}x${height} with square pixels first.`);
   if (video.width !== width || video.height !== height) notes.push(`The video is ${video.width}x${video.height}; H.264 needs even sides, so the last ${video.width !== width && video.height !== height ? "column and row" : video.width !== width ? "column" : "row"} of pixels ${video.width !== width && video.height !== height ? "were" : "was"} cut, to ${width}x${height}.`);
   if (video.hdr) notes.push(`The video is HDR (${/arib/.test(video.color.transfer) ? "HLG" : "PQ"}). It ${caps.tenBit ? "stays HDR in 10 bits" : "was written in 8 bits with its HDR tags, since this ffmpeg's x264 writes no 10 bits, so smooth skies can band"}, and the captions keep their colors, with white at the reference white for graphics on HDR, not the brightest the screen shows. Check it on the phone it was shot with.`);
