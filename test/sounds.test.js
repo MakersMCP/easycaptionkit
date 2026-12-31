@@ -12,6 +12,7 @@ const { spawnSync } = require("node:child_process");
 const test = require("node:test");
 const { findChrome } = require("../skills/easycaptionkit/scripts/lib/chrome");
 const { dir, ffmpeg, hasFfmpeg, probe, audioMd5, evenWords, write, runParams } = require("./helpers");
+const labels = require("./fixtures/chan");
 
 // libass draws the captions where this ffmpeg has it, which needs no Chrome.
 const libass = hasFfmpeg && / ass /.test(spawnSync("ffmpeg", ["-hide_banner", "-filters"], { encoding: "utf8" }).stdout);
@@ -105,6 +106,53 @@ const near = (a, b, by, what) => assert.ok(Math.abs(a - b) <= by, `${what}: ${a}
 // A track as JSON names it, once made.
 const ONE = { codec: "aac", channels: 2, rate: 48000, copied: false, tracks: [1, 2] };
 
+test("a sound whose channels ffmpeg's converter or its AAC encoder has no place for is in captioned.mp4, each channel where it belongs", { skip }, () => {
+  // Each channel has a tone of its own, 300 Hz and on, in PCM, and the names given it.
+  const made = (name, tracks, names) => {
+    const file = path.join(dir, name);
+    const tone = (n) => `0.1*sin(2*PI*${300 * n}*t)`;
+    let n = 0;
+    ffmpeg(["-f", "lavfi", "-i", "testsrc2=s=360x640:r=10:d=4", ...tracks.flatMap(([count, said]) => ["-f", "lavfi", "-i", `aevalsrc=${Array.from({ length: count }, () => tone(++n)).join("|")}:s=48000:d=4${said}`]), "-map", "0:v", ...tracks.flatMap((_, at) => ["-map", `${at + 1}:a`]), ...PICTURE, "-c:a", "pcm_s16le", "-disposition:a", "default", file]);
+    if (names) labels(file, names);
+    return { file, layouts: probe(file).streams.flatMap((one) => (one.codec_type === "audio" ? [one.channel_layout] : [])) };
+  };
+  // In which channel of the only sound of a file each of `count` tones is, by its loudness.
+  const where = (file, channels, count) =>
+    Array.from({ length: count }, (_, n) =>
+      Array.from({ length: channels }, (_, at) => at).filter((at) => {
+        const r = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-i", file, "-map", "0:a:0", "-af", `pan=mono|c0=c${at}`, "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 28 });
+        const x = new Float32Array(new Uint8Array(r.stdout).buffer);
+        let [a, b] = [0, 0];
+        for (let i = 24_000; i < 72_000; i++) {
+          a += x[i] * Math.sin((2 * Math.PI * 300 * (n + 1) * i) / 48_000);
+          b += x[i] * Math.cos((2 * Math.PI * 300 * (n + 1) * i) / 48_000);
+        }
+        return Math.hypot(a, b) / 24_000 > 0.08;
+      }),
+    );
+  // One channel named the left, as an editing program writes each on a track of its own.
+  const one = made("named-left.mov", [[1, ":c=FL"]]);
+  let got = run(one.file);
+  assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 1, 1)], [[["aac", 1]], [[0]]]);
+  // Two of them, a left and a right one, are one sound in stereo.
+  got = run(made("named-pair.mov", [[1, ":c=FL"], [1, ":c=FR"]]).file);
+  assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 2, 2)], [[["aac", 2]], [[0], [1]]]);
+  // ffmpeg before 7 knows no such names. What iMovie makes of a MiniDV tape has two
+  // channels that are not in use beside the left and the right one.
+  const tape = made("tape.mov", [[4, ""]], [1, 2, 0, 0]);
+  if (/UNSD/.test(tape.layouts[0])) {
+    got = run(tape.file);
+    assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 2, 4)], [[["aac", 2]], [[0], [1], [], []]]);
+  }
+  // A film's six, as editing programs order them: left, middle, right, both sides, bass.
+  // An AAC has them as left, right, middle, bass, both sides.
+  const six = made("six.mov", [[6, ":c=5.1"]], [1, 3, 2, 10, 11, 4]);
+  if (/^6 channels/.test(six.layouts[0])) {
+    got = run(six.file);
+    assert.deepEqual([got.sounds.map((s) => [s.codec_name, s.channels]), where(got.file, 6, 5)], [[["aac", 6]], [[0], [2], [1], [4], [5]]]);
+  }
+});
+
 test("a voice on one side alone is on both in captioned.mp4, as loud as it was, and one whose sides take each other away too", { skip }, () => {
   const voice = "0.25*sin(2*PI*1000*t)";
   const sides = (name, left, right, codec = ["-c:a", "aac", "-b:a", "160k"]) => {
@@ -131,7 +179,7 @@ test("a voice on one side alone is on both in captioned.mp4, as loud as it was, 
     near(begin(file, VOICE), 0.01, 0.02, "it begins where it did");
   }
   // A beep of the computer's on both sides, for a moment, is not cut off at full scale.
-  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.015)";
+  const beep = "0.8*sin(2*PI*600*t)*gte(t\\,2)*lt(t\\,2.01)";
   const loud = heard(run(sides("beep.mp4", `0.5*sin(2*PI*1000*t)+${beep}`, beep)).file);
   const top = (from, to) => loud.subarray(2 * Math.round(48000 * from), 2 * Math.round(48000 * to)).reduce((most, v) => Math.max(most, Math.abs(v)), 0);
   assert.ok(top(1.9, 2.1) > 0.7 && top(1.9, 2.1) < 0.95, `the beep reaches ${top(1.9, 2.1)}`);

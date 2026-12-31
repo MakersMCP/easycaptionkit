@@ -62,16 +62,21 @@ function video(options = {}) {
   const raw = o.rotate ? file.replace(/\.(\w+)$/, ".raw.$1") : file;
   ffmpeg([...args, raw]);
   if (o.rotate) {
-    // ffmpeg 7 and newer set the display matrix with -display_rotation;
-    // older ones with the rotate tag.
-    try {
-      ffmpeg(["-display_rotation:v:0", String(o.rotate), "-i", raw, "-c", "copy", file]);
-    } catch {
-      ffmpeg(["-i", raw, "-c", "copy", "-metadata:s:v:0", `rotate=${(360 - o.rotate) % 360}`, file]);
-    }
+    turn(raw, file, o.rotate);
     fs.rmSync(raw, { force: true });
   }
   return file;
+}
+
+// The video `from` as `to`, which its file turns by so many degrees against the clock.
+// ffmpeg 7 and newer set the display matrix with -display_rotation; older ones with the
+// rotate tag.
+function turn(from, to, degrees) {
+  try {
+    ffmpeg(["-display_rotation:v:0", String(degrees), "-i", from, "-c", "copy", to]);
+  } catch {
+    ffmpeg(["-i", from, "-c", "copy", "-metadata:s:v:0", `rotate=${degrees}`, to]);
+  }
 }
 
 // A variable frame rate video: frames kept at uneven times, as a phone
@@ -268,4 +273,4 @@ function runParams(params, options = {}) {
 // name may hold, as the start of a variable.
 const sq = (text) => `'${String(text).replace(/'/g, "'\\''")}'`;
 
-module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, hasFontconfig, VSYNC, fpsMode, ffmpeg, video, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, runParams, paramsOf, sq };
+module.exports = { dir, notOnPath, CLI, FIXTURES, hasFfmpeg, hasFontconfig, VSYNC, fpsMode, ffmpeg, video, turn, vfrVideo, jitterVideo, frameTimes, probe, audioMd5, region, colorFrames, write, fontKit, libassTakesWoff2, onPath, brandKit, evenWords, run, runParams, paramsOf, sq };

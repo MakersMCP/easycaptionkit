@@ -151,32 +151,79 @@ test("a video whose frames alone say that it is turned is captioned as it is sto
   }
 });
 
+// The light of a video's frame at `t`, which the filters `lay` turn before.
+const lightAt = (file, t, lay = "null") => spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-vf", lay, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 26 }).stdout;
+
 // How far the rows of a picture from `from` to `to` stand from those above and below
 // them, as the lines of two fields do at an edge that moves.
 function comb(file, t, width, from, to) {
-  const { stdout } = spawnSync("ffmpeg", ["-nostdin", "-v", "error", "-ss", String(t), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 26 });
+  const stdout = lightAt(file, t);
   let sum = 0;
   for (let i = from * width; i < to * width; i++) sum += Math.abs(2 * stdout[i] - stdout[i - width] - stdout[i + width]);
   return sum / (to - from) / width;
 }
 
+// Two seconds of a white bar that goes across `size`, 50 moments of it a second, put into
+// 25 frames by `filter`: two fields each of the next moment, or every other one whole.
+const crossing = (name, size, filter, coded) => {
+  const file = path.join(h.dir, name);
+  h.ffmpeg(["-f", "lavfi", "-i", `color=c=0x303030:s=${size}:r=50:d=2`, "-f", "lavfi", "-i", "color=c=white:s=40x200:r=50:d=2", "-filter_complex", `[0][1]overlay=x=60+t*200:y=20,format=yuv420p,${filter}`, "-r", "25", ...coded, file]);
+  return file;
+};
+const FIELDS = "interlace=scan=tff:lowpass=0";
+const CODED = ["-c:v", "libx264", "-flags", "+ilme+ildct", "-x264-params", "tff=1"];
+
 test("an interlaced video, as a camcorder records it, is captioned in whole pictures, one for each of its frames", { skip }, () => {
   const words = h.write("fields.json", { words: [{ word: "Two", start: 0.2, end: 0.8 }, { word: "fields", start: 0.8, end: 1.5 }] });
-  // A white bar goes across, a little further in the second field of each frame.
-  const fields = path.join(h.dir, "fields.mp4");
-  h.ffmpeg(["-f", "lavfi", "-i", "color=c=0x303030:s=640x360:r=50:d=2", "-f", "lavfi", "-i", "color=c=white:s=40x200:r=50:d=2", "-filter_complex", "[0][1]overlay=x=60+t*200:y=20,format=yuv420p,interlace=scan=tff:lowpass=0", "-r", "25", "-c:v", "libx264", "-flags", "+ilme+ildct", "-x264-params", "tff=1", fields]);
+  const fields = crossing("fields.mp4", "640x360", FIELDS, CODED);
   // The same with its sound 0.8 s before its picture, so its frames are given at a steady rate.
   const later = path.join(h.dir, "fields-later.mp4");
   h.ffmpeg(["-itsoffset", "0.8", "-i", fields, "-f", "lavfi", "-i", "sine=duration=2.8", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", later]);
-  for (const [file, frames, at] of [[fields, 50, [0.5, 1, 1.5]], [later, 70, [1.3, 1.8, 2.3]]]) {
-    for (const t of at) assert.ok(comb(file, t, 640, 40, 200) > 1, `${comb(file, t, 640, 40, 200)} at ${t}`);
+  // A MiniDV tape as an AVI, which does not say so but in its frames.
+  const tape = crossing("tape.avi", "720x576", "interlace=scan=bff:lowpass=0,setsar=16/15", ["-c:v", "dvvideo"]);
+  for (const [file, frames, at, width, rows] of [[fields, 50, [0.5, 1, 1.5], 640, 640], [later, 70, [1.3, 1.8, 2.3], 640, 640], [tape, 50, [0.5, 1, 1.5], 768, 720]]) {
+    for (const t of at) assert.ok(comb(file, t, rows, 40, 200) > 1, `${comb(file, t, rows, 40, 200)} at ${t}`);
     for (const more of ways()) {
-      const folder = out(`${path.basename(file, ".mp4")}${more.join("")}`);
+      const folder = out(`${path.basename(file, path.extname(file))}${more.join("")}`);
       const { notes } = caption([file, "--words", words, ...more, "--out", folder]);
       assert.ok(notes.some((n) => /^The video is interlaced, /.test(n)), notes.join("\n"));
       const made = path.join(folder, "captioned.mp4");
       assert.equal(Number(h.probe(made).streams[0].nb_frames), frames);
-      for (const t of at) assert.ok(comb(made, t, 640, 40, 200) < 0.1, `${comb(made, t, 640, 40, 200)} at ${t}`);
+      for (const t of at) assert.ok(comb(made, t, width, 40, 200) < 0.1, `${comb(made, t, width, 40, 200)} at ${t}`);
+    }
+  }
+});
+
+test("whole pictures a file writes as interlaced stay as they are, and the fields of a video its file turns are found as they lie in it", { skip: !h.hasFfmpeg && "needs ffmpeg" }, () => {
+  // The caption comes after all that is looked at.
+  const words = h.write("whole.json", { words: [{ word: "Whole", start: 1.6, end: 1.9 }] });
+  const run = (file) => {
+    const folder = out(path.basename(file, ".mp4"));
+    const { notes } = caption([file, "--words", words, ...(findChrome() ? [] : ["--libass"]), "--out", folder]);
+    return { made: path.join(folder, "captioned.mp4"), told: notes.some((n) => /^The video is interlaced, /.test(n)) };
+  };
+  // Made whole once more, a picture would lose what is a line high wherever it moves.
+  const written = path.join(h.dir, "whole.mp4");
+  h.ffmpeg(["-f", "lavfi", "-i", "mandelbrot=s=640x360:r=25:start_scale=1.5:end_scale=0.3:end_pts=100", "-t", "2", "-pix_fmt", "yuv420p", ...CODED, written]);
+  const whole = run(written);
+  assert.equal(whole.told, false);
+  for (const t of [0.3, 0.8, 1.3]) {
+    const [was, is] = [written, whole.made].map((file) => comb(file, t, 640, 1, 250));
+    assert.ok(Math.abs(is - was) < 0.02 * was, `${was} at ${t}, then ${is}`);
+  }
+  // Turned a quarter either way and upside down it comes out as it does upright.
+  const fields = crossing("lies.mp4", "640x360", FIELDS, CODED);
+  const upright = run(fields);
+  for (const [turn, back] of [[90, "transpose=clock"], [180, "hflip,vflip"], [270, "transpose=cclock"]]) {
+    const file = path.join(h.dir, `lies-${turn}.mp4`);
+    h.turn(fields, file, turn);
+    const { made, told } = run(file);
+    assert.equal(told, true);
+    for (const t of [0.3, 0.8, 1.3]) {
+      const [a, b] = [lightAt(upright.made, t), lightAt(made, t, back)];
+      assert.equal(a.length, b.length);
+      const most = a.reduce((far, light, i) => Math.max(far, Math.abs(light - b[i])), 0);
+      assert.ok(most < 40, `turned by ${turn} a point at ${t} is off by ${most}`);
     }
   }
 });

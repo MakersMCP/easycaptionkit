@@ -15,7 +15,8 @@ const { writerOf } = require("./matroska");
 const { stillGiven, asGiven } = require("./files");
 const { kindOf, isHdr, toBt709 } = require("./hdr");
 const { storedTable, storedName, toStored } = require("./videocolor");
-const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, onTwoSides, HELD, Clock, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { statedSound, statedEnd, lastStands, heardOf, inWords, SIDES, sidesSaid, sideOf, placed, wideOf, AAC_TAKES, aacTakes, ownSide, onTwoSides, HELD, Clock, TO_METER, asOne, soundEnd, readable, unsure, noDecoder } = require("./tracks");
+const { fieldsNamed, FIRST, firstHasTwo, LOOK, framesWhole, madeWhole } = require("./fields");
 
 const { exe } = programs;
 
@@ -388,7 +389,9 @@ async function probe(file, bins, kind = null) {
   if (!video) throw new Error(`${file} has no video stream${streams.some((s) => s.codec_type === "audio") ? ", only sound" : ""}`);
   let rotation = 0;
   for (const side of video.side_data_list || []) if (side.rotation !== undefined) rotation = Number(side.rotation) || 0;
-  if (!rotation && video.tags && video.tags.rotate) rotation = Number(video.tags.rotate) || 0;
+  // It is counted against the clock there, and with it in the older tag.
+  let clockwise = -rotation;
+  if (!rotation && video.tags && video.tags.rotate) rotation = clockwise = Number(video.tags.rotate) || 0;
   rotation = ((Math.round(rotation / 90) * 90) % 360 + 360) % 360;
   const sar = ratio(video.sample_aspect_ratio);
   const square = !(sar > 0) || Math.abs(sar - 1) < 0.01;
@@ -445,6 +448,7 @@ async function probe(file, bins, kind = null) {
     // The size written: H.264 in 4:2:0 needs even sides.
     out: { width: width - (width % 2), height: height - (height % 2) },
     rotation,
+    clockwise,
     // Whether ffmpeg turns the picture, mirrors it or cuts its edges off by itself,
     // before any filter of the kit's (see burn()).
     moved: rotation !== 0 || (video.side_data_list || []).some((side) => side.rotation !== undefined || side.side_data_type === "Frame Cropping"),
@@ -631,9 +635,9 @@ async function soundsOf(v, there, ends, bins, { asked = null, shown = null, span
 // reading that fails stops a run for it: such a track is heard as it is.
 async function findSides(v, tracks, seconds, bins) {
   for (const a of tracks) {
-    if (a.channels !== 2) continue;
+    if (wideOf(a) !== 2) continue;
     stillGiven();
-    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...opening(v), "-map", `0:${a.index}`, "-af", `atrim=end=${seconds.toFixed(6)},${SIDES}`, "-f", "null", "-"], { onStdout: () => {} });
+    const result = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "info", "-nostats", "-progress", "pipe:1", ...opening(v), "-map", `0:${a.index}`, "-af", [placed(a), `atrim=end=${seconds.toFixed(6)}`, SIDES].filter(Boolean).join(","), "-f", "null", "-"], { onStdout: () => {} });
     stillGiven();
     const levels = result.code === 0 ? sidesSaid(result.stderr) : [];
     if (levels.length === 4) a.side = sideOf(levels);
@@ -685,7 +689,7 @@ async function loudnessOf(v, tracks, seconds, bins) {
   const { inputs, from, graph } = oneSound(v, { tracks, seconds }, 0);
   const meters = [
     `${graph};[one]ebur128=framelog=verbose:peak=true[sum]`,
-    ...tracks.map((a, n) => `[${from[n]}:${a.index}]atrim=end=${seconds.toFixed(6)},${onTwoSides({ ...a, side: null })},${TO_METER},ebur128=framelog=verbose[m${n}]`),
+    ...tracks.map((a, n) => `[${from[n]}:${a.index}]${[placed(a), `atrim=end=${seconds.toFixed(6)}`, onTwoSides({ ...a, side: null, own: ownSide(a, tracks) }), TO_METER, "ebur128=framelog=verbose"].filter(Boolean).join(",")}[m${n}]`),
   ].join(";");
   const maps = ["sum", ...tracks.map((_, n) => `m${n}`)].flatMap((name) => ["-map", `[${name}]`]);
   stillGiven();
@@ -1073,20 +1077,17 @@ const filterPath = (p, platform = process.platform) =>
     .replace(/[\\'[\],; \t\n\r]/g, "\\$&");
 
 // Whether a picture is interlaced, as a camcorder's or a TV channel's can be: each of
-// its frames two fields of every other line, taken one after the other. ffprobe 4.4 says
-// nothing of an H.264 in an MP4 or a MOV, and none does where each field is a picture of
-// its own, so there the first frame tells.
+// its frames two fields of every other line, taken one after the other (fields.js).
 async function twoFields(v, bins) {
-  if (v.fieldOrder || v.codec !== "h264") return /^(tt|bb|tb|bt)$/.test(v.fieldOrder);
-  const { stdout } = await run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-loglevel", "error", ...opening(v), "-map", `0:${v.index}`, "-vf", "trim=end_frame=1,select='not(eq(interlace_type,PROGRESSIVE))'", "-f", "framecrc", "-"], { quiet: 60_000 });
-  return /^0,/m.test(stdout);
+  const named = fieldsNamed(v);
+  if (named === false) return false;
+  const look = (level, how) => run(bins.ffmpeg, ["-hide_banner", "-nostdin", "-nostats", "-loglevel", level, "-noautorotate", ...opening(v), "-map", `0:${v.index}`, ...how], { quiet: 60_000 });
+  if (named === null && !firstHasTwo((await look("error", FIRST)).stdout)) return false;
+  return !framesWhole((await look("info", LOOK)).stderr);
 }
 
-// captioned.mp4 holds whole pictures, and a player leaves those as they are, so without
-// this each edge that moves in an interlaced video would show the lines of both fields.
-// It comes before the frames of a steady rate: a frame beside a copy of itself passes for
-// a still one, whose two fields go together.
-const fieldsChain = (v) => (v.interlaced ? `${v.moved ? "" : `scale=${v.stored.width}:${v.stored.height}:interl=-1,`}bwdif=mode=send_frame:parity=auto:deint=interlaced,` : "");
+// What makes a whole picture of each frame of such a video, which captioned.mp4 holds.
+const fieldsChain = (v) => (v.interlaced ? `${v.moved ? "" : `scale=${v.stored.width}:${v.stored.height}:interl=-1,`}${madeWhole(v.clockwise)},` : "");
 
 // The video's picture made ready for the captions: square pixels, an even
 // size (H.264 in 4:2:0 needs one) and 4:2:0, in 8 bits, or 10 for HDR.
@@ -1245,6 +1246,14 @@ function colorOf(v, names = {}) {
   return { matrix, range, params: params.join(":"), retag, input, rgb, recode, kept, stand, header };
 }
 
+// A track whose channels ffmpeg's AAC encoder does not take as they are named is brought to
+// the nearest of those it takes, which for the six of a film is the same ones in its own
+// order. What goes before it, as options of output `i`.
+function forAac(a, i) {
+  if (aacTakes(a)) return [];
+  return [`-filter:a:${i}`, [placed(a), a.channels === 1 ? "pan=mono|c0=c0" : `aformat=channel_layouts=${AAC_TAKES}`].filter(Boolean).join(",")];
+}
+
 // Each sound stream kept as it is when MP4 players take it (AAC, MP3),
 // else made AAC at the same rate: { args, notes, tracks, inputs, graph }, with how each
 // track was written, in the order they are, as { copied, from }, from the
@@ -1286,8 +1295,9 @@ function audioArgs(v, caps, first = 1) {
       tracks.push({ copied: true, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     } else {
       if (!caps.aac) throw new Error(`The sound is ${a.codec}, which MP4 players do not take, and this ffmpeg has no AAC encoder to convert it`);
-      const bitrate = a.channels > 2 ? "384k" : a.channels === 1 ? "128k" : "192k";
-      args.push(`-c:a:${i}`, "aac", `-aac_coder:a:${i}`, "twoloop", `-b:a:${i}`, bitrate);
+      const wide = wideOf(a);
+      const bitrate = wide > 2 ? "384k" : wide === 1 ? "128k" : "192k";
+      args.push(...forAac(a, i), `-c:a:${i}`, "aac", `-aac_coder:a:${i}`, "twoloop", `-b:a:${i}`, bitrate);
       notes.push(`${v.audio.length > 1 ? `Sound track ${a.track}` : "The sound"} (${a.codec}) was made AAC at ${bitrate}, at the same rate, since MP4 players do not take ${a.codec}.`);
       tracks.push({ copied: false, from: a.codec, ...(asked ? { tracks: [a.track] } : {}) });
     }
