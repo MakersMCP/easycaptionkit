@@ -1,0 +1,8 @@
+- insert:
+    - id: easycaptionkit
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: easycaptionkit
+        includeDefaultRoots: false
+        customSkillDirs:
+          - !!js process.getBuiltinModule('node:module').createRequire(baseUrl + 'package.json').resolve('easycaptionkit/package.json').replace(/package\.json$/, 'skills')

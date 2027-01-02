@@ -98,6 +98,18 @@ copilot plugin marketplace add MakersMCP/easycaptionkit
 copilot plugin install easycaptionkit@easycaptionkit
 ```
 
+In Pi it is one package:
+
+```bash
+pi install npm:easycaptionkit
+```
+
+In DeepSeek Harness it is a plugin of a profile, here of `web`:
+
+```bash
+dsh plugin --profile web add easycaptionkit
+```
+
 Then ask as usual:
 
 > Caption launch.mp4 for TikTok and Reels from transcript.json, in acme.com's fonts
